@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Removed
 
 - **Breaking:** `BasePotential` no longer accepts `add_azimuthal_dof` and `add_translation_dof`, and no longer sets the attributes `point_option` and `point_arg`. The flags have had no effect since `point_transform` was removed in #59. Passing either one now raises `TypeError`, like any other unknown key (0.3.0).
-- **Breaking:** `popcornn.tools.visualize`. Its contour and animation functions failed whenever they were given a potential, and `_plot_added_rot_dof` raised `TypeError` (#102). `plot_path`, which worked, is removed with the module.
+- **Breaking:** `popcornn.tools.visualize`. Its contour and animation functions failed whenever they were given a potential, `animate_optimization_2d` also failed without one, and `_plot_added_rot_dof` raised `TypeError` (#102). `plot_path`, which worked, is removed with the module.
 - **Breaking:** `popcornn.tools.traceplot` (added in 0.2.0). It worked, but nothing in popcornn, its tests, examples or docs imported it.
 
 ## [0.4.1] - 2026-11-28
