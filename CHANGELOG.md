@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **Breaking:** `popcornn.tools.visualize`. Its contour and animation functions failed whenever they were given a potential, `animate_optimization_2d` also failed without one, and `_plot_added_rot_dof` raised `TypeError` (#102). `plot_path`, which worked, is removed with the module.
 - **Breaking:** `popcornn.tools.traceplot` (added in 0.2.0). It worked, but nothing in popcornn, its tests, examples or docs imported it.
 
+### Fixed
+
+- `mkdocs build --strict` failed because the 0.4.0 entry below linked to `docs/memory-and-oom.md` by a path relative to the repository root. The docs site also shows this changelog, under `example_docs/about/`, where that path does not exist. The link now points to the page on GitHub, which works in both places.
+
 ## [0.4.1] - 2026-11-28
 
 Expands the test suite (exact path-integral and gradient references, Morse and harmonic references, `initialize_path`, an atomic end-to-end run, and shared test infrastructure), adds `initial_mesh`, and fixes the bugs those tests found.
@@ -40,7 +44,7 @@ Moves to padaquad 2.0.0, which no longer keeps a warm-start mesh and batch size 
 
 ### Added
 
-- padaquad's four memory options in `integrator_params`, passed to both of `PathIntegrator`'s solvers: `trade_speed_for_memory` (default `true`; padaquad's default is `false`), `evaluation_buffer` (default 5 GiB; padaquad's default is `null`), `result_device` (default `cpu`) and `record_evaluations` (default `true`). They decide where and when integrand values are held during an integral and never change the evaluated points, the mesh or the integral. With `trade_speed_for_memory: true` the GPU holds at most the buffer plus one call's values instead of a refinement pass's, which matters when the gradient is very large, as in catalysis with many atoms kept in the path. `trade_speed_for_memory` and `evaluation_buffer` apply only with `integrate_gradient: true` and are ignored otherwise. The values are always recorded while `track_ts` is on, because the transition-state samples are read from them. See [Memory & OOM](docs/memory-and-oom.md#memory-options).
+- padaquad's four memory options in `integrator_params`, passed to both of `PathIntegrator`'s solvers: `trade_speed_for_memory` (default `true`; padaquad's default is `false`), `evaluation_buffer` (default 5 GiB; padaquad's default is `null`), `result_device` (default `cpu`) and `record_evaluations` (default `true`). They decide where and when integrand values are held during an integral and never change the evaluated points, the mesh or the integral. With `trade_speed_for_memory: true` the GPU holds at most the buffer plus one call's values instead of a refinement pass's, which matters when the gradient is very large, as in catalysis with many atoms kept in the path. `trade_speed_for_memory` and `evaluation_buffer` apply only with `integrate_gradient: true` and are ignored otherwise. The values are always recorded while `track_ts` is on, because the transition-state samples are read from them. See [Memory & OOM](https://github.com/khegazy/popcornn/blob/main/docs/memory-and-oom.md#memory-options).
 - The README's examples table gives each example's runtime, and the README gives the time `pip install` takes (about 2.5 min).
 - padaquad's `runtime_checks` in `integrator_params`, passed to both solvers, default `false` (padaquad's default is `true`). `true` raises naming the points where the integrand is NaN or Inf and checks padaquad's own bookkeeping once per call; `false` skips these checks, which saves time and temporary arrays as large as a call's output.
 
