@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- **Breaking:** `BasePotential` no longer accepts `add_azimuthal_dof` and `add_translation_dof`, and no longer sets the attributes `point_option` and `point_arg`. The flags have had no effect since `point_transform` was removed in #59. Passing either one now raises `TypeError`, like any other unknown key (0.3.0).
+- **Breaking:** `popcornn.tools.visualize`. Its contour and animation functions failed whenever they were given a potential, and `_plot_added_rot_dof` raised `TypeError` (#102). `plot_path`, which worked, is removed with the module.
+- **Breaking:** `popcornn.tools.traceplot` (added in 0.2.0). It worked, but nothing in popcornn, its tests, examples or docs imported it.
+
 ## [0.4.1] - 2026-11-28
 
 Expands the test suite (exact path-integral and gradient references, Morse and harmonic references, `initialize_path`, an atomic end-to-end run, and shared test infrastructure), adds `initial_mesh`, and fixes the bugs those tests found.
