@@ -757,3 +757,19 @@ def test_uma(dtype, device):
     )
     assert potential_output.forces.grad_fn is not None
     assert potential_output.forces_decomposed is None
+
+
+@pytest.mark.parametrize(
+    "key", ["add_azimuthal_dof", "add_translation_dof", "not_an_option"]
+)
+def test_potential_rejects_unknown_keyword(key, dtype, device):
+    """A key no potential defines raises ``TypeError`` instead of being ignored.
+
+    Covers the rotation/translation flags removed from ``BasePotential`` and
+    any other unknown key (0.3.0).
+    """
+    images = process_images(str(IMAGES_DIR / "sphere.json"), device=device, dtype=dtype)
+    with pytest.raises(TypeError, match=key):
+        get_potential(
+            "sphere", images=images, device=device, dtype=dtype, **{key: True}
+        )

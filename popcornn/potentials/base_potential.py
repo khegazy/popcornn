@@ -38,9 +38,7 @@ class BasePotential(nn.Module):
     forces from autograd.
     """
 
-    def __init__(
-        self, images, device, dtype, add_azimuthal_dof=False, add_translation_dof=False
-    ) -> None:
+    def __init__(self, images, device, dtype) -> None:
         """
         Parameters
         ----------
@@ -48,8 +46,6 @@ class BasePotential(nn.Module):
             Source of chemistry metadata. Same instance the path uses.
         device : torch.device
         dtype : torch.dtype
-        add_azimuthal_dof, add_translation_dof : bool
-            Reserved augmentation flags; flagged for removal.
         """
         super().__init__()
         self.atomic_numbers = (
@@ -63,13 +59,6 @@ class BasePotential(nn.Module):
         self.tags = images.tags if images.tags is not None else None
         self.charge = images.charge if images.charge is not None else None
         self.spin = images.spin if images.spin is not None else None
-        self.point_option = 0  # TODO: remove this
-        self.point_arg = 0  # TODO: remove this
-        if add_azimuthal_dof:  # TODO: remove this
-            self.point_option = 1  # TODO: remove this
-            self.point_arg = add_azimuthal_dof  # TODO: remove this
-        elif add_translation_dof:  # TODO: remove this
-            self.point_option = 2  # TODO: remove this
         self.device = device
         self.dtype = dtype
 
