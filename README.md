@@ -67,7 +67,8 @@ Müller–Brown took 48 to 504 iterations to the same barrier (see
 the output (the `Popcornn` constructor and `optimize_path` only).
 
 Each run writes the optimized path and predicted transition state to
-`popcornn_path.xyz` / `popcornn_ts.xyz`. To swap in your own reaction,
+`popcornn_path.xyz` / `popcornn_ts.xyz`; the second is not written when the
+path has no transition state. To swap in your own reaction,
 point `images:` in the config at an `xyz` or `traj` file with at least
 the reactant and product structures. The
 [Getting Started guide](docs/getting-started.md) walks through this

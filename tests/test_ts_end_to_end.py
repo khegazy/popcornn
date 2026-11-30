@@ -1,8 +1,9 @@
 """End-to-end tests for the TS-finding wire-up.
 
 ``test_optimize_path_returns_ts_image`` verifies that ``Popcornn.optimize_path``
-on Muller-Brown actually runs ``ts_search`` per-iteration, populates
-``path.ts_time``, and that ``get_ts`` then returns a non-None ``ts_image``. This
+on Muller-Brown runs ``ts_search`` (at the end of the stage, since ``track_ts``
+is off), populates ``path.ts_time``, and that ``get_ts`` then returns a
+non-None ``ts_image``. This
 is a small-iteration smoke test — convergence quality is checked manually by
 running ``examples/run.py`` against the config.
 

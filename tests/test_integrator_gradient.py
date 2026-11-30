@@ -118,8 +118,8 @@ def _turning_point_terms(path: MLPpath) -> ExactReference:
     """L from eq. (1) and ∂L/∂θ from eq. (3) for a float64 CPU path, without quadrature.
 
     Turning points are bracketed by sign changes of dE/dt on a grid and refined
-    with ``brentq``. Every turning point is kept, including those next to the
-    endpoints, which ``BasePath.ts_search`` would drop.
+    with ``brentq``. Every turning point is kept, dips as well as peaks, unlike
+    ``BasePath.ts_search``, which keeps only peaks.
 
     Preconditions, not all checkable here: the path is float64 on the CPU
     (checked); its endpoints are pinned, so ∂x/∂θ = 0 at t = 0 and 1 (eq. 3
