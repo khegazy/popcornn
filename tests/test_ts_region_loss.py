@@ -723,6 +723,58 @@ def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
         optimizer.optimization_step(mb_path_cpu, integrator, update_path=False)
 
 
+@pytest.mark.parametrize("integrate_gradient", [True, False])
+def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
+    """Section 5.3 of TSR_LOSS_BRIEF.md. The region integrator has the
+    region's integrands and tolerances, ``track_ts`` off, and every other
+    setting from the main integrator, including the batch size the main
+    integrator used. Each copied setting differs from ``PathIntegrator``'s
+    default here, so leaving one out fails. It is built once per optimizer."""
+    main = ts_integrator(
+        CPU,
+        integrate_gradient,
+        method="gk15",
+        norm="max",
+        max_batch=300,
+        max_iter=6,
+        trade_speed_for_memory=False,
+        evaluation_buffer=2**20,
+        result_device=None,
+        record_evaluations=False,
+        track_loss=True,
+        loss_rtol=1e-3,
+        loss_atol=1e-6,
+    )
+    optimizer = ts_optimizer(
+        mb_path_cpu, **region_loss("fixed", ["E", "F_mag"], [0.5, 2.0])
+    )
+    optimizer.optimization_step(mb_path_cpu, main, update_path=False)
+    region = optimizer._ts_region_integrator
+    for setting in (
+        "method",
+        "integrate_gradient",
+        "norm",
+        "max_iter",
+        "trade_speed_for_memory",
+        "evaluation_buffer",
+        "result_device",
+        "record_evaluations",
+        "runtime_checks",
+        "track_loss",
+        "loss_rtol",
+        "loss_atol",
+        "device",
+        "dtype",
+    ):
+        assert getattr(region, setting) == getattr(main, setting), setting
+    assert torch.equal(region.initial_mesh, main.initial_mesh)
+    assert region._state.max_batch == main._state.max_batch == 300
+    assert [(t.name, t.scale) for t in region._terms] == [("E", 0.5), ("F_mag", 2.0)]
+    assert (region.rtol, region.atol, region.track_ts) == (1e-2, 0.0, False)
+    optimizer.optimization_step(mb_path_cpu, main, update_path=False)
+    assert optimizer._ts_region_integrator is region
+
+
 @pytest.mark.parametrize(
     "keys", [{"dtype": None}, {"dtype": torch.float32}, {"device": None}]
 )
