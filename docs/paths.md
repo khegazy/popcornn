@@ -124,7 +124,8 @@ output reshaping, periodic-boundary wrapping, fixed-atom masking, and
 the `forward` interface popcornn calls. It also exposes
 `ts_search(samples)` which downstream consumers (the logger, the
 convergence trigger) use to populate `ts_time`, `ts_energy`,
-`ts_force`, `ts_force_mag`, and `barrier` on the path object.
+`ts_force`, `ts_force_mag`, and `barrier` on the path object (all
+`None` when the path has no TS), and `n_peaks`.
 
 ## Why parameterize the path?
 

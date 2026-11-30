@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import warnings
+
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -28,12 +30,17 @@ if __name__ == "__main__":
 
     # Write the final images, or plot them on the contours of a 2D potential
     final_images = my_path.get_discrete_path()
-    ts_image = my_path.get_ts()
-    if isinstance(ts_image, Atoms):
+    try:
+        ts_image = my_path.get_ts()
+    except ValueError as error:  # the path has no TS
+        warnings.warn(f"No transition state found: {error}", stacklevel=1)
+        ts_image = None
+    if isinstance(final_images[0], Atoms):
         write("popcornn_path.xyz", final_images)
-        write("popcornn_ts.xyz", ts_image)
+        if ts_image is not None:
+            write("popcornn_ts.xyz", ts_image)
     else:
-        path, ts = np.array(final_images), np.array(ts_image["ts_positions"])
+        path = np.array(final_images)
         pad = np.ptp(path, axis=0).max() / 3
         x, y = np.meshgrid(
             *[
@@ -41,20 +48,24 @@ if __name__ == "__main__":
                 for lo, hi in zip(path.min(axis=0), path.max(axis=0), strict=True)
             ]
         )
-        grid = torch.tensor(
-            np.stack([x.ravel(), y.ravel()], axis=-1),
+        # The grid, then the drawn path's points, in one potential call.
+        points = torch.tensor(
+            np.concatenate([np.stack([x.ravel(), y.ravel()], axis=-1), path]),
             device=my_path.device,
             dtype=my_path.dtype,
             requires_grad=True,
         )
-        energies = (
-            my_path.path.potential(grid)
-            .energies.detach()
-            .cpu()
-            .numpy()
-            .reshape(x.shape)
+        point_energies = (
+            my_path.path.potential(points).energies.detach().cpu().numpy()[:, 0]
         )
-        ts_energy = ts_image["ts_energies"][0][0]
+        energies = point_energies[: x.size].reshape(x.shape)
+        # Contours are set from the TS energy, or without a TS from the
+        # highest energy on the drawn path.
+        ts_energy = (
+            ts_image["ts_energies"][0][0]
+            if ts_image is not None
+            else point_energies[x.size :].max()
+        )
         levels = np.arange(
             energies.min(), energies.max(), (ts_energy - energies.min()) / 5
         )  # five contours below the TS
@@ -67,11 +78,13 @@ if __name__ == "__main__":
             vmax=2 * ts_energy - energies.min(),
             linestyles="solid",
             linewidths=1,
-        )  # white at the TS energy
+        )  # white at the TS energy (without a TS, the path's highest energy)
         plt.plot(path[:, 0], path[:, 1], color="k", linewidth=2)
-        plt.scatter(
-            ts[:, 0], ts[:, 1], marker="x", color="tab:red", label="TS", zorder=3
-        )
+        if ts_image is not None:
+            ts = np.array(ts_image["ts_positions"])
+            plt.scatter(
+                ts[:, 0], ts[:, 1], marker="x", color="tab:red", label="TS", zorder=3
+            )
+            plt.legend(loc="upper left")
         plt.gca().set(aspect="equal", xticks=[], yticks=[])
-        plt.legend(loc="upper left")
         plt.savefig("popcornn_path.pdf", bbox_inches="tight")

@@ -53,7 +53,7 @@ class _StageLogger:
             f"  {'iter':>6s}    {'step_s':>8s}  "
             f"  {'loss':>12s}    {'grad':>12s}  "
             f"  {'barrier':>8s}    {'force':>8s}  "
-            f"  {'ts_time':>8s}    {'crossings':>8s}  "
+            f"  {'ts_time':>8s}    {'peaks':>8s}  "
         )
         logger.info(header)
         self._t_start = time.perf_counter()
@@ -72,18 +72,18 @@ class _StageLogger:
         barrier=None,
         ts_force=None,
         ts_time=None,
-        n_crossings=None,
+        n_peaks=None,
     ):
         loss_str = "—" if loss is None else f"{loss:12.4e}"
         barrier_str = "—" if barrier is None else f"{barrier:8.4f}"
         force_str = "—" if ts_force is None else f"{float(ts_force.norm().item()):8.4f}"
         ts_time_str = "—" if ts_time is None else f"{ts_time:8.2f}"
-        crossings_str = "—" if n_crossings is None else f"{n_crossings:>8d}"
+        peaks_str = "—" if n_peaks is None else f"{n_peaks:>8d}"
         line = (
             f"  {it:>6d}    {step_s:8.4f}  "
             f"  {loss_str:>12s}    {grad_norm:12.4e}  "
             f"  {barrier_str:>8s}    {force_str:>8s}  "
-            f"  {ts_time_str:>8s}    {crossings_str:>8s}  "
+            f"  {ts_time_str:>8s}    {peaks_str:>8s}  "
         )
         logger.info(line)
 
@@ -112,17 +112,19 @@ class _StageLogger:
         barrier (``E_TS - E_reactant``), and ``|F| = ‖ts_force‖`` at the
         predicted TS. The caller (``Popcornn._optimize``) runs one final
         ``integrator.integrate_path`` with ``track_loss`` / ``track_ts``
-        on right before this call, so ``barrier`` and ``ts_force`` are
-        always populated.
+        on right before this call; ``barrier`` and ``ts_force`` are
+        ``None`` when the path has no TS, and print as "—".
         """
         wall = self.wall_s()
         # it = -1 after a stage with num_optimizer_iterations=0 (no iteration ran).
         s_iter = wall / (it + 1) if it >= 0 else float("nan")
+        barrier_str = "—" if barrier is None else f"{float(barrier):.4f}"
+        force_str = "—" if ts_force is None else f"{float(ts_force.norm().item()):.4f}"
         line = (
             f"stage {self.stage_idx} done  iters={it + 1}  "
             f"time={wall:.1f}s  time/iter={s_iter:.4f}s  "
-            f"barrier={float(barrier):.4f}  "
-            f"ts_force_norm={float(ts_force.norm().item()):.4f}"
+            f"barrier={barrier_str}  "
+            f"ts_force_norm={force_str}"
         )
         logger.info(line)
 
@@ -371,8 +373,17 @@ class Popcornn:
     def get_ts(self, output_ase_atoms=True):
         """
         Get the predicted transition state frame.
+
+        The TS is the one the last ``ts_search`` found, which runs at the end
+        of every stage of ``optimize_path``. Raises ``ValueError`` when there
+        is none: the path has no peak between its endpoints that is higher
+        than both endpoints, or ``optimize_path`` has not run.
         """
-        # Get the last integrator
+        if self.path.ts_time is None:
+            raise ValueError(
+                "No transition state: the path has no peak between its endpoints "
+                "that is higher than both endpoints, or optimize_path has not run."
+            )
         time = torch.tensor([self.path.ts_time], device=self.device, dtype=self.dtype)
         path_output = self.path(
             time, return_velocities=True, return_energies=True, return_forces=True
@@ -510,13 +521,13 @@ class Popcornn:
             barrier = None
             ts_force = None
             ts_time = None
-            n_crossings = None
+            n_peaks = None
             if self.track_ts:
-                b = getattr(self.path, "barrier", None)
+                b = self.path.barrier
                 barrier = b.item() if b is not None else None
-                ts_force = getattr(self.path, "ts_force", None)
-                ts_time = getattr(self.path, "ts_time", None)
-                n_crossings = getattr(self.path, "n_crossings", None)
+                ts_force = self.path.ts_force
+                ts_time = self.path.ts_time
+                n_peaks = self.path.n_peaks
 
             stage_log.row(
                 optim_idx,
@@ -526,7 +537,7 @@ class Popcornn:
                 barrier=barrier,
                 ts_force=ts_force,
                 ts_time=ts_time,
-                n_crossings=n_crossings,
+                n_peaks=n_peaks,
             )
 
             stage_log.metrics(
@@ -541,7 +552,7 @@ class Popcornn:
                 ts_force_norm=(
                     float(ts_force.norm().item()) if ts_force is not None else None
                 ),
-                n_crossings=n_crossings,
+                n_peaks=n_peaks,
             )
 
             # Save the path
@@ -601,13 +612,11 @@ class Popcornn:
         integrator.track_ts = True
         integral_output = integrator.integrate_path(self.path)
         self.path.ts_search(integral_output.samples)
-        final_barrier = self.path.barrier.item()
-        final_ts_force = self.path.ts_force
 
         stage_log.end(
             optim_idx,
-            barrier=final_barrier,
-            ts_force=final_ts_force,
+            barrier=self.path.barrier,
+            ts_force=self.path.ts_force,
         )
         stage_log.close()
 

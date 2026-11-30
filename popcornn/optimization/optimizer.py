@@ -187,9 +187,10 @@ class PathOptimizer:
 
         #####  Transition State  #####
         # ts_search reads the per-quadrature-point (t, E, dE/dt) cache the
-        # integrator collected during the gradient pass, brackets the
-        # interior sign change of dE/dt, linearly interpolates t_TS, and
-        # does one fresh path.forward at t_TS to get model-truth E/F.
+        # integrator collected during the gradient pass, brackets the peaks
+        # of E between the endpoints, linearly interpolates t at each, and
+        # does one batched fresh path.forward to keep the highest peak that
+        # is above both endpoints (or no TS).
         if self.track_ts and integral_output.samples is not None:
             path.ts_search(integral_output.samples)
 

@@ -138,29 +138,37 @@ the predicted TS time, useful e.g. for minimizing the force magnitude
 at the TS (`F_mag` as a TS-time loss). The scales can be scheduled
 with `ts_time_loss_schedulers`.
 
-The TS itself is picked by `BasePath.ts_search`: linearly interpolate
-$t$ at **every** interior `dE/dt = 0` sign change on the
-per-quadrature-point sample cache the integrator already collects,
-append the two endpoints ($t = 0$ and $t = 1$) as candidates, evaluate
-the path at every candidate in one batched forward, and pick the
-candidate with the highest model-truth energy. Two consequences:
+The TS itself is picked by `BasePath.ts_search`. On the
+per-quadrature-point sample cache the integrator already collects, it
+finds every **peak** of the energy strictly between the endpoints (where
+`dE/dt` goes from positive to non-positive between two samples),
+linearly interpolates $t$ to `dE/dt = 0` inside each, evaluates the
+path at every peak and at both endpoints in one batched forward, and
+keeps the peak with the highest model-truth energy. Consequences:
 
 - On wiggly paths (high-capacity MLP, adversarial quadrature,
-  multi-basin landscapes) where there are multiple interior `dE/dt = 0`
-  brackets, the model-truth ranking picks the rate-limiting saddle.
-- For a **barrierless** reaction (no interior maximum), the
-  argmax-over-candidates correctly picks the higher-energy endpoint,
-  and the reported barrier is $\max(E_R, E_P) - E_R$ — either zero
-  (exoergic) or $E_P - E_R$ (endoergic).
+  multi-basin landscapes) with several peaks, the model-truth ranking
+  picks the rate-limiting saddle. Dips (energy minima) are never
+  candidates.
+- An endpoint is never the TS. The TS must be strictly higher in energy
+  than both the reactant ($t = 0$) and the product ($t = 1$). A path
+  with no peak, or whose highest peak is not higher than both endpoints
+  (for example a **barrierless** reaction), has **no TS**.
+- Samples at exactly $t = 0$ or $t = 1$ are not scanned: the endpoints
+  are minima, so `dE/dt` there is zero up to rounding and its sign is
+  noise.
 
-The same call also populates `path.ts_time`, `path.ts_energy`,
-`path.ts_force`, `path.ts_force_mag`, and `path.barrier`.
+With a TS, the call populates `path.ts_time`, `path.ts_energy`,
+`path.ts_force`, `path.ts_force_mag`, and `path.barrier`
+($E_\text{TS} - E_R$, positive). Without one, these five are `None`
+and `Popcornn.get_ts()` raises `ValueError`. Every call also sets
+`path.n_peaks`, the number of peaks found.
 
 ## Logging per-iteration state
 
 Every run prints a progress table to the screen (stdout): one header at
 stage start, one row per iteration, plus the convergence and stage-end
-lines. Columns: `iter / step_s / loss / grad / barrier / force / ts_time / crossings`.
+lines. Columns: `iter / step_s / loss / grad / barrier / force / ts_time / peaks`.
 The table is on by default, with no setup needed. It is written through Python's
 standard `logging` module, at INFO, on loggers named `popcornn.*`.
 Two `Popcornn` constructor arguments control where it goes:
@@ -190,13 +198,15 @@ to the `Popcornn` constructor. Each stage `i` writes one JSONL row per
 iteration to `<dir>/stage_<i>_metrics.jsonl` with fields:
 
 ```
-iter, loss, grad_norm, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_crossings
+iter, loss, grad_norm, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_peaks
 ```
 
 Rows are flushed each iteration so a killed run still leaves a valid
-file. The `barrier`, `ts_force_norm` and `n_crossings` fields are non-null
-only when `track_ts=True` was passed to the `Popcornn` constructor; the
-`loss` field is non-null only when `track_loss=True` was passed.
+file. The `barrier`, `ts_force_norm` and `n_peaks` fields are non-null
+only when `track_ts=True` was passed to the `Popcornn` constructor, and
+`barrier` and `ts_force_norm` are also null on an iteration whose path
+has no TS; the `loss` field is non-null only when `track_loss=True` was
+passed.
 
 After the optimizer-loop trigger fires, popcornn runs **one diagnostic
 integration with `track_loss + track_ts` on** and reports the barrier
@@ -205,6 +215,8 @@ and `|F|` at the predicted TS on the stage-end line:
 ```
 stage 0 done  iters=5  time=0.4s  time/iter=0.0878s  barrier=119.2379  ts_force_norm=86.1377
 ```
+
+When the path has no TS, both values print as `—`.
 
 This is the most reliable single number for "how converged did this
 stage actually get".

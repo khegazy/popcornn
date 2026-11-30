@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+The transition-state (TS) search never reports an endpoint as the TS.
+
+### Changed
+
+- **Breaking:** the TS is now the highest peak of the energy strictly between the endpoints, and only if it is strictly higher than both the reactant and the product. A path with no peak, or whose highest peak is not higher than both endpoints (for example a barrierless reaction), now has no TS: `path.ts_time`, `ts_energy`, `ts_force`, `ts_force_mag` and `barrier` are `None`, `Popcornn.get_ts()` raises `ValueError`, the stage-end log line prints `barrier=—  ts_force_norm=—`, and `examples/run.py` warns and writes no `popcornn_ts.xyz`. Before, the higher endpoint was reported, with a barrier of zero or `E_P - E_R`.
+- **Breaking:** `path.n_crossings` is renamed `n_peaks` and counts the peaks found, not every sign change of `dE/dt`. The metrics-file field `n_crossings` (written with `log_path`) is renamed `n_peaks`, which breaks scripts that read it, and the progress-table column `crossings` is renamed `peaks`. `BasePath.__init__` now sets all six TS fields to `None`.
+
+### Fixed
+
+- With Gauss–Kronrod quadrature (`gk7`, the default, and `gk21`), a TS between the first two or the last two samples is now found. Before, those two segments were never scanned, so a TS close to an endpoint was missed and the endpoint was reported instead. Samples at exactly `t = 0` or `t = 1`, which Clenshaw–Curtis and the Runge–Kutta methods place there, are still not scanned, because the sign of `dE/dt` at a minimum is rounding noise. See the [advanced docs](https://github.com/khegazy/popcornn/blob/main/docs/advanced.md#transition-state-losses).
+- `BasePath.ts_search` raises `ValueError` when `dE/dt` in the samples, or the energy it evaluates at `t = 0`, `t = 1` or a peak, is NaN or inf. Before, a NaN in `dE/dt` dropped the peak it touched, and a NaN energy could win the search; with the new rule either would read as "no TS". It also raises when the potential returns more than one energy column, which it never checked before.
+
 ## [0.5.0] - 2026-11-28
 
 Removes the leftover rotation and translation flags from `BasePotential`, and the unused plotting modules `popcornn.tools.visualize` and `popcornn.tools.traceplot`; fixes the strict docs build.
