@@ -18,7 +18,14 @@ import pytest
 import torch
 
 from popcornn.tools import PathIntegrator
-from tests import CHEAP_TOLERANCES, IMAGES_DIR, TEST_SEED, starting_mesh
+from tests import (
+    CHEAP_TOLERANCES,
+    IMAGES_DIR,
+    MB_IMAGES,
+    TEST_SEED,
+    make_path,
+    starting_mesh,
+)
 
 _ORIGINAL_INIT = PathIntegrator.__init__
 _INIT_SIGNATURE = inspect.signature(_ORIGINAL_INIT)
@@ -139,6 +146,19 @@ def cheap_integrator_params():
         "runtime_checks": True,
         "initial_mesh": starting_mesh(TEST_SEED),
     }
+
+
+@pytest.fixture
+def mb_path(device: torch.device, dtype: torch.dtype):
+    """A fresh Muller-Brown MLP path on every device and dtype; it has one TS
+    (at t ~ 0.52 in float64 and t ~ 0.47 in float32)."""
+    return make_path(MB_IMAGES, "muller_brown", device, dtype)
+
+
+@pytest.fixture
+def mb_path_cpu():
+    """The Muller-Brown MLP path of ``mb_path``, on the CPU in float64."""
+    return make_path(MB_IMAGES, "muller_brown", torch.device("cpu"), torch.float64)
 
 
 def pytest_make_parametrize_id(config, val, argname) -> str | None:

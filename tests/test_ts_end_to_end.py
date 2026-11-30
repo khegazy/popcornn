@@ -14,7 +14,6 @@ and ``examples/run.py``.
 
 from __future__ import annotations
 
-import json
 import runpy
 import sys
 from pathlib import Path
@@ -26,7 +25,7 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
-from tests import NO_TS_IMAGES, NO_TS_MESSAGE
+from tests import NO_TS_IMAGES, NO_TS_MESSAGE, stage_metrics
 
 RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"
 
@@ -92,10 +91,7 @@ def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
     screen = capsys.readouterr().out.splitlines()
     assert screen[-1].startswith("stage 0 done")
     assert screen[-1].endswith("barrier=—  ts_force_norm=—"), screen[-1]
-    rows = [
-        json.loads(line)
-        for line in (tmp_path / "stage_0_metrics.jsonl").read_text().splitlines()
-    ]
+    rows = stage_metrics(tmp_path, 0)
     assert len(rows) == 2
     for row in rows:
         assert "n_crossings" not in row

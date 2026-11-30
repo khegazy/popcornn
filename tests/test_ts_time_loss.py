@@ -15,7 +15,6 @@ it checks wiring, flags and log lines, not values.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 from pathlib import Path
@@ -25,131 +24,41 @@ import torch
 import yaml
 
 import popcornn.popcornn
-from popcornn import Popcornn
-from popcornn.optimization.optimizer import PathOptimizer, StepLosses
 from popcornn.paths.base_path import BasePath
-from popcornn.tools import PathIntegrator
 from tests import (
+    ADDITION_ROUNDING_LIMIT,
     CHEAP_TOLERANCES,
-    IMAGES_DIR,
     NO_TS_IMAGES,
     NO_TS_MESSAGE,
     REFERENCE_TOL,
-    TEST_SEED,
+    TS_LOSS_SKIP_WARNING,
+    flat_grad,
+    integrand_reference,
     make_path,
-    starting_mesh,
+    mb_popcornn,
+    mb_stage,
+    progress_table_rows,
+    stage_metrics,
+    step_without_update,
+    ts_integrator,
+    ts_optimizer,
 )
 
-MB_IMAGES = str(IMAGES_DIR / "muller_brown.json")
-MB_ENDPOINTS = [[-0.558, 1.442], [0.623, 0.028]]  # the 2-image Muller-Brown run
 EXAMPLE_CONFIGS = Path(__file__).parents[1] / "examples" / "configs"
-TS_FIELDS = ("ts_time", "ts_energy", "ts_force", "ts_force_mag", "barrier", "n_peaks")
-SKIP_WARNING = "the path has no transition state, so the TS losses are skipped"
-
-# Limit on |grad(TS loss on) - grad(TS loss off) - reference TS gradient|,
-# relative to the largest entry of grad(TS loss off) (test 2). The two runs
-# compute the path integral identically, so the only error is the rounding of
-# one addition and one subtraction. Measured worst over starting_mesh(0..9),
-# both gradient modes, CPU (2026-11-30): 5.4e-17.
-ADDITION_ROUNDING_LIMIT = 1e-15
+TS_FIELDS = (
+    "ts_time",
+    "ts_energy",
+    "ts_force",
+    "ts_force_mag",
+    "barrier",
+    "endpoint_energies",
+    "n_peaks",
+)
 
 
 # ---------------------------------------------------------------------------
 # Part 1: PathOptimizer and PathIntegrator directly
 # ---------------------------------------------------------------------------
-
-
-def _integrator(
-    device: torch.device,
-    integrate_gradient: bool,
-    pvre_scale: float = 1.0,
-    mesh_seed: int = TEST_SEED,
-    **kwargs,
-) -> PathIntegrator:
-    """A pvre integrator at the shipped tolerances, with ``track_ts`` on."""
-    return PathIntegrator(
-        **{
-            "path_integrand_names": ["pvre"],
-            "path_integrand_scales": [pvre_scale],
-            "rtol": 1.0,
-            "atol": 0.0,
-            "max_batch": 500,
-            "runtime_checks": True,
-            "initial_mesh": starting_mesh(mesh_seed),
-            "integrate_gradient": integrate_gradient,
-            "track_ts": True,
-            "device": device,
-            "dtype": torch.float64,
-            **kwargs,
-        }
-    )
-
-
-def _optimizer(path: BasePath, **kwargs) -> PathOptimizer:
-    """Adam on ``path`` with ``track_ts`` on; ``kwargs`` add or replace settings."""
-    return PathOptimizer(
-        **{
-            "path": path,
-            "optimizer": {"name": "adam", "lr": 1e-3},
-            "track_ts": True,
-            "device": path.device,
-            "dtype": torch.float64,
-            **kwargs,
-        }
-    )
-
-
-def _params(path: BasePath) -> list[torch.Tensor]:
-    """The parameters the integrator and the TS loss differentiate."""
-    return [p for p in path.parameters() if p.requires_grad]
-
-
-def _grad(path: BasePath) -> torch.Tensor:
-    """``param.grad`` of every parameter, flattened into one ``[D]`` vector."""
-    return torch.cat([p.grad.reshape(-1) for p in _params(path)])
-
-
-def _step(
-    path: BasePath, integrator: PathIntegrator, **optimizer_kwargs
-) -> tuple[StepLosses, torch.Tensor]:
-    """One step of a fresh optimizer that leaves the path unchanged.
-
-    Returns the step's losses and the flat ``param.grad`` it left.
-    """
-    losses = _optimizer(path, **optimizer_kwargs).optimization_step(
-        path, integrator, update_path=False
-    )
-    return losses, _grad(path)
-
-
-def _reference(
-    path: BasePath, names: list[str], scales: list[float]
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """The TS loss and its flat gradient at ``path.ts_time``, by hand.
-
-    Independent of the integrand classes, ``evaluate_integrand_sum`` and the
-    optimizer: ``E`` is the energy and ``F_mag`` the norm of the force, both
-    read from one ``path`` call, and the gradient comes from
-    ``torch.autograd.grad``.
-    """
-    t = path.ts_time.detach().reshape(1, 1)
-    out = path(t, return_energies=True, return_forces=True)
-    per_name = {"E": out.energies[0, 0], "F_mag": torch.linalg.norm(out.forces[0])}
-    value = sum(w * per_name[name] for name, w in zip(names, scales, strict=True))
-    grads = torch.autograd.grad(value, _params(path))
-    return value.detach(), torch.cat([g.reshape(-1) for g in grads])
-
-
-@pytest.fixture
-def mb_path(device: torch.device, dtype: torch.dtype) -> BasePath:
-    """A fresh Muller-Brown MLP path on every device and dtype; it has one TS
-    (at t ~ 0.52 in float64 and t ~ 0.47 in float32)."""
-    return make_path(MB_IMAGES, "muller_brown", device, dtype)
-
-
-@pytest.fixture
-def mb_path_cpu() -> BasePath:
-    return make_path(MB_IMAGES, "muller_brown", torch.device("cpu"), torch.float64)
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
@@ -172,10 +81,10 @@ def test_ts_gradient_matches_autograd_reference(
     must stay on the path's device and in its dtype. Measured worst in
     float32 over starting_mesh(0..9), both modes, CPU and A100: 0
     (2026-11-30), as in float64."""
-    integrator = _integrator(
+    integrator = ts_integrator(
         device, integrate_gradient, pvre_scale=0.0, norm=norm, dtype=dtype
     )
-    losses, grad = _step(
+    losses, grad = step_without_update(
         mb_path,
         integrator,
         ts_time_loss_names=names,
@@ -183,7 +92,7 @@ def test_ts_gradient_matches_autograd_reference(
         dtype=dtype,
     )
     assert mb_path.ts_time is not None, "the test needs a path with a TS"
-    value, reference = _reference(mb_path, names, scales)
+    value, reference = integrand_reference(mb_path, names, scales)
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
     tol = REFERENCE_TOL[dtype]
@@ -200,11 +109,15 @@ def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
     them, as they are without the loss. ``total`` is the path loss plus the TS
     loss."""
     device = mb_path_cpu.device
-    integrator_off = _integrator(device, integrate_gradient, track_loss=True)
-    integrator_on = _integrator(device, integrate_gradient, track_loss=True)
-    losses_off, grad_off = _step(mb_path_cpu, integrator_off)
-    losses_on, grad_on = _step(mb_path_cpu, integrator_on, ts_time_loss_names=["F_mag"])
-    _, reference = _reference(mb_path_cpu, ["F_mag"], [1.0])
+    losses_off, grad_off = step_without_update(
+        mb_path_cpu, ts_integrator(device, integrate_gradient)
+    )
+    losses_on, grad_on = step_without_update(
+        mb_path_cpu,
+        ts_integrator(device, integrate_gradient),
+        ts_time_loss_names=["F_mag"],
+    )
+    _, reference = integrand_reference(mb_path_cpu, ["F_mag"], [1.0])
 
     grad_integral_on = integrator_on.integral_output.grad_integral
     assert torch.equal(grad_integral_on, integrator_off.integral_output.grad_integral)
@@ -225,29 +138,29 @@ def test_no_ts_skips_the_loss(caplog, integrate_gradient):
     tolerances: at rtol=1, atol=0 the sphere's pvre integral took minutes."""
     device = torch.device("cpu")
     path = make_path(NO_TS_IMAGES, "sphere", device, torch.float64)
-    integrator_off = _integrator(device, integrate_gradient, **CHEAP_TOLERANCES)
-    integrator_on = _integrator(device, integrate_gradient, **CHEAP_TOLERANCES)
-    optimizer_off = _optimizer(path)
-    optimizer_on = _optimizer(path, ts_time_loss_names=["F_mag"])
+    integrator_off = ts_integrator(device, integrate_gradient, **CHEAP_TOLERANCES)
+    integrator_on = ts_integrator(device, integrate_gradient, **CHEAP_TOLERANCES)
+    optimizer_off = ts_optimizer(path)
+    optimizer_on = ts_optimizer(path, ts_time_loss_names=["F_mag"])
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         for _ in range(3):
             optimizer_off.optimization_step(path, integrator_off, update_path=False)
-            grad_off = _grad(path)
+            grad_off = flat_grad(path)
             losses = optimizer_on.optimization_step(
                 path, integrator_on, update_path=False
             )
             assert path.ts_time is None
-            assert torch.equal(_grad(path), grad_off)
+            assert torch.equal(flat_grad(path), grad_off)
             assert losses.ts is None
             assert losses.ts_grad_norm is None
         assert optimizer_on.ts_loss_skips == 3
         assert optimizer_off.ts_loss_skips == 0
 
-        next_stage = _optimizer(path, ts_time_loss_names=["F_mag"])
+        next_stage = ts_optimizer(path, ts_time_loss_names=["F_mag"])
         next_stage.optimization_step(path, integrator_on, update_path=False)
         assert next_stage.ts_loss_skips == 1
 
-    warnings = [r for r in caplog.records if SKIP_WARNING in r.getMessage()]
+    warnings = [r for r in caplog.records if TS_LOSS_SKIP_WARNING in r.getMessage()]
     assert [r.levelno for r in warnings] == [logging.WARNING] * 2
     assert all(r.name == "popcornn.optimization.optimizer" for r in warnings)
 
@@ -262,16 +175,16 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
     device = path.device
 
     def step_converged(threshold: float, **ts_loss) -> bool:
-        optimizer = _optimizer(path, threshold=threshold, patience=1, **ts_loss)
+        optimizer = ts_optimizer(path, threshold=threshold, patience=1, **ts_loss)
         optimizer.optimization_step(
-            path, _integrator(device, integrate_gradient), update_path=False
+            path, ts_integrator(device, integrate_gradient), update_path=False
         )
         return optimizer.converged
 
     # The path gradient alone, and the TS gradients of F_mag and E at weight 1.
-    _, grad_path = _step(path, _integrator(device, integrate_gradient))
-    _, grad_f = _reference(path, ["F_mag"], [1.0])
-    _, grad_e = _reference(path, ["E"], [1.0])
+    _, grad_path = step_without_update(path, ts_integrator(device, integrate_gradient))
+    _, grad_f = integrand_reference(path, ["F_mag"], [1.0])
+    _, grad_e = integrand_reference(path, ["E"], [1.0])
     # Total above, path below: F_mag at a weight whose gradient is 10 times
     # the path gradient's norm, so the total norm is at least 9 times larger.
     # Total below, path above: E at the weight w* that cancels the part of the
@@ -280,8 +193,10 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
     w_star = -(grad_path @ grad_e).item() / (grad_e @ grad_e).item()
     for name, weight, total_is_larger in [("F_mag", w_up, True), ("E", w_star, False)]:
         ts_loss = {"ts_time_loss_names": [name], "ts_time_loss_scales": [weight]}
-        losses, grad = _step(path, _integrator(device, integrate_gradient), **ts_loss)
-        path_norm, total_norm = losses.path_grad_norm.item(), grad.norm().item()
+        losses, grad = step_without_update(
+            path, ts_integrator(device, integrate_gradient), **ts_loss
+        )
+        path_norm, total_norm = losses.path.grad_norm.item(), grad.norm().item()
         assert (total_norm > path_norm) is total_is_larger, (
             name,
             path_norm,
@@ -297,10 +212,12 @@ def test_ts_entries_none_when_loss_off_or_zero_weight(mb_path_cpu, integrate_gra
     entries are None and ``param.grad`` is the path gradient alone. With
     ``track_loss`` off, ``path`` and ``total`` are None too."""
     device = mb_path_cpu.device
-    losses_off, grad_off = _step(mb_path_cpu, _integrator(device, integrate_gradient))
-    losses_zero, grad_zero = _step(
+    losses_off, grad_off = step_without_update(
+        mb_path_cpu, ts_integrator(device, integrate_gradient)
+    )
+    losses_zero, grad_zero = step_without_update(
         mb_path_cpu,
-        _integrator(device, integrate_gradient),
+        ts_integrator(device, integrate_gradient),
         ts_time_loss_names=["E", "F_mag"],
         ts_time_loss_scales=[0.0, 0.0],
     )
@@ -317,7 +234,7 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
     """Test 6. A TS loss in a stage with track_ts off raises when the stage
     is built."""
     with pytest.raises(ValueError, match="ts_time_loss_names needs the TS search"):
-        _optimizer(mb_path_cpu, track_ts=False, ts_time_loss_names=["F_mag"])
+        ts_optimizer(mb_path_cpu, track_ts=False, ts_time_loss_names=["F_mag"])
 
 
 @pytest.mark.parametrize(
@@ -346,14 +263,14 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
 def test_ts_loss_config_errors(mb_path_cpu, kwargs, error, match):
     """Test 6. Bad TS-loss settings raise when the optimizer is built."""
     with pytest.raises(error, match=match):
-        _optimizer(mb_path_cpu, **kwargs)
+        ts_optimizer(mb_path_cpu, **kwargs)
 
 
 def test_ts_loss_refuses_a_stale_ts(mb_path_cpu):
     """Test 6. An integrator without samples runs no TS search, so the TS
     loss would read a TS left over from an earlier step: it raises."""
-    integrator = _integrator(mb_path_cpu.device, True, track_ts=False)
-    optimizer = _optimizer(mb_path_cpu, ts_time_loss_names=["F_mag"])
+    integrator = ts_integrator(mb_path_cpu.device, True, track_ts=False)
+    optimizer = ts_optimizer(mb_path_cpu, ts_time_loss_names=["F_mag"])
     with pytest.raises(ValueError, match="build it with track_ts=True"):
         optimizer.optimization_step(mb_path_cpu, integrator, update_path=False)
 
@@ -361,33 +278,6 @@ def test_ts_loss_refuses_a_stale_ts(mb_path_cpu):
 # ---------------------------------------------------------------------------
 # Part 2: the flag and the logs through Popcornn
 # ---------------------------------------------------------------------------
-
-
-def _stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:
-    """A Muller-Brown pvre stage dict, as a YAML config would give it.
-
-    ``keys`` are extra stage keys (``track_ts``) or, under ``optimizer``,
-    extra ``optimizer_params`` (the TS-loss keys).
-    """
-    optimizer_params = {"optimizer": {"name": "adam", "lr": 1e-3}}
-    optimizer_params.update(keys.pop("optimizer", {}))
-    return {
-        "potential_params": {"name": "muller_brown"},
-        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
-        "optimizer_params": optimizer_params,
-        "num_optimizer_iterations": n_iter,
-        **keys,
-    }
-
-
-def _popcornn(images=MB_ENDPOINTS, **kwargs) -> Popcornn:
-    return Popcornn(
-        images=images,
-        path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
-        device="cpu",
-        dtype="float64",
-        **kwargs,
-    )
 
 
 def _record_constructions(monkeypatch, events: list) -> None:
@@ -415,9 +305,9 @@ def test_stage_flag_guards_every_ts_search(monkeypatch, cheap_integrator_params)
     its end; a stage with it on runs one per iteration and one at the end."""
     events = []
     _record_constructions(monkeypatch, events)
-    _popcornn(quiet=True).optimize_path(
-        _stage(cheap_integrator_params, n_iter=2, track_ts=False),
-        _stage(cheap_integrator_params, n_iter=2),
+    mb_popcornn(quiet=True).optimize_path(
+        mb_stage(cheap_integrator_params, n_iter=2, track_ts=False),
+        mb_stage(cheap_integrator_params, n_iter=2),
     )
     assert events == [
         ("PathIntegrator", False),
@@ -447,19 +337,19 @@ def test_stage_track_ts_overrides_constructor(
     wins when given, and both PathIntegrator and PathOptimizer get it."""
     events = []
     _record_constructions(monkeypatch, events)
-    mep = _popcornn(quiet=True, **constructor)
+    mep = mb_popcornn(quiet=True, **constructor)
     assert mep.track_ts is constructor.get("track_ts", True)
-    mep.optimize_path(_stage(cheap_integrator_params, **stage))
+    mep.optimize_path(mb_stage(cheap_integrator_params, **stage))
     assert events[:2] == [("PathIntegrator", expected), ("PathOptimizer", expected)]
 
 
 @pytest.mark.parametrize("where", ["constructor", "stage"])
 def test_track_ts_must_be_a_bool(cheap_integrator_params, where):
     """Test 7. A string such as "false" would be truthy; it raises instead."""
-    mep = _popcornn(
+    mep = mb_popcornn(
         quiet=True, **({"track_ts": "false"} if where == "constructor" else {})
     )
-    stage = _stage(
+    stage = mb_stage(
         cheap_integrator_params, **({"track_ts": "false"} if where == "stage" else {})
     )
     with pytest.raises(TypeError, match="track_ts must be True or False"):
@@ -468,13 +358,13 @@ def test_track_ts_must_be_a_bool(cheap_integrator_params, where):
 
 def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
     """Test 6, through Popcornn: the stage is refused before it runs."""
-    stage = _stage(
+    stage = mb_stage(
         cheap_integrator_params,
         track_ts=False,
         optimizer={"ts_time_loss_names": ["F_mag"]},
     )
     with pytest.raises(ValueError, match="track_ts is off"):
-        _popcornn(quiet=True).optimize_path(stage)
+        mb_popcornn(quiet=True).optimize_path(stage)
 
 
 def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_params):
@@ -483,16 +373,18 @@ def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_para
     on the path, nor at its end), and makes get_ts raise, naming track_ts. The
     flag comes from the stage in the first run and from the constructor in the
     second, so the rows' TS columns are checked to follow the stage's value."""
-    mep = _popcornn(track_ts=False)
-    mep.optimize_path(_stage(cheap_integrator_params, track_ts=True))
+    mep = mb_popcornn(track_ts=False)
+    mep.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
     assert mep.path.ts_time is not None, "the test needs a first stage with a TS"
-    rows = _table_rows(capsys.readouterr().out.splitlines())
-    assert all(math.isfinite(float(row[6])) for row in rows)  # barrier
+    rows = progress_table_rows(capsys.readouterr().out.splitlines())
+    assert all(math.isfinite(float(row["barrier"])) for row in rows)
 
-    mep.optimize_path(_stage(cheap_integrator_params))
+    mep.optimize_path(mb_stage(cheap_integrator_params))
     screen = capsys.readouterr().out.splitlines()
-    for row in _table_rows(screen):
-        assert row[6:] == ["—"] * 4  # barrier, force, ts_time, peaks
+    for row in progress_table_rows(screen):
+        assert [row[column] for column in ("barrier", "force", "ts_time", "peaks")] == [
+            "—"
+        ] * 4
     last_line = screen[-1]
     assert last_line.endswith("barrier=—  ts_force_norm=—"), last_line
     assert all(getattr(mep.path, field) is None for field in TS_FIELDS)
@@ -520,46 +412,31 @@ def test_example_interpolation_stages_turn_track_ts_off():
     assert n_interpolation_stages >= 1
 
 
-def _metrics(log_path: Path, stage_idx: int) -> list[dict]:
-    lines = (log_path / f"stage_{stage_idx}_metrics.jsonl").read_text().splitlines()
-    return [json.loads(line) for line in lines]
-
-
-def _table_rows(screen: list[str]) -> list[list[str]]:
-    """The per-iteration rows of the progress table, split into columns:
-    iter, step_s, loss, grad, ts_loss, ts_grad, barrier, force, ts_time, peaks."""
-    return [
-        line.split()
-        for line in screen
-        if line.split()[:1] and line.split()[0].isdigit()
-    ]
-
-
-def test_ts_loss_columns_and_metrics(tmp_path, capsys, cheap_integrator_params):
+def test_ts_loss_columns_andstage_metrics(tmp_path, capsys, cheap_integrator_params):
     """Test 8. With a TS loss the table and the metrics file show its value and
     gradient norm; without one they show "—" and null."""
-    mep = _popcornn(log_path=str(tmp_path))
+    mep = mb_popcornn(log_path=str(tmp_path))
     mep.optimize_path(
-        _stage(
+        mb_stage(
             cheap_integrator_params,
             n_iter=2,
             optimizer={"ts_time_loss_names": ["F_mag"]},
         ),
-        _stage(cheap_integrator_params, n_iter=2),
+        mb_stage(cheap_integrator_params, n_iter=2),
     )
-    rows = _table_rows(capsys.readouterr().out.splitlines())
+    rows = progress_table_rows(capsys.readouterr().out.splitlines())
     assert len(rows) == 4
     for row in rows[:2]:
-        assert math.isfinite(float(row[4]))  # ts_loss
-        assert math.isfinite(float(row[5]))  # ts_grad
+        assert math.isfinite(float(row["ts_loss"]))
+        assert math.isfinite(float(row["ts_grad"]))
     for row in rows[2:]:
-        assert row[4:6] == ["—", "—"]
+        assert [row["ts_loss"], row["ts_grad"]] == ["—", "—"]
 
-    for row in _metrics(tmp_path, 0):
+    for row in stage_metrics(tmp_path, 0):
         assert isinstance(row["ts_loss"], float)
         assert isinstance(row["ts_grad_norm"], float)
         assert row["ts_loss_skips"] == 0
-    for row in _metrics(tmp_path, 1):
+    for row in stage_metrics(tmp_path, 1):
         assert row["ts_loss"] is None
         assert row["ts_grad_norm"] is None
         assert row["ts_loss_skips"] == 0
@@ -570,16 +447,16 @@ def test_skips_warned_once_per_stage_and_counted(
 ):
     """Test 8. On a path with no TS, each stage with a TS loss logs one
     warning and counts every skip in its metrics file."""
-    stage = _stage(
+    stage = mb_stage(
         cheap_integrator_params, n_iter=2, optimizer={"ts_time_loss_names": ["F_mag"]}
     )
     stage["potential_params"]["name"] = "sphere"
-    mep = _popcornn(images=NO_TS_IMAGES, log_path=str(tmp_path))
+    mep = mb_popcornn(images=NO_TS_IMAGES, log_path=str(tmp_path))
     mep.optimize_path(stage, stage)
 
     screen = capsys.readouterr().out.splitlines()
-    assert sum(SKIP_WARNING in line for line in screen) == 2
+    assert sum(TS_LOSS_SKIP_WARNING in line for line in screen) == 2
     for stage_idx in (0, 1):
-        rows = _metrics(tmp_path, stage_idx)
+        rows = stage_metrics(tmp_path, stage_idx)
         assert [row["ts_loss_skips"] for row in rows] == [1, 2]
         assert all(row["ts_loss"] is None for row in rows)
