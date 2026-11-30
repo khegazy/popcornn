@@ -204,14 +204,21 @@ def test_peak_between_the_first_two_samples_is_found(device):
     assert 0.002 < path.ts_time.item() < 0.01
 
 
-def test_sign_noise_at_an_endpoint_sample_is_ignored(device):
-    """Samples at t = 0 and t = 1 (as with Clenshaw-Curtis and Runge-Kutta). On a
-    rising path, a tiny negative dE/dt at t = 1 is rounding noise at a minimum,
-    not a peak: samples at the endpoints are not scanned. The TS fields alone
-    cannot show this (a candidate at t = 1 is not above E(1)), so n_peaks does."""
-    path = _line_path(lambda s: s, FORWARD, device)
+@pytest.mark.parametrize(
+    ("profile", "index", "noise"),
+    [(lambda s: s, -1, -1e-12), (lambda s: -s, 0, 1e-12)],
+    ids=["rising_noise_at_t1", "falling_noise_at_t0"],
+)
+def test_sign_noise_at_an_endpoint_sample_is_ignored(profile, index, noise, device):
+    """Samples at t = 0 and t = 1 (as with Clenshaw-Curtis and Runge-Kutta). A
+    dE/dt of the wrong sign at an endpoint (negative at t = 1 on a rising path,
+    positive at t = 0 on a falling one) is rounding noise at a minimum, not a
+    peak: samples at the endpoints are not scanned. The TS fields alone cannot
+    show this (a candidate at an endpoint is not above its energy), so n_peaks
+    does."""
+    path = _line_path(profile, FORWARD, device)
     samples = _samples(path, torch.linspace(0, 1, 9).tolist())
-    samples.dEdt[-1] = -1e-12
+    samples.dEdt[index] = noise
     _search(path, samples)
     _assert_no_ts(path, n_peaks=0)
 
