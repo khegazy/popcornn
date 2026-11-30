@@ -109,13 +109,11 @@ def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
     them, as they are without the loss. ``total`` is the path loss plus the TS
     loss."""
     device = mb_path_cpu.device
-    losses_off, grad_off = step_without_update(
-        mb_path_cpu, ts_integrator(device, integrate_gradient)
-    )
+    integrator_off = ts_integrator(device, integrate_gradient, track_loss=True)
+    integrator_on = ts_integrator(device, integrate_gradient, track_loss=True)
+    losses_off, grad_off = step_without_update(mb_path_cpu, integrator_off)
     losses_on, grad_on = step_without_update(
-        mb_path_cpu,
-        ts_integrator(device, integrate_gradient),
-        ts_time_loss_names=["F_mag"],
+        mb_path_cpu, integrator_on, ts_time_loss_names=["F_mag"]
     )
     _, reference = integrand_reference(mb_path_cpu, ["F_mag"], [1.0])
 
@@ -196,7 +194,7 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
         losses, grad = step_without_update(
             path, ts_integrator(device, integrate_gradient), **ts_loss
         )
-        path_norm, total_norm = losses.path.grad_norm.item(), grad.norm().item()
+        path_norm, total_norm = losses.path_grad_norm.item(), grad.norm().item()
         assert (total_norm > path_norm) is total_is_larger, (
             name,
             path_norm,

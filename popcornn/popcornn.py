@@ -564,17 +564,17 @@ class Popcornn:
             ts_grad_norm = (
                 losses.ts_grad_norm.item() if losses.ts_grad_norm is not None else None
             )
-            # The TS region loss's value (when track_loss is on), gradient norm
-            # and window bounds, all read from its integration result.
-            tsr = losses.ts_region
-            tsr_loss = (
-                float(tsr.loss[0].item())
-                if tsr is not None and tsr.loss is not None
+            tsr_loss = losses.ts_region.item() if losses.ts_region is not None else None
+            tsr_grad_norm = (
+                losses.ts_region_grad_norm.item()
+                if losses.ts_region_grad_norm is not None
                 else None
             )
-            tsr_grad_norm = tsr.grad_norm.item() if tsr is not None else None
-            tsr_t_i = tsr.mesh_init.item() if tsr is not None else None
-            tsr_t_f = tsr.mesh_final.item() if tsr is not None else None
+            tsr_t_i, tsr_t_f = (
+                (None, None)
+                if losses.ts_region_bounds is None
+                else (t.item() for t in losses.ts_region_bounds)
+            )
 
             # Per-iter TS diagnostics (only when track_ts triggered path.ts_search,
             # which sets path.barrier alongside path.ts_force).

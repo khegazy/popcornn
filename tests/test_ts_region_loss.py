@@ -5,7 +5,7 @@ The TS region loss is the integral of weighted integrands over a window
 al., arXiv:2611.22272 (2026), Supplementary Note B.5, Eq. B48). A second
 ``PathIntegrator``, owned by ``PathOptimizer``, integrates it. Adam steps on
 its gradient plus the others', but only the path integral's gradient norm
-decides convergence. ``StepLosses.ts_region`` holds its integration result.
+decides convergence. ``StepLosses.ts_region`` holds its value.
 
 The tests are numbered 1-9 in their docstrings. They
 build ``PathOptimizer`` and ``PathIntegrator`` directly on Muller-Brown, with
@@ -125,8 +125,7 @@ def region_reference(
     t_TS]`` and ``[t_TS, t_f]``, with the bounds the step reports. Splitting at
     the TS puts the corner of |F| on a converged path at a boundary.
     """
-    t_i = losses.ts_region.mesh_init[0].item()
-    t_f = losses.ts_region.mesh_final[0].item()
+    t_i, t_f = (t.item() for t in losses.ts_region_bounds)
     t_ts = path.ts_time.item()
     x, w = np.polynomial.legendre.leggauss(GL_NODES)
     times, weights = [], []
@@ -143,9 +142,18 @@ def region_reference(
     )
 
 
-def bounds(losses: StepLosses) -> tuple[torch.Tensor, torch.Tensor]:
-    """The step's window ``(t_i, t_f)``, as 0-d tensors."""
-    return losses.ts_region.mesh_init[0], losses.ts_region.mesh_final[0]
+def region_step(
+    path: BasePath, integrator: PathIntegrator, **optimizer_kwargs
+) -> tuple[StepLosses, torch.Tensor, torch.Tensor]:
+    """One step of a fresh optimizer that leaves the path unchanged.
+
+    Returns the step's losses, the flat ``param.grad`` it left, and the
+    region integrator's gradient integral.
+    """
+    optimizer = ts_optimizer(path, **optimizer_kwargs)
+    losses = optimizer.optimization_step(path, integrator, update_path=False)
+    region = optimizer._ts_region_integrator.integral_output
+    return losses, flat_grad(path), region.grad_integral
 
 
 @pytest.fixture(scope="module")
@@ -193,7 +201,7 @@ def _check_region_gradient(
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
     assert (grad - reference).abs().max() <= limit * reference.abs().max()
-    assert abs(losses.ts_region.grad_norm - reference_norm) <= limit * reference_norm
+    assert abs(losses.ts_region_grad_norm - reference_norm) <= limit * reference_norm
 
 
 @pytest.mark.parametrize("dtype", [torch.float64])
@@ -236,23 +244,24 @@ def test_terms_add_and_path_entry_is_unchanged(
     entry's gradient, and the path entry, the convergence signal, is as it is
     without them. With the region loss alone, the region integral adds onto
     the path entry's own memory (integrate_gradient=True), so an in-place
-    addition would change the entry."""
+    addition would change the entry. ``total`` is the sum of the losses."""
     path = mb_path_cpu
-    losses_off, grad_off = step_without_update(
-        path, ts_integrator(CPU, integrate_gradient)
-    )
+    integrator_off = ts_integrator(CPU, integrate_gradient)
+    integrator_on = ts_integrator(CPU, integrate_gradient, track_loss=True)
+    losses_off, grad_off = step_without_update(path, integrator_off)
     ts_loss = {"ts_time_loss_names": ["F_mag"]} if with_ts_loss else {}
-    losses_on, grad_on = step_without_update(
-        path,
-        ts_integrator(CPU, integrate_gradient),
-        **ts_loss,
-        **region_loss("fixed"),
+    losses_on, grad_on, g_region = region_step(
+        path, integrator_on, **ts_loss, **region_loss("fixed")
     )
     _, g_ts = integrand_reference(path, ["F_mag"], [1.0 if with_ts_loss else 0.0])
-    g_region = losses_on.ts_region.grad_integral
 
-    assert torch.equal(losses_on.path.grad_integral, losses_off.path.grad_integral)
-    assert torch.equal(losses_on.path.grad_norm, losses_off.path.grad_norm)
+    assert torch.equal(
+        integrator_on.integral_output.grad_integral,
+        integrator_off.integral_output.grad_integral,
+    )
+    assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
+    ts = losses_on.ts if with_ts_loss else 0.0
+    assert torch.equal(losses_on.total, losses_on.path + ts + losses_on.ts_region)
     error = (grad_on - grad_off - g_ts - g_region).abs().max()
     scale = torch.stack([grad_off, g_ts, g_region]).abs().max()
     assert error <= ADDITION_ROUNDING_LIMIT * scale
@@ -277,41 +286,47 @@ def test_window_follows_the_one_ts_search(mb_path_cpu, monkeypatch):
     assert len(calls) == 1
     h = WINDOWS["fixed"]["half_width"]
     expected = torch.tensor(sentinel, dtype=torch.float64)
-    t_i, t_f = bounds(losses)
+    t_i, t_f = losses.ts_region_bounds
     assert torch.equal(t_i, expected - h)
     assert torch.equal(t_f, expected + h)
 
 
-def _window_step(path: BasePath, window: dict) -> StepLosses:
-    """One step with an F_mag region loss over ``window`` (pvre at scale 0)."""
+def _window_step(path: BasePath, window: dict) -> tuple[StepLosses, SamplesCache]:
+    """One step with an F_mag region loss over ``window`` (pvre at scale 0).
+
+    Returns the step's losses and the samples its TS search read.
+    """
+    integrator = ts_integrator(path.device, True, pvre_scale=0.0)
     losses, _ = step_without_update(
         path,
-        ts_integrator(path.device, True, pvre_scale=0.0),
+        integrator,
         ts_region_loss_names=["F_mag"],
         ts_region_loss_window=window,
         **REGION_TOLERANCES,
     )
-    return losses
+    return losses, integrator.integral_output.samples
 
 
 @pytest.mark.parametrize("half_width", [0.02, 0.9])
 def test_fixed_window_bounds(mb_path_cpu, half_width):
     """Test 4. ``fixed`` is ``t_TS -+ h``, clipped to the endpoints."""
-    losses = _window_step(mb_path_cpu, {"name": "fixed", "half_width": half_width})
+    losses, _ = _window_step(mb_path_cpu, {"name": "fixed", "half_width": half_width})
     t_ts = mb_path_cpu.ts_time
     expected = (max(t_ts - half_width, 0.0), min(t_ts + half_width, 1.0))
-    assert [t.item() for t in bounds(losses)] == [float(t) for t in expected]
+    assert [t.item() for t in losses.ts_region_bounds] == [float(t) for t in expected]
 
 
 @pytest.mark.parametrize("n_samples", [3, 1000])
 def test_samples_window_bounds(mb_path_cpu, n_samples):
     """Test 4. ``samples`` runs from the k-th sample below the TS to the k-th
     above it, and to an endpoint when a side has fewer than k samples."""
-    losses = _window_step(mb_path_cpu, {"name": "samples", "n_samples": n_samples})
-    time = losses.path.samples.time
+    losses, samples = _window_step(
+        mb_path_cpu, {"name": "samples", "n_samples": n_samples}
+    )
+    time = samples.time
     t_ts = mb_path_cpu.ts_time
     below, above = time[time < t_ts], time[time > t_ts]
-    t_i, t_f = bounds(losses)
+    t_i, t_f = losses.ts_region_bounds
     if n_samples == 3:
         assert torch.equal(t_i, below[-3])
         assert torch.equal(t_f, above[2])
@@ -327,7 +342,9 @@ def _endpoint_energies(path: BasePath) -> torch.Tensor:
     return path(t, return_energies=True).energies.detach().cpu()
 
 
-def _check_energy_window(path: BasePath, losses: StepLosses, threshold: float):
+def _check_energy_window(
+    path: BasePath, losses: StepLosses, samples: SamplesCache, threshold: float
+):
     """Test 4's two-sided check of an ``energy`` or ``barrier_fraction`` window.
 
     On each side, with the points ordered outward from the TS (the TS, then
@@ -336,13 +353,12 @@ def _check_energy_window(path: BasePath, losses: StepLosses, threshold: float):
     bound is below it (not too narrow), and linear interpolation between the
     last point inside and that sample gives ``threshold`` at the bound.
     """
-    samples = losses.path.samples
     time, energy = samples.time, samples.energies[:, 0]
     t_ts = path.ts_time
     e_ts = path.ts_energy.item()
     for bound, side, outward in (
-        (bounds(losses)[0], time < t_ts, -1.0),
-        (bounds(losses)[1], time > t_ts, 1.0),
+        (losses.ts_region_bounds[0], time < t_ts, -1.0),
+        (losses.ts_region_bounds[1], time > t_ts, 1.0),
     ):
         distance = (time - t_ts) * outward
         bound_distance = (bound - t_ts) * outward
@@ -367,26 +383,26 @@ def _check_energy_window(path: BasePath, losses: StepLosses, threshold: float):
 def test_energy_window_bounds(mb_path_cpu):
     """Test 4. ``energy`` is the stretch around the TS where E >= E_TS - dE."""
     window = WINDOWS["energy"]
-    losses = _window_step(mb_path_cpu, window)
+    losses, samples = _window_step(mb_path_cpu, window)
     threshold = mb_path_cpu.ts_energy.item() - window["delta_energy"]
-    _check_energy_window(mb_path_cpu, losses, threshold)
+    _check_energy_window(mb_path_cpu, losses, samples, threshold)
 
 
 def test_barrier_fraction_window_bounds(mb_path_cpu):
     """Test 4. ``barrier_fraction`` is ``energy`` with dE a fraction of the
     smaller barrier, here from a fresh evaluation of the endpoints."""
     window = WINDOWS["barrier_fraction"]
-    losses = _window_step(mb_path_cpu, window)
+    losses, samples = _window_step(mb_path_cpu, window)
     e_ts = mb_path_cpu.ts_energy.item()
     gap = e_ts - _endpoint_energies(mb_path_cpu).max().item()
-    _check_energy_window(mb_path_cpu, losses, e_ts - window["fraction"] * gap)
+    _check_energy_window(mb_path_cpu, losses, samples, e_ts - window["fraction"] * gap)
 
 
 def test_wide_energy_window_reaches_the_endpoints(mb_path_cpu):
     """Test 4. With no sample below E* on a side, the bound is that side's
     endpoint: with dE far above both barriers, the window is [0, 1]."""
-    losses = _window_step(mb_path_cpu, {"name": "energy", "delta_energy": 1e4})
-    assert [t.item() for t in bounds(losses)] == [0.0, 1.0]
+    losses, _ = _window_step(mb_path_cpu, {"name": "energy", "delta_energy": 1e4})
+    assert [t.item() for t in losses.ts_region_bounds] == [0.0, 1.0]
 
 
 # Hand-built samples for test 4's exact bounds: times 0.05, 0.10, ..., 0.95 and
@@ -572,10 +588,8 @@ def _check_convergence_ignores_region(path: BasePath, integrate_gradient: bool):
     # weight 1. With atol = 0, the region integral's mesh does not depend on
     # the weight, so its gradient scales with the weight.
     _, grad_path = step_without_update(path, integrator())
-    probe_f, _ = step_without_update(path, integrator(), **region_loss("fixed"))
-    probe_e, _ = step_without_update(path, integrator(), **region_loss("fixed", ["E"]))
-    grad_f = probe_f.ts_region.grad_integral
-    grad_e = probe_e.ts_region.grad_integral
+    _, _, grad_f = region_step(path, integrator(), **region_loss("fixed"))
+    _, _, grad_e = region_step(path, integrator(), **region_loss("fixed", ["E"]))
     # Total above, path below: F_mag at a weight whose gradient is 10 times
     # the path gradient's norm. Total below, path above: E at the weight w*
     # that cancels the part of the path gradient along its region gradient.
@@ -584,7 +598,7 @@ def _check_convergence_ignores_region(path: BasePath, integrate_gradient: bool):
     for name, weight, total_is_larger in [("F_mag", w_up, True), ("E", w_star, False)]:
         region = region_loss("fixed", [name], [weight])
         losses, grad = step_without_update(path, integrator(), **region)
-        path_norm, total_norm = losses.path.grad_norm.item(), grad.norm().item()
+        path_norm, total_norm = losses.path_grad_norm.item(), grad.norm().item()
         assert (total_norm > path_norm) is total_is_larger, (
             name,
             path_norm,

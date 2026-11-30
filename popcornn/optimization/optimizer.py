@@ -53,24 +53,27 @@ class StepLosses:
         B.5, Eq. B47). None when no TS loss is set, when all its weights are
         0, or when the path has no TS.
     ts_grad_norm : torch.Tensor or None
-        Norm of the gradient that the TS loss added to ``param.grad``, taken
-        with the integrator's ``norm``. None whenever ``ts`` is None.
-    ts_region : IntegrationResult or None
+        The norm of the TS loss's gradient. None whenever ``ts`` is None.
+    ts_region : torch.Tensor or None
         The TS region loss ``L_TSR``, the integral of the weighted integrands
         over the window ``[t_i, t_f]`` around the TS (Eq. B48 of the same
-        paper), as the region integrator's ``integrate_path`` returns it:
-        ``.grad_norm`` and ``.grad_integral`` are the gradient it added to
-        ``param.grad``, ``.loss`` its value when ``track_loss`` is on (else
-        None), and ``.mesh_init`` and ``.mesh_final`` the window's bounds.
-        None when no region loss is set, when all its weights are 0, or when
-        the path has no TS.
+        paper). None unless ``track_loss`` is on, and None whenever
+        ``ts_region_grad_norm`` is None.
+    ts_region_grad_norm : torch.Tensor or None
+        The norm of the TS region loss's gradient. None when no region loss
+        is set, when all its weights are 0, or when the path has no TS.
+    ts_region_bounds : tuple of torch.Tensor or None
+        The window's bounds ``(t_i, t_f)``. None whenever
+        ``ts_region_grad_norm`` is None.
     """
 
     path: torch.Tensor | None
     path_grad_norm: torch.Tensor
     ts: torch.Tensor | None = None
     ts_grad_norm: torch.Tensor | None = None
-    ts_region: IntegrationResult | None = None
+    ts_region: torch.Tensor | None = None
+    ts_region_grad_norm: torch.Tensor | None = None
+    ts_region_bounds: tuple[torch.Tensor, torch.Tensor] | None = None
 
     @property
     def total(self) -> torch.Tensor | None:
@@ -78,7 +81,9 @@ class StepLosses:
         ``path`` is None (``track_loss`` off)."""
         if self.path is None:
             return None
-        return self.path + sum(loss for loss in (self.ts,) if loss is not None)
+        # Left to right: ((path + ts) + ts_region).
+        others = (loss for loss in (self.ts, self.ts_region) if loss is not None)
+        return sum(others, self.path)
 
 
 class PathOptimizer:
@@ -448,7 +453,7 @@ class PathOptimizer:
         # TS region loss: the weighted integrands integrated over a window
         # around the TS time. The region integrator adds its gradient to
         # param.grad out of place, and reports its own gradient norm.
-        ts_region = None
+        region = None
         if ts_region_on:
             if self._ts_region_integrator is None:
                 # Built with this optimizer's device and dtype, which must be
@@ -495,15 +500,20 @@ class PathOptimizer:
                     f"The TS region window {self._ts_region_window!r} gave the "
                     f"bounds [{float(t_i)}, {float(t_f)}], which are not increasing."
                 )
-            ts_region = self._ts_region_integrator.integrate_path(
+            region = self._ts_region_integrator.integrate_path(
                 path, t_init=t_i, t_final=t_f
             )
 
+        path_loss = integral_output.loss
+        region_loss = None if region is None else region.loss
         losses = StepLosses(
-            path=integral_output,
+            path=None if path_loss is None else path_loss.reshape(()),
+            path_grad_norm=integral_output.grad_norm,
             ts=ts_loss,
             ts_grad_norm=ts_grad_norm,
-            ts_region=ts_region,
+            ts_region=None if region_loss is None else region_loss.reshape(()),
+            ts_region_grad_norm=None if region is None else region.grad_norm,
+            ts_region_bounds=None if region is None else (t_i, t_f),
         )
 
         # Convergence: the path integral's gradient norm alone (never a TS
