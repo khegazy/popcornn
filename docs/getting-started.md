@@ -120,6 +120,7 @@ optimization_params:
       optimizer: {name: adam, lr: 5.0e-3}
       threshold: 0.1
     num_optimizer_iterations: 1000
+    track_ts: false  # no TS search in the interpolation stage
   - # ... MLIP saddle-search stage as above
 ```
 
@@ -144,7 +145,7 @@ mep = Popcornn(
     images=images,
     path_params={"name": "mlp", "width": 128, "depth": 2},
     track_loss=True,  # so each table row shows the loss
-    track_ts=True,  # so each table row shows the barrier and |F| at the TS
+    track_ts=True,  # the default: each table row shows the barrier and |F| at the TS
 )
 
 mep.optimize_path(
@@ -160,6 +161,7 @@ mep.optimize_path(
             "threshold": 0.1,
         },
         "num_optimizer_iterations": 1000,
+        "track_ts": False,  # no TS search in the interpolation stage
     },
     {
         "potential_params": {
@@ -188,7 +190,8 @@ write("popcornn_ts.xyz", ts_image)
 ```
 
 `get_ts()` raises `ValueError` when the path has no transition state
-(no peak between the endpoints that is higher than both).
+(no peak between the endpoints that is higher than both), or when the
+last stage had `track_ts` off.
 
 This is the same recipe the YAML driver uses. Each dict you pass to
 `optimize_path` is one **stage** of optimization — you can chain as
@@ -208,9 +211,10 @@ Each stage:
 4. Stops when the integrated gradient L2 norm `|g|_2` stays below
    `threshold` for `patience` consecutive iterations, or when
    `num_optimizer_iterations` is reached.
-5. Runs one diagnostic integration with `track_loss + track_ts` on
-   so the stage-end log line carries the barrier and `|F|` at the
-   predicted TS.
+5. With `track_ts` on (the default), runs one diagnostic integration
+   and TS search so the stage-end log line carries the barrier and
+   `|F|` at the predicted TS. A stage with `track_ts: false` skips
+   them and clears the TS.
 
 For more on the convergence criterion and how to tune it, see
 [Convergence](convergence.md).

@@ -24,7 +24,7 @@ Python code; see [Getting Started](getting-started.md).
 | `unwrap_positions` | `bool` | `True` | For periodic systems, unwrap the product against the reactant using the minimum-image convention. Disable if any atom moves more than half a cell. |
 | `path_params` | `dict` | `{}` | See below. |
 | `track_loss` | `bool` | `False` | Run a detached scalar-loss integral each iteration (`∫L dt`). Required for the per-iteration `loss` column of the progress table. Costs one extra forward pass per iter. |
-| `track_ts` | `bool` | `False` | Trigger `path.ts_search` each iteration. Populates `path.ts_time`, `path.ts_energy`, `path.ts_force`, `path.ts_force_mag`, and `path.barrier`, which are `None` when the path has no TS (no peak between the endpoints higher than both; see [Advanced](advanced.md)). Required for the per-iteration `barrier`, `force`, `ts_time` and `peaks` columns (the stage-end line always reports `barrier=` and `ts_force_norm=`, as `—` without a TS). Costs one extra forward pass per iter. |
+| `track_ts` | `bool` | `True` | Run the transition-state search, `path.ts_search`, each iteration and once at the end of each stage. Populates `path.ts_time`, `path.ts_energy`, `path.ts_force`, `path.ts_force_mag`, and `path.barrier`, which are `None` when the path has no TS (no peak between the endpoints higher than both; see [Advanced](advanced.md)). Required for a TS loss and for the per-iteration `barrier`, `force`, `ts_time` and `peaks` columns. This is the value for every stage that does not set its own `track_ts` (see below). Records the integrand values (whatever `record_evaluations` says) and costs one extra forward pass per iter. |
 | `num_record_points` | `int` | `101` | Number of frames sampled along the optimized path by `get_discrete_path()`. |
 | `device` | `str` or `None` | auto | `cuda` or `cpu`. `None` picks `cuda` if available. |
 | `dtype` | `"float32"` or `"float64"` | `"float32"` | PyTorch dtype. |
@@ -59,6 +59,7 @@ Each stage has four sub-blocks:
 | `integrator_params` | `dict` | `{}` | Path-integral and loss settings. See below. |
 | `optimizer_params` | `dict` | `{}` | Adam / scheduler / convergence settings. See below. |
 | `num_optimizer_iterations` | `int` | `1000` | Hard iteration cap. Actual run usually stops earlier when the convergence trigger fires. |
+| `track_ts` | `bool` | the `initialization_params` value | Whether this stage runs the TS search, each iteration and at its end, and may use a TS loss. Overrides `initialization_params.track_ts` for this stage. With it off, the stage-end line shows `barrier=—  ts_force_norm=—`, the path's TS fields are cleared, and `get_ts()` raises `ValueError` if this is the last stage. Turn it off in geodesic interpolation stages, which have no meaningful TS. |
 
 ### `potential_params`
 
@@ -97,7 +98,8 @@ and `task_name`; NewtonNet needs a `model_path`).
 | `threshold` | `float` or `None` | `None` | `|g|_2` convergence trigger. `None` disables the trigger and runs the full `num_optimizer_iterations`. See [Convergence](convergence.md) for the derivation. |
 | `patience` | `int` | `1` | Number of consecutive iterations the trigger must hold before the stage exits. |
 | `path_integrand_schedulers` | `dict` | `None` | Schedulers on `path_integrand_scales`. Useful for ramping a geodesic term down as a pVRE term ramps up. See [Advanced](advanced.md). |
-| `ts_time_loss_names`, `ts_time_loss_scales`, `ts_time_loss_schedulers` | various | `None` | Optional losses applied at the predicted transition-state time. See [Advanced](advanced.md). |
+| `ts_time_loss_names` | `str` or list | `None` | Integrands evaluated at the predicted transition-state time each iteration, for example `F_mag` or `E`: the TS loss. Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
+| `ts_time_loss_scales` | `float` or list | all `1.0` | Constant weights of `ts_time_loss_names`. |
 
 #### Scheduler dict
 
@@ -149,6 +151,7 @@ optimization_params:
         lr: 5.0e-3
       threshold: 0.1
     num_optimizer_iterations: 1000
+    track_ts: false
   - potential_params:
       name: uma
       model_name: uma-s-1p1
@@ -172,7 +175,8 @@ Two stages:
 
 1. **Stage 1 (clash resolution).** `repel` + `geodesic`, `threshold =
    0.1`, `atol = threshold/2 = 0.05`. Triggers when `|g|_2` drops
-   below 0.1 — a geometric check, not a chemistry one.
+   below 0.1 — a geometric check, not a chemistry one. `track_ts:
+   false`, since the repulsive potential has no meaningful TS.
 2. **Stage 2 (saddle search).** UMA-driven, `pvre_pseudo_huber` with
    $\delta = 0.05$, `threshold = 5e-3`. All numbers come from the
    $F_2^{\text{target}} = 0.05$ derivation chain in

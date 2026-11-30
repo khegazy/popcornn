@@ -166,7 +166,9 @@ if not converged[-1]:
 
 ## Monitoring loss and TS
 
-Convergence is driven by the gradient norm. To also see the loss
+Convergence is driven by the gradient norm of the path integral alone;
+a TS loss (see [Advanced](advanced.md#transition-state-losses)) is
+optimized but never enters this check. To also see the loss
 integral $\int \mathcal{L}\,\mathrm{d}t$ and the transition state
 energy / force per iteration, set on `Popcornn(...)`:
 
@@ -175,11 +177,14 @@ Popcornn(..., track_loss=True, track_ts=True)
 ```
 
 `track_loss=True` runs a detached scalar-loss integral each iter at
-the same `(rtol, atol)`. `track_ts=True` triggers `path.ts_search`
-each iter, populating `path.ts_time`, `path.ts_energy`,
+the same `(rtol, atol)`. `track_ts=True` (the default) triggers
+`path.ts_search` each iter, populating `path.ts_time`, `path.ts_energy`,
 `path.ts_force`, `path.ts_force_mag`, and `path.barrier` (`None`
-when the path has no TS). Both cost extra forward passes
-— enable for diagnostic runs, leave off for production sweeps.
+when the path has no TS). A stage dict can set its own `track_ts`,
+which overrides the constructor's for that stage. Both cost extra
+forward passes — turn `track_loss` on for diagnostic runs, and
+`track_ts` off in stages that do not need the TS, such as a geodesic
+interpolation stage.
 
 The per-iteration progress table and the JSONL metrics log
 (`log_path`) both pick these up automatically; see
