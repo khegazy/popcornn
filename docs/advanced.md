@@ -199,8 +199,8 @@ optimizer_params:
 | --- | --- | --- |
 | `fixed` | `half_width` $h > 0$ | $[t_\text{TS} - h,\ t_\text{TS} + h]$, clipped to $[0, 1]$. |
 | `samples` | `n_samples` $k \ge 1$, an integer | From the $k$-th quadrature node of the iteration's path integral below $t_\text{TS}$ to the $k$-th above it. A side with fewer than $k$ nodes ends at its endpoint. |
-| `energy` | `delta_energy` $\Delta E > 0$ | The stretch around $t_\text{TS}$ where $E \ge E_\text{TS} - \Delta E$. On each side, the bound is where the energy, interpolated linearly between the quadrature nodes, first drops below $E_\text{TS} - \Delta E$; a side where it never does ends at its endpoint. |
-| `barrier_fraction` | `fraction` $\alpha$, with $0 < \alpha \le 1$ | As `energy`, with $\Delta E = \alpha\,\big(E_\text{TS} - \max(E_R, E_P)\big)$: a fraction of the smaller of the two barriers, so that with $\alpha < 1$ the window ends before either endpoint. |
+| `energy` | `delta_energy` $\Delta E > 0$ | The stretch around $t_\text{TS}$ where $E \ge E_\text{TS} - \Delta E$. On each side, the bound is where the energy, interpolated linearly from $t_\text{TS}$ through the iteration's quadrature nodes, first drops below $E_\text{TS} - \Delta E$; a side with no node below it ends at its endpoint. |
+| `barrier_fraction` | `fraction` $\alpha$, with $0 < \alpha \le 1$ | As `energy`, with $\Delta E = \alpha\,\big(E_\text{TS} - \max(E_R, E_P)\big)$: a fraction of the smaller of the two barriers. With $\alpha < 1$, $E_\text{TS} - \Delta E$ is then above both endpoint energies, so the window ends before an endpoint whenever a node on that side is below it. |
 
 Details:
 
@@ -210,11 +210,14 @@ Details:
   integrands and tolerances, integrates the gradient over the window and
   adds it to the path integral's gradient before the Adam step.
 - **Tolerances.** The default `rtol` of 0.01 is tighter than the path
-  integral's 1, since nothing ties the region integral's accuracy to the
-  convergence threshold. With `F_mag` near a converged TS, the corner of
-  $|F|$ in the middle of the window still limits the accuracy to a few
-  percent (measured on Müller-Brown) at any `rtol`, because `max_iter`
-  caps how often a quadrature panel is split.
+  integral's 1. On a converged Müller-Brown path, with `F_mag` and a
+  `fixed` window of half-width 0.02, the region gradient was off by up
+  to 19% at `rtol` 1 and by up to 2.3% at 0.01. A smaller `rtol` did not
+  help: the corner of $|F|$ at the TS, inside the window, limits the
+  accuracy, because `max_iter` caps how often a quadrature panel is
+  split. With `integrate_gradient: false` the error reached 16%, since
+  padaquad then checks the error of the loss integral, not of its
+  gradient.
 - **Convergence ignores it**, as it ignores the TS loss, so a large
   weight, especially with `F_mag`, can keep a stage from converging.
 - **The loss grows with the window's width**, since it is an integral.
