@@ -2,16 +2,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import torch
 from torch import optim
 from torch.optim import lr_scheduler
 
 from popcornn.tools.integrand import build_integrand_terms, evaluate_integrand_sum
-
-if TYPE_CHECKING:
-    from padaquad import IntegrationResult
 
 logger = logging.getLogger(__name__)
 
@@ -27,32 +23,40 @@ def _update_term_scales(terms, scales: dict) -> None:
 
 @dataclass(frozen=True)
 class StepLosses:
-    """Losses of one ``PathOptimizer.optimization_step``.
+    """Losses of one ``PathOptimizer.optimization_step``, as detached 0-d tensors.
 
-    Adam steps on the gradient of the sum of these losses, but only ``path``
-    decides convergence: its ``grad_norm`` is compared with ``threshold``.
-    Every field after ``path`` defaults to None, so another loss is added as a
-    new field at the end.
+    Adam steps on the gradient of ``total``, but only ``path_grad_norm`` decides
+    convergence. Each ``*_grad_norm`` is the norm, taken with the integrator's
+    ``norm``, of the gradient that its loss added to ``param.grad``.
 
     Attributes
     ----------
-    path : IntegrationResult
-        The path integral, as ``PathIntegrator.integrate_path`` returns it:
-        ``.grad_norm`` is the convergence signal, and ``.loss`` is the integral
-        of the loss when ``track_loss`` is on (else None).
+    path : torch.Tensor or None
+        The path integral of the loss, ``∫L dt``. None unless the integrator's
+        ``track_loss`` is on.
+    path_grad_norm : torch.Tensor
+        The norm of the path integral's gradient: the convergence signal.
     ts : torch.Tensor or None
         The TS loss ``L_TS = sum_j w_j l_j(x(t_TS))`` with its weights
-        applied, a detached 0-d tensor (Hegazy et al., arXiv:2611.22272
-        (2026), Supplementary Note B.5, Eq. B47). None when no TS loss is set,
-        when all its weights are 0, or when the path has no TS.
+        applied (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note
+        B.5, Eq. B47). None when no TS loss is set, when all its weights are
+        0, or when the path has no TS.
     ts_grad_norm : torch.Tensor or None
-        Norm of the gradient that the TS loss added to ``param.grad``, taken
-        with the integrator's ``norm``. None whenever ``ts`` is None.
+        The norm of the TS loss's gradient. None whenever ``ts`` is None.
     """
 
-    path: IntegrationResult
+    path: torch.Tensor | None
+    path_grad_norm: torch.Tensor
     ts: torch.Tensor | None = None
     ts_grad_norm: torch.Tensor | None = None
+
+    @property
+    def total(self) -> torch.Tensor | None:
+        """The sum of the losses that are on, which Adam steps on; None when
+        ``path`` is None (``track_loss`` off)."""
+        if self.path is None:
+            return None
+        return self.path + sum(loss for loss in (self.ts,) if loss is not None)
 
 
 class PathOptimizer:
@@ -224,9 +228,8 @@ class PathOptimizer:
         Returns
         -------
         StepLosses
-            Every loss of the step. ``losses.path`` is the integrator output
-            (see ``PathIntegrator.integrate_path`` for its fields), whose
-            ``grad_norm`` is the convergence signal.
+            Every loss of the step and the norm of its gradient. The full
+            path integration result stays in ``integrator.integral_output``.
 
         Raises
         ------
@@ -294,14 +297,20 @@ class PathOptimizer:
                 ts_grad_norm = integrator.vector_norm(
                     torch.cat([g.reshape(-1) for g in grads])
                 )
-        losses = StepLosses(path=integral_output, ts=ts_loss, ts_grad_norm=ts_grad_norm)
+        path_loss = integral_output.loss
+        losses = StepLosses(
+            path=None if path_loss is None else path_loss.reshape(()),
+            path_grad_norm=integral_output.grad_norm,
+            ts=ts_loss,
+            ts_grad_norm=ts_grad_norm,
+        )
 
         # Convergence: the path integral's gradient norm alone (never the TS
         # loss's) below threshold for `patience` consecutive iterations.
         # Patience guards against single-step dips driven by
         # adaptive-quadrature error wiggling around the threshold.
         if self.threshold is not None:
-            if losses.path.grad_norm.item() < self.threshold:
+            if losses.path_grad_norm.item() < self.threshold:
                 self._below_threshold_count += 1
                 if self._below_threshold_count >= self.patience:
                     self.converged = True

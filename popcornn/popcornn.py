@@ -546,12 +546,8 @@ class Popcornn:
             losses = optimizer.optimization_step(self.path, integrator)
             step_s = time.perf_counter() - t_step
 
-            loss_v = (
-                float(losses.path.loss[0].item())
-                if losses.path.loss is not None
-                else None
-            )
-            grad_norm = losses.path.grad_norm.item()
+            loss_v = losses.path.item() if losses.path is not None else None
+            grad_norm = losses.path_grad_norm.item()
             ts_loss = losses.ts.item() if losses.ts is not None else None
             ts_grad_norm = (
                 losses.ts_grad_norm.item() if losses.ts_grad_norm is not None else None

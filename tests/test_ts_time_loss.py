@@ -196,20 +196,23 @@ def test_ts_gradient_matches_autograd_reference(
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
     """Test 2. Adding the TS loss adds exactly its reference gradient to
-    ``param.grad`` and leaves the path entry, the convergence signal, as it
-    is without the loss."""
+    ``param.grad`` and leaves the path entries, the convergence signal among
+    them, as they are without the loss. ``total`` is the path loss plus the TS
+    loss."""
     device = mb_path_cpu.device
-    losses_off, grad_off = _step(mb_path_cpu, _integrator(device, integrate_gradient))
-    losses_on, grad_on = _step(
-        mb_path_cpu,
-        _integrator(device, integrate_gradient),
-        ts_time_loss_names=["F_mag"],
-    )
+    integrator_off = _integrator(device, integrate_gradient, track_loss=True)
+    integrator_on = _integrator(device, integrate_gradient, track_loss=True)
+    losses_off, grad_off = _step(mb_path_cpu, integrator_off)
+    losses_on, grad_on = _step(mb_path_cpu, integrator_on, ts_time_loss_names=["F_mag"])
     _, reference = _reference(mb_path_cpu, ["F_mag"], [1.0])
 
-    assert torch.equal(losses_on.path.grad_integral, losses_off.path.grad_integral)
-    assert torch.equal(losses_on.path.grad_integral, grad_off)
-    assert torch.equal(losses_on.path.grad_norm, losses_off.path.grad_norm)
+    grad_integral_on = integrator_on.integral_output.grad_integral
+    assert torch.equal(grad_integral_on, integrator_off.integral_output.grad_integral)
+    assert torch.equal(grad_integral_on, grad_off)
+    assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
+    assert torch.equal(losses_on.path, losses_off.path)
+    assert torch.equal(losses_off.total, losses_off.path)
+    assert torch.equal(losses_on.total, losses_on.path + losses_on.ts)
     error = (grad_on - grad_off - reference).abs().max()
     assert error <= ADDITION_ROUNDING_LIMIT * grad_off.abs().max()
 
@@ -278,7 +281,7 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
     for name, weight, total_is_larger in [("F_mag", w_up, True), ("E", w_star, False)]:
         ts_loss = {"ts_time_loss_names": [name], "ts_time_loss_scales": [weight]}
         losses, grad = _step(path, _integrator(device, integrate_gradient), **ts_loss)
-        path_norm, total_norm = losses.path.grad_norm.item(), grad.norm().item()
+        path_norm, total_norm = losses.path_grad_norm.item(), grad.norm().item()
         assert (total_norm > path_norm) is total_is_larger, (
             name,
             path_norm,
@@ -291,7 +294,8 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_ts_entries_none_when_loss_off_or_zero_weight(mb_path_cpu, integrate_gradient):
     """Test 5. Without a TS loss, and with one whose weights are all 0, the TS
-    entries are None and ``param.grad`` is the path gradient alone."""
+    entries are None and ``param.grad`` is the path gradient alone. With
+    ``track_loss`` off, ``path`` and ``total`` are None too."""
     device = mb_path_cpu.device
     losses_off, grad_off = _step(mb_path_cpu, _integrator(device, integrate_gradient))
     losses_zero, grad_zero = _step(
@@ -304,6 +308,8 @@ def test_ts_entries_none_when_loss_off_or_zero_weight(mb_path_cpu, integrate_gra
     for losses in (losses_off, losses_zero):
         assert losses.ts is None
         assert losses.ts_grad_norm is None
+        assert losses.path is None
+        assert losses.total is None
     assert torch.equal(grad_zero, grad_off)
 
 

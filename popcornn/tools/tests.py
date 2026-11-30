@@ -214,9 +214,8 @@ def scheduler_test(path, config, schedule_fxn, device):
     time = None
     scheduled_evals = []
     for _ in range(scheduler_config[fxn2_name]["last_step"]):
-        integral_output = optimizer.optimization_step(
-            path, integrator, time=time, update_path=False
-        ).path
+        optimizer.optimization_step(path, integrator, time=time, update_path=False)
+        integral_output = integrator.integral_output
         scheduled_evals.append(torch.flatten(integral_output.y, start_dim=0, end_dim=1))
         time = torch.concatenate(
             [integral_output.t[:, 0, :], torch.tensor([[1]], device=device)], dim=0
