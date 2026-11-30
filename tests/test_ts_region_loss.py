@@ -7,7 +7,7 @@ al., arXiv:2611.22272 (2026), Supplementary Note B.5, Eq. B48). A second
 its gradient plus the others', but only the path integral's gradient norm
 decides convergence. ``StepLosses.ts_region`` holds its integration result.
 
-The tests are those of TSR_LOSS_BRIEF.md, section 7, numbered as there. They
+The tests are numbered 1-9 in their docstrings. They
 build ``PathOptimizer`` and ``PathIntegrator`` directly on Muller-Brown, with
 the main pvre integral at popcornn's shipped tolerances (``rtol=1``,
 ``atol=0``) and the region integral at ``REGION_TOLERANCES``, except test 9,
@@ -395,8 +395,9 @@ def test_wide_energy_window_reaches_the_endpoints(mb_path_cpu):
 # and -1, so the smaller barrier is 11.
 HAND_TIMES = [0.05 * k for k in range(1, 20)]
 HAND_ENERGIES = [-3, 2, 4, 6, 8, 9.5, 9, 7, 4, 1, 3, 6, 8, 6, 3, 0, -1, -2, -4]
-# (window, TS time, expected bounds), each worked out by hand with eq. (1) of
-# TSR_LOSS_BRIEF.md (linear interpolation to E* = E_TS - dE).
+# (window, TS time, expected bounds), each worked out by hand by linear
+# interpolation to E* = E_TS - dE between the two samples that straddle it:
+# t = t_{j-1} + (E* - E_{j-1}) (t_j - t_{j-1}) / (E_j - E_{j-1}).
 HAND_CASES = {
     "fixed-clipped-at-0": ({"name": "fixed", "half_width": 0.35}, 0.32, (0.0, 0.67)),
     "fixed-clipped-at-1": ({"name": "fixed", "half_width": 0.05}, 0.98, (0.93, 1.0)),
@@ -494,7 +495,7 @@ def test_no_ts_skips_both_losses_once_per_step(caplog, integrate_gradient):
     """Test 5. On a path with no TS, both TS losses add nothing, their entries
     are None, and each step counts one skip, however many losses are set. It
     checks wiring and compares two identical runs, so it uses the cheap
-    tolerances (TS_LOSS_BRIEF.md, section 7, test 3)."""
+    tolerances (as test 3 of test_ts_time_loss.py does)."""
     path = make_path(NO_TS_IMAGES, "sphere", CPU, torch.float64)
     integrator_off = ts_integrator(CPU, integrate_gradient, **CHEAP_TOLERANCES)
     integrator_on = ts_integrator(CPU, integrate_gradient, **CHEAP_TOLERANCES)
@@ -812,7 +813,7 @@ def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
-    """Section 5.3 of TSR_LOSS_BRIEF.md. The region integrator has the
+    """The region integrator has the
     region's integrands and tolerances, ``track_ts`` off, and every other
     setting from the main integrator, including the batch size the main
     integrator used. Each copied setting differs from ``PathIntegrator``'s
