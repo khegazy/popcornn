@@ -488,15 +488,20 @@ def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_para
 
 def test_example_interpolation_stages_turn_track_ts_off():
     """Test 7. Every geodesic interpolation stage of the example configs sets
-    track_ts: false, and there is at least one (gg3.yaml)."""
+    track_ts: false, and there is at least one (gg3.yaml). The last stage of
+    every config has track_ts on (from the stage, else the constructor, whose
+    default is True), since ``examples/run.py`` reads the TS with get_ts."""
     n_interpolation_stages = 0
     for config_path in sorted(EXAMPLE_CONFIGS.glob("*.yaml")):
         config = yaml.safe_load(config_path.read_text())
-        for stage in config.get("optimization_params", []):
+        stages = config.get("optimization_params", [])
+        for stage in stages:
             names = stage["integrator_params"]["path_integrand_names"]
             if "geodesic" in ([names] if isinstance(names, str) else names):
                 n_interpolation_stages += 1
                 assert stage.get("track_ts") is False, config_path.name
+        constructor = config.get("initialization_params", {}).get("track_ts", True)
+        assert stages[-1].get("track_ts", constructor) is True, config_path.name
     assert n_interpolation_stages >= 1
 
 

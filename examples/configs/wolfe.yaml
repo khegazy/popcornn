@@ -6,7 +6,7 @@ initialization_params:
     depth: 2
     activation: gelu
   track_loss: false
-  track_ts: false
+  track_ts: true
   num_record_points: 101
   device: cuda
   dtype: float32
