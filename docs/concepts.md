@@ -88,8 +88,12 @@ There's a list of all available loss terms in
 ## What about the transition state?
 
 After the path converges, popcornn scans along it for the highest
-energy point and returns that as the predicted TS (`popcornn_ts.xyz`
-in the YAML driver, `mep.get_ts()` in the Python API).
+energy peak between the reactant and the product and returns that as
+the predicted TS (`popcornn_ts.xyz` in the YAML driver, `mep.get_ts()`
+in the Python API). An endpoint is never reported: if the path has no
+peak that is higher than both the reactant and the product, there is no
+TS, `run.py` writes no `popcornn_ts.xyz`, and `get_ts()` raises
+`ValueError`.
 
 This is a **good guess**, not a guarantee. To get a publication-grade
 TS:

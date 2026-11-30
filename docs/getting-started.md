@@ -43,7 +43,9 @@ from an ASE `Atoms` list — including the `gg3` example) it writes:
 - `popcornn_path.xyz` — the optimized path as a sequence of frames,
   positions only (no energies or forces).
 - `popcornn_ts.xyz` — the single frame at the predicted transition
-  state, with its energy and forces.
+  state, with its energy and forces. It is not written, and `run.py`
+  warns, when the path has no transition state: no peak between the
+  endpoints that is higher than both.
 
 You can open both in any standard molecular viewer (ASE GUI, VMD,
 Avogadro, OVITO).
@@ -184,6 +186,9 @@ ts_image = mep.get_ts()
 write("popcornn_path.xyz", final_images)
 write("popcornn_ts.xyz", ts_image)
 ```
+
+`get_ts()` raises `ValueError` when the path has no transition state
+(no peak between the endpoints that is higher than both).
 
 This is the same recipe the YAML driver uses. Each dict you pass to
 `optimize_path` is one **stage** of optimization — you can chain as

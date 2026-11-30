@@ -24,7 +24,7 @@ Python code; see [Getting Started](getting-started.md).
 | `unwrap_positions` | `bool` | `True` | For periodic systems, unwrap the product against the reactant using the minimum-image convention. Disable if any atom moves more than half a cell. |
 | `path_params` | `dict` | `{}` | See below. |
 | `track_loss` | `bool` | `False` | Run a detached scalar-loss integral each iteration (`∫L dt`). Required for the per-iteration `loss` column of the progress table. Costs one extra forward pass per iter. |
-| `track_ts` | `bool` | `False` | Trigger `path.ts_search` each iteration. Populates `path.ts_time`, `path.ts_energy`, `path.ts_force`, and `path.barrier`. Required for the per-iteration `barrier`, `force`, `ts_time` and `crossings` columns (the stage-end line always reports `barrier=` and `ts_force_norm=`). Costs one extra forward pass per iter. |
+| `track_ts` | `bool` | `False` | Trigger `path.ts_search` each iteration. Populates `path.ts_time`, `path.ts_energy`, `path.ts_force`, and `path.barrier`, which are `None` when the path has no TS (no peak between the endpoints higher than both; see [Advanced](advanced.md)). Required for the per-iteration `barrier`, `force`, `ts_time` and `peaks` columns (the stage-end line always reports `barrier=` and `ts_force_norm=`, as `—` without a TS). Costs one extra forward pass per iter. |
 | `num_record_points` | `int` | `101` | Number of frames sampled along the optimized path by `get_discrete_path()`. |
 | `device` | `str` or `None` | auto | `cuda` or `cpu`. `None` picks `cuda` if available. |
 | `dtype` | `"float32"` or `"float64"` | `"float32"` | PyTorch dtype. |
