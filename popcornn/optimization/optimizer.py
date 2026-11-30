@@ -1,7 +1,19 @@
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import torch
 from torch import optim
 from torch.optim import lr_scheduler
+
+from popcornn.tools.integrand import build_integrand_terms, evaluate_integrand_sum
+
+if TYPE_CHECKING:
+    from padaquad import IntegrationResult
+
+logger = logging.getLogger(__name__)
 
 
 def _update_term_scales(terms, scales: dict) -> None:
@@ -13,14 +25,44 @@ def _update_term_scales(terms, scales: dict) -> None:
                 break
 
 
+@dataclass(frozen=True)
+class StepLosses:
+    """Losses of one ``PathOptimizer.optimization_step``.
+
+    Adam steps on the gradient of the sum of these losses, but only ``path``
+    decides convergence: its ``grad_norm`` is compared with ``threshold``.
+    Every field after ``path`` defaults to None, so another loss is added as a
+    new field at the end.
+
+    Attributes
+    ----------
+    path : IntegrationResult
+        The path integral, as ``PathIntegrator.integrate_path`` returns it:
+        ``.grad_norm`` is the convergence signal, and ``.loss`` is the integral
+        of the loss when ``track_loss`` is on (else None).
+    ts : torch.Tensor or None
+        The TS loss ``L_TS = sum_j w_j l_j(x(t_TS))`` with its weights
+        applied, a detached 0-d tensor (Hegazy et al., arXiv:2611.22272
+        (2026), Supplementary Note B.5, Eq. B47). None when no TS loss is set,
+        when all its weights are 0, or when the path has no TS.
+    ts_grad_norm : torch.Tensor or None
+        Norm of the gradient that the TS loss added to ``param.grad``, taken
+        with the integrator's ``norm``. None whenever ``ts`` is None.
+    """
+
+    path: IntegrationResult
+    ts: torch.Tensor | None = None
+    ts_grad_norm: torch.Tensor | None = None
+
+
 class PathOptimizer:
     """
     Single-stage path optimizer.
 
     Owns the underlying ``torch.optim`` optimizer, the (optional) LR
-    scheduler, all per-loss-term schedulers, the convergence-trigger
-    state, and the optional transition-state loss machinery. One
-    instance per ``Popcornn._optimize`` stage.
+    scheduler, the convergence-trigger state, and the optional
+    transition-state (TS) loss. One instance per ``Popcornn._optimize``
+    stage.
     """
 
     def __init__(
@@ -30,13 +72,12 @@ class PathOptimizer:
         track_ts=False,
         lr_scheduler=None,
         # path_integrand_schedulers=None,
-        # ts_time_loss_names=None,
-        # ts_time_loss_scales=torch.ones(1),
-        # ts_time_loss_schedulers=None,
         threshold=None,
         patience=1,
         device="cpu",
         dtype=None,
+        ts_time_loss_names=None,
+        ts_time_loss_scales=None,
     ):
         """
         Parameters
@@ -45,20 +86,37 @@ class PathOptimizer:
             The path whose parameters this optimizer steps.
         optimizer : dict
             ``{"name": <torch.optim class>, ...kwargs}``. Required.
-        track_ts : bool, optional
-            Whether to track the transition state during optimization.
+        track_ts : bool, default=False
+            Run ``path.ts_search`` every step on the integrator's samples
+            (the integrator must be built with ``track_ts=True`` too).
+            Required by the TS loss.
         lr_scheduler : dict, optional
             ``{"name": <torch.optim.lr_scheduler class>, ...kwargs}``.
         path_integrand_schedulers : dict, optional
             Schedules for per-integrand-term scales.
-        ts_time_loss_names, ts_time_loss_scales, ts_time_loss_schedulers : optional
-            Loss applied at the predicted TS time.
         threshold : float, optional
-            Convergence trigger on ``‖∫∇L dt‖_2``. ``None`` disables.
+            Convergence trigger on the path integral's gradient norm
+            (``grad_norm``, with the integrator's ``norm``). The TS loss is
+            optimized but never enters this check. ``None`` disables.
         patience : int, default=1
             Number of consecutive iterations the trigger must hold.
         device : str
         dtype : torch.dtype
+        ts_time_loss_names : str or list of str, optional
+            Integrands (names in ``PATH_INTEGRANDS``, for example ``"E"`` or
+            ``"F_mag"``) evaluated at the TS time of each step's
+            ``ts_search``; their weighted sum is the TS loss of Eq. B47 of
+            Hegazy et al., arXiv:2611.22272 (2026). ``None`` (default) sets no
+            TS loss.
+        ts_time_loss_scales : float or list of float, optional
+            Constant weights of ``ts_time_loss_names``; default all ones.
+
+        Raises
+        ------
+        ValueError
+            If a TS loss is set while ``track_ts`` is False, if
+            ``ts_time_loss_scales`` is given without ``ts_time_loss_names``,
+            or if ``build_integrand_terms`` rejects the names or scales.
         """
         super().__init__()
 
@@ -70,29 +128,31 @@ class PathOptimizer:
         self.patience = patience
         self._below_threshold_count = 0
 
-        ####  Initialize transition state loss information  #####
-        # self.has_ts_time_loss = ts_time_loss_names is not None
-        # self.has_ts_loss = self.has_ts_time_loss
-        # if self.has_ts_loss:
-        #     if self.track_ts is None or self.track_ts:
-        #         self.track_ts = True
-        #     else:
-        #         raise ValueError("Cannot have transition state losses and set track_ts=False")
-        # elif self.track_ts is None:
-        #     # No explicit override and no TS-loss to force the issue —
-        #     # let the path decide. BasePath's own default is True.
-        #     self.find_ts = path.find_ts
-
-        # self.ts_time_loss_names = ts_time_loss_names
-        # self.ts_time_loss_scales = ts_time_loss_scales
-        # if self.has_ts_time_loss:
-        #     self.ts_time_terms = build_integrand_terms(
-        #         self.ts_time_loss_names, self.ts_time_loss_scales
-        #     )
+        #####  Initialize the transition-state losses  #####
+        # Every TS loss is evaluated at this stage's ts_search, so each needs
+        # track_ts. The check runs over all of them, keyed by config key.
+        ts_losses = {"ts_time_loss_names": ts_time_loss_names}
+        set_keys = [key for key, names in ts_losses.items() if names is not None]
+        if set_keys and not track_ts:
+            raise ValueError(
+                f"{', '.join(set_keys)} needs the TS search, but track_ts is off "
+                "in this stage. Turn track_ts on for the stage, or remove the TS loss."
+            )
+        if ts_time_loss_names is None and ts_time_loss_scales is not None:
+            raise ValueError(
+                "ts_time_loss_scales was given without ts_time_loss_names."
+            )
+        self._ts_time_terms = (
+            None
+            if ts_time_loss_names is None
+            else build_integrand_terms(ts_time_loss_names, ts_time_loss_scales)
+        )
+        # Steps of this stage on which the TS losses were skipped because the
+        # path had no TS.
+        self.ts_loss_skips = 0
 
         #####  Initialize schedulers  #####
         # self.integrand_schedulers = get_schedulers(path_integrand_schedulers)
-        # self.ts_time_loss_schedulers = get_schedulers(ts_time_loss_schedulers)
 
         #####  Initialize optimizer  #####
         self.path = path
@@ -148,34 +208,37 @@ class PathOptimizer:
 
         Steps:
 
-        1. Read the current scheduled values for all per-loss scales.
-        2. Hand the path + loss to ``integrator.integrate_path``,
-           which scatters ``∂L/∂θ`` into ``path.parameters().grad``.
-        3. Run ``ts_search`` on the integrator's sample cache, then add
-           gradients from any TS-time loss.
-        4. Step Adam, all schedulers, and the LR scheduler.
-        5. Update the convergence-trigger counter.
+        1. Zero the gradients, then hand the path to
+           ``integrator.integrate_path``, which writes ``∫∂L/∂θ dt`` into
+           ``param.grad``.
+        2. With ``track_ts``, run ``path.ts_search`` on the integrator's
+           samples.
+        3. With a TS loss, add its gradient at that search's TS time into
+           ``param.grad`` (the TS time is held fixed). Without a TS, skip it,
+           count the skip in ``ts_loss_skips``, and warn on the first skip.
+        4. Update the convergence trigger from the path integral's gradient
+           norm alone.
+        5. Step the optimizer (unless converged or ``update_path`` is False)
+           and the LR scheduler.
 
         Returns
         -------
-        IntegralOutput
-            The integrator output, with ``.grad_norm_2`` set to the
-            ``‖∫∇L dt‖_2`` value used for convergence checks (switched
-            from ``.grad_norm`` / ``‖·‖_∞`` on 2026-05-15 — see memory
-            ``project_popcornn_g2_trigger_switch``). ``.grad_norm``
-            still holds the ``‖·‖_∞`` for monitoring. See
-            ``PathIntegrator.integrate_path`` for the full set of
-            popcornn-level fields attached.
+        StepLosses
+            Every loss of the step. ``losses.path`` is the integrator output
+            (see ``PathIntegrator.integrate_path`` for its fields), whose
+            ``grad_norm`` is the convergence signal.
+
+        Raises
+        ------
+        ValueError
+            If a TS loss is set but the integrator returned no samples (it was
+            built with ``track_ts=False``), so this step ran no TS search.
         """
         self.optimizer.zero_grad()
         # integrand_scales = {
         #     name : schd.get_value() for name, schd in self.integrand_schedulers.items()
         # }
 
-        # if self.has_ts_loss:
-        #     ts_time_loss_scales = {
-        #         name : schd.get_value() for name, schd in self.ts_time_loss_schedulers.items()
-        #     }
         integral_output = integrator.integrate_path(
             path,
             # integrand_scales=integrand_scales,
@@ -194,22 +257,51 @@ class PathOptimizer:
         if self.track_ts and integral_output.samples is not None:
             path.ts_search(integral_output.samples)
 
-        # Evaluate transition state losses
-        # if self.find_ts and path.ts_time is not None:
-        #     if self.has_ts_time_loss:
-        #         _update_term_scales(self.ts_time_terms, ts_time_loss_scales)
-        #         ts_time_loss, _ = evaluate_integrand_sum(
-        #             self.ts_time_terms,
-        #             torch.tensor([[path.ts_time]]),
-        #             path,
-        #         )
-        #         ts_time_loss[:, 0].backward()
+        # TS loss (Eq. B47 of arXiv:2611.22272): the weighted integrands at the
+        # TS time of the search above, which is held fixed (no gradient flows
+        # through ts_search). Skipped when every weight is 0.
+        ts_loss = None
+        ts_grad_norm = None
+        if self._ts_time_terms is not None and any(
+            term.scale != 0 for term in self._ts_time_terms
+        ):
+            if integral_output.samples is None:
+                raise ValueError(
+                    "The TS loss needs this step's ts_search, but the integrator "
+                    "returned no samples: build it with track_ts=True."
+                )
+            if path.ts_time is None:
+                self.ts_loss_skips += 1
+                if self.ts_loss_skips == 1:
+                    logger.warning(
+                        f"Iteration {self.iteration}: the path has no transition "
+                        "state, so the TS loss is skipped on this step. Later "
+                        "skips in this stage are counted in the metrics field "
+                        "ts_loss_skips, not logged."
+                    )
+            else:
+                value, _ = evaluate_integrand_sum(
+                    self._ts_time_terms, path.ts_time.detach().reshape(1, 1), path
+                )
+                # The same parameters the integrator differentiates.
+                params = [p for p in path.parameters() if p.requires_grad]
+                grads = torch.autograd.grad(value.sum(), params)
+                for p, g in zip(params, grads, strict=True):
+                    # Out of place: with integrate_gradient=True, p.grad is a
+                    # view of integral_output.grad_integral.
+                    p.grad = g if p.grad is None else p.grad + g
+                ts_loss = value.detach().reshape(())
+                ts_grad_norm = integrator.vector_norm(
+                    torch.cat([g.reshape(-1) for g in grads])
+                )
+        losses = StepLosses(path=integral_output, ts=ts_loss, ts_grad_norm=ts_grad_norm)
 
-        # Convergence: ‖∫∇L dt‖_2 below threshold for `patience` consecutive
-        # iterations. Patience guards against single-step dips driven by
+        # Convergence: the path integral's gradient norm alone (never the TS
+        # loss's) below threshold for `patience` consecutive iterations.
+        # Patience guards against single-step dips driven by
         # adaptive-quadrature error wiggling around the threshold.
         if self.threshold is not None:
-            if integral_output.grad_norm.item() < self.threshold:
+            if losses.path.grad_norm.item() < self.threshold:
                 self._below_threshold_count += 1
                 if self._below_threshold_count >= self.patience:
                     self.converged = True
@@ -223,12 +315,9 @@ class PathOptimizer:
         # Update schedulers
         # for name, sched in self.integrand_schedulers.items():
         #     sched.step()
-        # if self.has_ts_loss:
-        #     for name, sched in self.ts_time_loss_schedulers.items():
-        #         sched.step()
         if self.lr_scheduler is not None:
             self.lr_scheduler.step()
 
         self.iteration = self.iteration + 1
 
-        return integral_output
+        return losses

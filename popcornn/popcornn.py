@@ -52,6 +52,7 @@ class _StageLogger:
         header = (
             f"  {'iter':>6s}    {'step_s':>8s}  "
             f"  {'loss':>12s}    {'grad':>12s}  "
+            f"  {'ts_loss':>12s}    {'ts_grad':>12s}  "
             f"  {'barrier':>8s}    {'force':>8s}  "
             f"  {'ts_time':>8s}    {'peaks':>8s}  "
         )
@@ -69,12 +70,16 @@ class _StageLogger:
         loss,
         grad_norm,
         step_s,
+        ts_loss=None,
+        ts_grad_norm=None,
         barrier=None,
         ts_force=None,
         ts_time=None,
         n_peaks=None,
     ):
         loss_str = "—" if loss is None else f"{loss:12.4e}"
+        ts_loss_str = "—" if ts_loss is None else f"{ts_loss:12.4e}"
+        ts_grad_str = "—" if ts_grad_norm is None else f"{ts_grad_norm:12.4e}"
         barrier_str = "—" if barrier is None else f"{barrier:8.4f}"
         force_str = "—" if ts_force is None else f"{float(ts_force.norm().item()):8.4f}"
         ts_time_str = "—" if ts_time is None else f"{ts_time:8.2f}"
@@ -82,6 +87,7 @@ class _StageLogger:
         line = (
             f"  {it:>6d}    {step_s:8.4f}  "
             f"  {loss_str:>12s}    {grad_norm:12.4e}  "
+            f"  {ts_loss_str:>12s}    {ts_grad_str:>12s}  "
             f"  {barrier_str:>8s}    {force_str:>8s}  "
             f"  {ts_time_str:>8s}    {peaks_str:>8s}  "
         )
@@ -111,9 +117,10 @@ class _StageLogger:
         Reports per-stage wall, per-iter wall, the post-convergence
         barrier (``E_TS - E_reactant``), and ``|F| = ‖ts_force‖`` at the
         predicted TS. The caller (``Popcornn._optimize``) runs one final
-        ``integrator.integrate_path`` with ``track_loss`` / ``track_ts``
-        on right before this call; ``barrier`` and ``ts_force`` are
-        ``None`` when the path has no TS, and print as "—".
+        ``integrator.integrate_path`` and ``ts_search`` right before this
+        call when the stage's ``track_ts`` is on; ``barrier`` and
+        ``ts_force`` are ``None`` when the path has no TS or ``track_ts``
+        is off, and print as "—".
         """
         wall = self.wall_s()
         # it = -1 after a stage with num_optimizer_iterations=0 (no iteration ran).
@@ -154,7 +161,7 @@ class Popcornn:
         unwrap_positions: bool = True,
         path_params: dict[str, Any] | None = None,
         track_loss: bool = False,
-        track_ts: bool = False,
+        track_ts: bool = True,
         num_record_points: int = 101,
         device: str | None = None,
         dtype: str = "float32",
@@ -171,7 +178,7 @@ class Popcornn:
             unwrap_positions (bool): Whether to unwrap the positions of the images. Default is True.
             path_params (dict[str, Any]): Parameters for the path prediction method.
             track_loss (bool): Whether to track the loss during optimization, which requires additional forward passes and may slow down optimization. Default is False.
-            track_ts (bool): Whether to track the transition state during optimization, which requires additional forward passes and may slow down optimization. Default is False.
+            track_ts (bool): Whether each stage runs the transition-state (TS) search: every iteration, and once at the end of the stage. It also lets a stage use a TS loss. Each stage dict passed to ``optimize_path`` may set its own ``track_ts``, which overrides this value for that stage. It records the integrand values and adds one batched forward pass per iteration. Default is True.
             num_record_points (int): Number of points to record along the optimized path when calling get_discrete_path. Default is 101.
             device (str | None): Device to use for optimization. If None, will use 'cuda' if available, otherwise 'cpu'.
             dtype (str): Data type to use for optimization. Can be 'float32' or 'float64'.
@@ -247,7 +254,8 @@ class Popcornn:
                     init_points=self.images.positions,
                 )
 
-        # Track loss and TS during optimization when requested. This adds overhead from extra forward passes, so only enable when needed for debugging or analysis.
+        # Track the loss and the TS during optimization. track_ts is the value
+        # used by every stage that does not set its own.
         self.track_loss = track_loss
         self.track_ts = track_ts
 
@@ -326,6 +334,10 @@ class Popcornn:
                 Forwarded to ``PathOptimizer``.
             ``num_optimizer_iterations``
                 Hard cap on Adam steps for this stage.
+            ``track_ts``
+                Whether this stage runs the TS search (each iteration
+                and at the stage end) and may use a TS loss. Overrides the
+                constructor's ``track_ts`` for this stage only.
 
         Returns
         -------
@@ -375,14 +387,16 @@ class Popcornn:
         Get the predicted transition state frame.
 
         The TS is the one the last ``ts_search`` found, which runs at the end
-        of every stage of ``optimize_path``. Raises ``ValueError`` when there
-        is none: the path has no peak between its endpoints that is higher
-        than both endpoints, or ``optimize_path`` has not run.
+        of every stage of ``optimize_path`` whose ``track_ts`` is on. Raises
+        ``ValueError`` when there is none: the path has no peak between its
+        endpoints that is higher than both endpoints, ``track_ts`` was off in
+        the last stage (which clears the TS), or ``optimize_path`` has not run.
         """
         if self.path.ts_time is None:
             raise ValueError(
                 "No transition state: the path has no peak between its endpoints "
-                "that is higher than both endpoints, or optimize_path has not run."
+                "that is higher than both endpoints, track_ts was off in the last "
+                "stage of optimize_path, or optimize_path has not run."
             )
         time = torch.tensor([self.path.ts_time], device=self.device, dtype=self.dtype)
         path_output = self.path(
@@ -405,6 +419,7 @@ class Popcornn:
         integrator_params: dict[str, Any] | None = None,
         optimizer_params: dict[str, Any] | None = None,
         num_optimizer_iterations: int = 1000,
+        track_ts: bool | None = None,
         # output_dir: str | None = None,
         # output_ase_atoms: bool = True,
         stage_idx: int = 0,
@@ -414,10 +429,11 @@ class Popcornn:
 
         Builds the potential, integrator, and optimizer for this stage,
         then steps Adam until either the convergence trigger fires or
-        ``num_optimizer_iterations`` is reached. After the loop, runs
-        one diagnostic ``integrate_path`` with ``track_loss`` /
-        ``track_ts`` on so the stage-end log line carries barrier and
-        ``|F|`` at the predicted TS.
+        ``num_optimizer_iterations`` is reached. After the loop, with
+        ``track_ts`` on, runs one diagnostic ``integrate_path`` and
+        ``ts_search`` so the stage-end log line carries barrier and
+        ``|F|`` at the predicted TS; with it off, clears the path's TS
+        fields instead.
 
         Parameters
         ----------
@@ -430,6 +446,10 @@ class Popcornn:
             convergence trigger.
         num_optimizer_iterations : int, default=1000
             Iteration cap.
+        track_ts : bool, optional
+            Whether this stage runs the TS search and may use a TS loss.
+            ``None`` (the key absent from the stage dict) uses the
+            constructor's ``self.track_ts``.
         stage_idx : int, default=0
             Index of this stage in the parent ``optimize_path`` chain;
             used only in the progress-table header and the metrics file name.
@@ -440,7 +460,22 @@ class Popcornn:
             True if the convergence trigger fired before the iteration
             cap; False otherwise (including ``threshold=None`` stages,
             which never trigger).
+
+        Raises
+        ------
+        TypeError
+            If the stage's ``track_ts`` (or, without one, the constructor's)
+            is not a bool.
         """
+        # The stage's track_ts wins; without one, the constructor's applies.
+        if track_ts is None:
+            track_ts = self.track_ts
+        if not isinstance(track_ts, bool):
+            raise TypeError(
+                f"track_ts must be True or False, got {track_ts!r} "
+                f"({type(track_ts).__name__}) in stage {stage_idx}."
+            )
+
         # Create output directories
         # if output_dir is not None:
         #     os.makedirs(output_dir, exist_ok=True)
@@ -458,7 +493,7 @@ class Popcornn:
         integrator = PathIntegrator(
             **(integrator_params or {}),
             track_loss=self.track_loss,
-            track_ts=self.track_ts,
+            track_ts=track_ts,
             device=self.device,
             dtype=self.dtype,
         )
@@ -467,7 +502,7 @@ class Popcornn:
         optimizer = PathOptimizer(
             path=self.path,
             **(optimizer_params or {}),
-            track_ts=self.track_ts,
+            track_ts=track_ts,
             device=self.device,
             dtype=self.dtype,
         )
@@ -499,22 +534,28 @@ class Popcornn:
             else None,
         )
 
-        # Safe defaults for the degenerate num_optimizer_iterations=0 case
-        # — the loop body never runs, but the post-loop diagnostic block
-        # still references optim_idx and integral_output.
+        # Safe default for the degenerate num_optimizer_iterations=0 case
+        # — the loop body never runs, but the stage-end line still
+        # references optim_idx.
         optim_idx = -1
-        integral_output = None
 
         # Optimize the path
         for optim_idx in range(num_optimizer_iterations):
             lr = optimizer.optimizer.param_groups[0]["lr"]
             t_step = time.perf_counter()
-            integral_output = optimizer.optimization_step(self.path, integrator)
+            losses = optimizer.optimization_step(self.path, integrator)
             step_s = time.perf_counter() - t_step
 
-            loss_attr = getattr(integral_output, "loss", None)
-            loss_v = float(loss_attr[0].item()) if loss_attr is not None else None
-            grad_norm = integral_output.grad_norm.item()
+            loss_v = (
+                float(losses.path.loss[0].item())
+                if losses.path.loss is not None
+                else None
+            )
+            grad_norm = losses.path.grad_norm.item()
+            ts_loss = losses.ts.item() if losses.ts is not None else None
+            ts_grad_norm = (
+                losses.ts_grad_norm.item() if losses.ts_grad_norm is not None else None
+            )
 
             # Per-iter TS diagnostics (only when track_ts triggered path.ts_search,
             # which sets path.barrier alongside path.ts_force).
@@ -522,7 +563,7 @@ class Popcornn:
             ts_force = None
             ts_time = None
             n_peaks = None
-            if self.track_ts:
+            if track_ts:
                 b = self.path.barrier
                 barrier = b.item() if b is not None else None
                 ts_force = self.path.ts_force
@@ -534,6 +575,8 @@ class Popcornn:
                 loss_v,
                 grad_norm,
                 step_s,
+                ts_loss=ts_loss,
+                ts_grad_norm=ts_grad_norm,
                 barrier=barrier,
                 ts_force=ts_force,
                 ts_time=ts_time,
@@ -544,6 +587,9 @@ class Popcornn:
                 iter=optim_idx,
                 loss=loss_v,
                 grad_norm=grad_norm,
+                ts_loss=ts_loss,
+                ts_grad_norm=ts_grad_norm,
+                ts_loss_skips=optimizer.ts_loss_skips,
                 lr=lr,
                 step_s=step_s,
                 wall_s=stage_log.wall_s(),
@@ -599,19 +645,22 @@ class Popcornn:
             if optimizer.converged:
                 stage_log.converged(
                     optim_idx,
-                    integral_output.grad_norm.item(),
+                    grad_norm,
                     optimizer.threshold,
                     optimizer.patience,
                 )
                 break
 
-        # One diagnostic integration with track_loss + track_ts on
-        # so the stage-end line carries the barrier and |F| at the TS.
-        # Cheap: one extra integrate call per stage, no opt step.
-        integrator.track_loss = True
-        integrator.track_ts = True
-        integral_output = integrator.integrate_path(self.path)
-        self.path.ts_search(integral_output.samples)
+        # With track_ts on, one diagnostic integration and TS search so the
+        # stage-end line carries the barrier and |F| at the TS (cheap: one
+        # extra integrate call per stage, no opt step). With it off, no
+        # search runs, and no TS of an earlier path may survive.
+        if track_ts:
+            integrator.track_loss = True
+            integral_output = integrator.integrate_path(self.path)
+            self.path.ts_search(integral_output.samples)
+        else:
+            self.path.clear_ts()
 
         stage_log.end(
             optim_idx,
