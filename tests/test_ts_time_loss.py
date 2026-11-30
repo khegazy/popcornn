@@ -6,7 +6,7 @@ Supplementary Note B.5, Eq. B47). Adam steps on its gradient plus the path
 integral's, but only the path integral's gradient norm decides convergence.
 ``PathOptimizer.optimization_step`` returns both in a ``StepLosses``.
 
-Part 1 (tests 1-6 of TS_LOSS_BRIEF.md, section 7) builds ``PathOptimizer`` and
+Part 1 (tests 1-6) builds ``PathOptimizer`` and
 ``PathIntegrator`` directly on Muller-Brown, with pvre at popcornn's shipped
 tolerances (``rtol=1``, ``atol=0``). Part 2 (tests 7 and 8) runs ``Popcornn``
 with YAML-style stage dicts and conftest's ``cheap_integrator_params``, since
@@ -50,7 +50,7 @@ SKIP_WARNING = "the path has no transition state, so the TS loss is skipped"
 # relative to the largest entry of grad(TS loss off) (test 2). The two runs
 # compute the path integral identically, so the only error is the rounding of
 # one addition and one subtraction. Measured worst over starting_mesh(0..9),
-# both gradient modes, CPU (2026-11-30): see TS_LOSS_BRIEF.md, section 8.
+# both gradient modes, CPU (2026-11-30): 5.4e-17.
 ADDITION_ROUNDING_LIMIT = 1e-15
 
 
