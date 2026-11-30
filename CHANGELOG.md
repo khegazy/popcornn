@@ -6,10 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-The transition-state (TS) search never reports an endpoint as the TS.
+The transition-state (TS) search never reports an endpoint as the TS. The TS loss returns, and each stage can turn the TS search on or off with its own `track_ts`.
+
+### Added
+
+- The TS loss (Eq. B47 of Hegazy et al., [arXiv:2611.22272](https://arxiv.org/abs/2611.22272)): `ts_time_loss_names` and `ts_time_loss_scales` in a stage's `optimizer_params` evaluate integrands such as `F_mag` or `E` at each iteration's predicted TS time, with constant weights, and add their gradient to the Adam step. The TS time is held fixed, so no gradient flows through the search. The loss is never used for the convergence check, which still reads only the path integral's gradient norm, so a large TS weight can keep a stage from converging. On an iteration whose path has no TS, the loss is skipped; the first skip of a stage logs a warning. A TS loss in a stage with `track_ts` off raises `ValueError`. See the [advanced docs](https://github.com/khegazy/popcornn/blob/main/docs/advanced.md#transition-state-losses).
+- `track_ts` as a stage key, next to `num_optimizer_iterations`. A stage's value overrides the `Popcornn` constructor's for that stage. It must be a bool (`TypeError` otherwise).
+- The progress table gains the columns `ts_loss` and `ts_grad`, and the metrics file (written with `log_path`) the fields `ts_loss`, `ts_grad_norm` and `ts_loss_skips` (the number of iterations of the stage so far on which the TS loss was skipped).
+- `BasePath.clear_ts()` sets the six TS fields to `None`, and `PathIntegrator.vector_norm()` applies the integrator's `norm` to a flat gradient.
 
 ### Changed
 
+- **Breaking:** `Popcornn`'s `track_ts` now defaults to `True` (it was `False`). Runs that relied on the old default now run the TS search every iteration, which costs one batched forward pass per iteration, and record the integrand values, which overrides `record_evaluations: false`. Set `track_ts: false` in a stage, or in the constructor, to get the old behaviour. The geodesic interpolation stage of `examples/configs/gg3.yaml`, and of the same recipe in the docs, now sets `track_ts: false`.
+- **Breaking:** a stage with `track_ts` off no longer runs the TS search at its end. Its stage-end line prints `barrier=—  ts_force_norm=—`, it clears the path's TS fields, and `Popcornn.get_ts()` after it raises `ValueError`, whose message now names this cause. Before, every stage ended with a TS search.
+- **Breaking:** `PathOptimizer.optimization_step` returns a `StepLosses` (in `popcornn.optimization.optimizer`) instead of the integrator's output. The output is its `path` field; `ts` and `ts_grad_norm` hold the TS loss's value and the norm of its gradient, or `None`.
 - **Breaking:** the TS is now the highest peak of the energy strictly between the endpoints, and only if it is strictly higher than both the reactant and the product. A path with no peak, or whose highest peak is not higher than both endpoints (for example a barrierless reaction), now has no TS: `path.ts_time`, `ts_energy`, `ts_force`, `ts_force_mag` and `barrier` are `None`, `Popcornn.get_ts()` raises `ValueError`, the stage-end log line prints `barrier=—  ts_force_norm=—`, and `examples/run.py` warns and writes no `popcornn_ts.xyz`. Before, the higher endpoint was reported, with a barrier of zero or `E_P - E_R`.
 - **Breaking:** `path.n_crossings` is renamed `n_peaks` and counts the peaks found, not every sign change of `dE/dt`. The metrics-file field `n_crossings` (written with `log_path`) is renamed `n_peaks`, which breaks scripts that read it, and the progress-table column `crossings` is renamed `peaks`. `BasePath.__init__` now sets all six TS fields to `None`.
 
