@@ -24,7 +24,7 @@ Python code; see [Getting Started](getting-started.md).
 | `unwrap_positions` | `bool` | `True` | For periodic systems, unwrap the product against the reactant using the minimum-image convention. Disable if any atom moves more than half a cell. |
 | `path_params` | `dict` | `{}` | See below. |
 | `track_loss` | `bool` | `False` | Run a detached scalar-loss integral each iteration (`∫L dt`). Required for the per-iteration `loss` column of the progress table. Costs one extra forward pass per iter. |
-| `track_ts` | `bool` | `True` | Run the transition-state search, `path.ts_search`, each iteration and once at the end of each stage. Populates `path.ts_time`, `path.ts_energy`, `path.ts_force`, `path.ts_force_mag`, and `path.barrier`, which are `None` when the path has no TS (no peak between the endpoints higher than both; see [Advanced](advanced.md)). Required for a TS loss and for the per-iteration `barrier`, `force`, `ts_time` and `peaks` columns. This is the value for every stage that does not set its own `track_ts` (see below). Records the integrand values (whatever `record_evaluations` says) and costs one extra forward pass per iter. |
+| `track_ts` | `bool` | `True` | Run the transition-state search, `path.ts_search`, each iteration and once at the end of each stage. Populates `path.ts_time`, `path.ts_energy`, `path.ts_force`, `path.ts_force_mag`, and `path.barrier`, which are `None` when the path has no TS (no peak between the endpoints higher than both; see [Advanced](advanced.md)). Required for the TS losses and for the per-iteration `barrier`, `force`, `ts_time` and `peaks` columns. This is the value for every stage that does not set its own `track_ts` (see below). Records the integrand values (whatever `record_evaluations` says) and costs one extra forward pass per iter. |
 | `num_record_points` | `int` | `101` | Number of frames sampled along the optimized path by `get_discrete_path()`. |
 | `device` | `str` or `None` | auto | `cuda` or `cpu`. `None` picks `cuda` if available. |
 | `dtype` | `"float32"` or `"float64"` | `"float32"` | PyTorch dtype. |
@@ -100,6 +100,11 @@ and `task_name`; NewtonNet needs a `model_path`).
 | `path_integrand_schedulers` | `dict` | `None` | Schedulers on `path_integrand_scales`. Useful for ramping a geodesic term down as a pVRE term ramps up. See [Advanced](advanced.md). |
 | `ts_time_loss_names` | `str` or list | `None` | Integrands evaluated at the predicted transition-state time each iteration, for example `F_mag` or `E`: the TS loss. Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
 | `ts_time_loss_scales` | `float` or list | all `1.0` | Constant weights of `ts_time_loss_names`. |
+| `ts_region_loss_names` | `str` or list | `None` | Integrands integrated over a window around the predicted transition-state time each iteration, for example `E` or `F_mag`: the TS region loss. Needs `ts_region_loss_window`, and `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#ts-region-loss). |
+| `ts_region_loss_scales` | `float` or list | all `1.0` | Constant weights of `ts_region_loss_names`. |
+| `ts_region_loss_window` | `dict` | required with `ts_region_loss_names` | The window: `{name: fixed, half_width: h}`, `{name: samples, n_samples: k}`, `{name: energy, delta_energy: dE}` or `{name: barrier_fraction, fraction: a}`. See [Advanced](advanced.md#ts-region-loss). |
+| `ts_region_loss_rtol` | `float` | `0.01` | `rtol` of the region integral. |
+| `ts_region_loss_atol` | `float` | `0.0` | `atol` of the region integral. |
 
 #### Scheduler dict
 

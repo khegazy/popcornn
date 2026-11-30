@@ -170,6 +170,68 @@ before the Adam step. Details:
 - Weights are constant; there are no schedulers for them. With every
   weight 0, the loss is not evaluated.
 
+### TS region loss
+
+The **TS region loss** integrates the integrands over a window
+$[t_i, t_f]$ around $t_\text{TS}$, instead of evaluating them at one
+time (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note B.5,
+Eq. B48):
+
+$$L_\text{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,dt, \qquad t_i < t_\text{TS} < t_f.$$
+
+The paper suggests `E` (to lower the energy of the highest stretch of
+the path, so that the TS stands out from nearby structures of similar
+energy) and `F_mag`, and does not say how wide the window is. popcornn
+offers four window definitions; a stage picks one with
+`ts_region_loss_window`:
+
+```yaml
+optimizer_params:
+  optimizer: {name: adam, lr: 5.0e-3}
+  ts_region_loss_names: [E]  # or [F_mag], or [E, F_mag]
+  ts_region_loss_scales: [1.0]  # default: all 1.0
+  ts_region_loss_window: {name: fixed, half_width: 0.02}  # required
+  ts_region_loss_rtol: 1.0e-2  # default
+  ts_region_loss_atol: 0.0  # default
+```
+
+| `name` | Parameter | Window |
+| --- | --- | --- |
+| `fixed` | `half_width` $h > 0$ | $[t_\text{TS} - h,\ t_\text{TS} + h]$, clipped to $[0, 1]$. |
+| `samples` | `n_samples` $k \ge 1$, an integer | From the $k$-th quadrature node of the iteration's path integral below $t_\text{TS}$ to the $k$-th above it. A side with fewer than $k$ nodes ends at its endpoint. |
+| `energy` | `delta_energy` $\Delta E > 0$ | The stretch around $t_\text{TS}$ where $E \ge E_\text{TS} - \Delta E$. On each side, the bound is where the energy, interpolated linearly between the quadrature nodes, first drops below $E_\text{TS} - \Delta E$; a side where it never does ends at its endpoint. |
+| `barrier_fraction` | `fraction` $\alpha$, with $0 < \alpha \le 1$ | As `energy`, with $\Delta E = \alpha\,\big(E_\text{TS} - \max(E_R, E_P)\big)$: a fraction of the smaller of the two barriers, so that with $\alpha < 1$ the window ends before either endpoint. |
+
+Details:
+
+- **The window is held fixed** within an iteration. It comes from that
+  iteration's TS search, and no gradient flows through it. A second
+  integrator, with the stage's integrator settings but the region's own
+  integrands and tolerances, integrates the gradient over the window and
+  adds it to the path integral's gradient before the Adam step.
+- **Tolerances.** The default `rtol` of 0.01 is tighter than the path
+  integral's 1, since nothing ties the region integral's accuracy to the
+  convergence threshold. With `F_mag` near a converged TS, the corner of
+  $|F|$ in the middle of the window still limits the accuracy to a few
+  percent (measured on Müller-Brown) at any `rtol`, because `max_iter`
+  caps how often a quadrature panel is split.
+- **Convergence ignores it**, as it ignores the TS loss, so a large
+  weight, especially with `F_mag`, can keep a stage from converging.
+- **The loss grows with the window's width**, since it is an integral.
+  With the adaptive windows (`samples`, `energy`, `barrier_fraction`),
+  the width, and so the effective weight, changes between iterations.
+- **The window can jump.** The `samples` bounds move whenever the
+  quadrature mesh changes, and every window follows $t_\text{TS}$, which
+  can switch between two peaks of nearly equal energy.
+- **It needs `track_ts`** on in the stage; otherwise building the stage
+  raises `ValueError`. On an iteration whose path has no TS, both TS
+  losses are skipped, and the skip is counted once in `ts_loss_skips`.
+- Weights are constant; with every weight 0, the loss is not evaluated.
+  On Müller-Brown the region integral took 7 to 77 extra quadrature
+  points per iteration, against about 77 for the path integral.
+
+### How the TS is found
+
 The TS itself is picked by `BasePath.ts_search`. On the
 per-quadrature-point sample cache the integrator already collects, it
 finds every **peak** of the energy strictly between the endpoints (where
@@ -191,16 +253,17 @@ keeps the peak with the highest model-truth energy. Consequences:
   noise.
 
 With a TS, the call populates `path.ts_time`, `path.ts_energy`,
-`path.ts_force`, `path.ts_force_mag`, and `path.barrier`
-($E_\text{TS} - E_R$, positive). Without one, these five are `None`
-and `Popcornn.get_ts()` raises `ValueError`. Every call also sets
+`path.ts_force`, `path.ts_force_mag`, `path.barrier`
+($E_\text{TS} - E_R$, positive) and `path.endpoint_energies` (the
+energies at $t = 0$ and $t = 1$ that the TS was compared with). Without
+one, these six are `None` and `Popcornn.get_ts()` raises `ValueError`. Every call also sets
 `path.n_peaks`, the number of peaks found.
 
 ## Logging per-iteration state
 
 Every run prints a progress table to the screen (stdout): one header at
 stage start, one row per iteration, plus the convergence and stage-end
-lines. Columns: `iter / step_s / loss / grad / ts_loss / ts_grad / barrier / force / ts_time / peaks`.
+lines. Columns: `iter / step_s / loss / grad / ts_loss / ts_grad / tsr_loss / tsr_grad / tsr_t_i / tsr_t_f / barrier / force / ts_time / peaks`.
 The table is on by default, with no setup needed. It is written through Python's
 standard `logging` module, at INFO, on loggers named `popcornn.*`.
 Two `Popcornn` constructor arguments control where it goes:
@@ -230,7 +293,7 @@ to the `Popcornn` constructor. Each stage `i` writes one JSONL row per
 iteration to `<dir>/stage_<i>_metrics.jsonl` with fields:
 
 ```
-iter, loss, grad_norm, ts_loss, ts_grad_norm, ts_loss_skips, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_peaks
+iter, loss, grad_norm, ts_loss, ts_grad_norm, ts_loss_skips, tsr_loss, tsr_grad_norm, tsr_t_i, tsr_t_f, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_peaks
 ```
 
 Rows are flushed each iteration so a killed run still leaves a valid
@@ -241,7 +304,11 @@ is non-null only when `track_loss=True` was passed. `ts_loss` and
 `ts_grad_norm` (the TS loss's value and the norm of its gradient; the
 `ts_loss` and `ts_grad` table columns) are null when the stage has no
 TS loss or the path has no TS, and `ts_loss_skips` counts the
-iterations of the stage so far on which the TS loss was skipped.
+iterations of the stage so far on which the TS losses were skipped.
+`tsr_loss`, `tsr_grad_norm`, `tsr_t_i` and `tsr_t_f` (the TS region
+loss's value, the norm of its gradient, and its window; the `tsr_*`
+table columns) are null when the stage has no TS region loss or the
+path has no TS, and `tsr_loss` also when `track_loss` is off.
 
 After the optimizer-loop trigger fires, popcornn runs **one diagnostic
 integration and TS search** (in stages with `track_ts` on) and reports
