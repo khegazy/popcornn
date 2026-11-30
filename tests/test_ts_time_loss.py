@@ -464,14 +464,21 @@ def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
 
 def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_params):
     """Test 7. A stage with track_ts off clears the TS an earlier stage found,
-    logs no barrier or |F|, and makes get_ts raise, naming track_ts."""
-    mep = _popcornn()
-    mep.optimize_path(_stage(cheap_integrator_params))
+    logs no barrier or |F| (neither in its rows, where the earlier TS is still
+    on the path, nor at its end), and makes get_ts raise, naming track_ts. The
+    flag comes from the stage in the first run and from the constructor in the
+    second, so the rows' TS columns are checked to follow the stage's value."""
+    mep = _popcornn(track_ts=False)
+    mep.optimize_path(_stage(cheap_integrator_params, track_ts=True))
     assert mep.path.ts_time is not None, "the test needs a first stage with a TS"
-    capsys.readouterr()
+    rows = _table_rows(capsys.readouterr().out.splitlines())
+    assert all(math.isfinite(float(row[6])) for row in rows)  # barrier
 
-    mep.optimize_path(_stage(cheap_integrator_params, track_ts=False))
-    last_line = capsys.readouterr().out.splitlines()[-1]
+    mep.optimize_path(_stage(cheap_integrator_params))
+    screen = capsys.readouterr().out.splitlines()
+    for row in _table_rows(screen):
+        assert row[6:] == ["—"] * 4  # barrier, force, ts_time, peaks
+    last_line = screen[-1]
     assert last_line.endswith("barrier=—  ts_force_norm=—"), last_line
     assert all(getattr(mep.path, field) is None for field in TS_FIELDS)
     with pytest.raises(ValueError, match="track_ts was off") as raised:
