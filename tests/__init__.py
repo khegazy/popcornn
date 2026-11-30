@@ -46,8 +46,8 @@ REFERENCE_TOL = {torch.float64: 1e-10, torch.float32: 2e-5}
 # the terms (test_ts_region_loss.py). The two runs compute the path
 # integral identically, so the only error is the rounding of the additions and
 # subtractions. Measured worst over starting_mesh(0..9), both gradient modes,
-# CPU (2026-11-30): 5.4e-17 in test_ts_time_loss.py (the TS loss) and 9.6e-17
-# in test_ts_region_loss.py (both TS losses).
+# CPU (2026-11-30): 5.4e-17 in test_ts_time_loss.py (the TS loss) and 9.9e-17
+# in test_ts_region_loss.py (the region loss, with and without the TS loss).
 ADDITION_ROUNDING_LIMIT = 1e-15
 
 # Images for the sphere potential from its minimum at the origin: the energy

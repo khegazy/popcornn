@@ -224,22 +224,29 @@ def test_region_gradient_matches_reference_on_converged_path(
     )
 
 
+@pytest.mark.parametrize("with_ts_loss", [True, False], ids=["both", "region"])
 @pytest.mark.parametrize("integrate_gradient", [True, False])
-def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
-    """Tests 2 and 7. With both TS losses on, ``param.grad`` is the path
-    gradient plus the TS gradient plus the region entry's gradient, and the
-    path entry, the convergence signal, is as it is without them."""
+def test_terms_add_and_path_entry_is_unchanged(
+    mb_path_cpu, integrate_gradient, with_ts_loss
+):
+    """Tests 2 and 7. With the region loss on, and the TS loss on or off,
+    ``param.grad`` is the path gradient plus the TS gradient plus the region
+    entry's gradient, and the path entry, the convergence signal, is as it is
+    without them. With the region loss alone, the region integral adds onto
+    the path entry's own memory (integrate_gradient=True), so an in-place
+    addition would change the entry."""
     path = mb_path_cpu
     losses_off, grad_off = step_without_update(
         path, ts_integrator(CPU, integrate_gradient)
     )
+    ts_loss = {"ts_time_loss_names": ["F_mag"]} if with_ts_loss else {}
     losses_on, grad_on = step_without_update(
         path,
         ts_integrator(CPU, integrate_gradient),
-        ts_time_loss_names=["F_mag"],
+        **ts_loss,
         **region_loss("fixed"),
     )
-    _, g_ts = integrand_reference(path, ["F_mag"], [1.0])
+    _, g_ts = integrand_reference(path, ["F_mag"], [1.0 if with_ts_loss else 0.0])
     g_region = losses_on.ts_region.grad_integral
 
     assert torch.equal(losses_on.path.grad_integral, losses_off.path.grad_integral)
