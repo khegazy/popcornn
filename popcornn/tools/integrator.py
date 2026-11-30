@@ -381,7 +381,8 @@ class PathIntegrator:
         - ``.grad_integral``: the flat ``[D]`` gradient of this call alone
           (padaquad's ``.integral`` when ``integrate_gradient=True``; gathered
           from ``param.grad`` after padaquad's backward when ``False``, with
-          the gradients of earlier calls set aside during the call).
+          the gradients of earlier calls set aside during the call and put
+          back unchanged if padaquad raises).
         - ``.grad_norm``: ``‖∫∇L dt‖`` of this call alone (L2 or L∞ per
           ``norm``); for the main integral, the convergence trigger read by
           ``PathOptimizer``.
@@ -496,7 +497,8 @@ class PathIntegrator:
         # param.grad, which may already hold the gradients of earlier calls
         # since zero_grad (for example the path integral before the TS region
         # integral). Set them aside, so that grad_integral and grad_norm below
-        # are this call's own; they are added back after the call.
+        # are this call's own; they are added back after the call, or put back
+        # alone if padaquad raises, so that they are never lost.
         earlier_grads = None
         if not self.integrate_gradient:
             earlier_grads = [p.grad for p in params]
@@ -512,17 +514,24 @@ class PathIntegrator:
         # padaquad restart after an out-of-memory error in a backward pass
         # (take_gradient=True) even if the potential uses a custom autograd
         # function.
-        result, self._state = self._solver.integrate(
-            f,
-            state=self._state,
-            mesh=self.initial_mesh if self._state is None else None,
-            mesh_init=t_init_1d,
-            mesh_final=t_final_1d,
-            parameters=params,
-            error_norm=self.norm,
-            take_gradient=take_gradient,  # see integrate_gradient branch above
-            **memory_options,
-        )
+        try:
+            result, self._state = self._solver.integrate(
+                f,
+                state=self._state,
+                mesh=self.initial_mesh if self._state is None else None,
+                mesh_init=t_init_1d,
+                mesh_final=t_final_1d,
+                parameters=params,
+                error_norm=self.norm,
+                take_gradient=take_gradient,  # see integrate_gradient branch above
+                **memory_options,
+            )
+        except BaseException:
+            # Drop the partial gradient of this call; restore the earlier one.
+            if earlier_grads is not None:
+                for p, earlier in zip(params, earlier_grads, strict=True):
+                    p.grad = earlier
+            raise
 
         integral_output = result
 

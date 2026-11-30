@@ -557,6 +557,59 @@ def test_integrator_reports_its_own_gradient(mb_path_cpu, integrate_gradient):
     assert torch.equal(flat_grad(path), expected)
 
 
+@pytest.mark.parametrize("integrate_gradient", [True, False])
+def test_integrator_keeps_the_earlier_gradient_when_padaquad_raises(
+    mb_path_cpu, monkeypatch, integrate_gradient
+):
+    """Test 7. When padaquad raises partway through a call of
+    ``integrate_path`` (here the integrand, on its second call), ``param.grad``
+    is left holding the earlier gradient G: not lost, and without the call's
+    partial gradient. With ``integrate_gradient=False`` the first call's
+    backward pass has already added to ``param.grad`` when the second call
+    raises (one gk7 panel per call, ``max_batch=7``, over [0, 1], whose
+    starting mesh has 11 panels)."""
+    path = mb_path_cpu
+    params = trainable_params(path)
+    integrator = PathIntegrator(
+        path_integrand_names=["F_mag"],
+        rtol=1e-2,
+        atol=0.0,
+        max_batch=7,
+        runtime_checks=True,
+        initial_mesh=starting_mesh(TEST_SEED),
+        integrate_gradient=integrate_gradient,
+        device=CPU,
+        dtype=torch.float64,
+    )
+    integrate = integrator._solver.integrate
+    partial_gradient = []
+
+    def failing_integrate(f, **kwargs):
+        calls = []
+
+        def failing_f(t):
+            calls.append(t)
+            if len(calls) == 2:
+                partial_gradient.append(
+                    any(p.grad is not g for p, g in zip(params, earlier, strict=True))
+                )
+                raise ValueError("the integrand failed")
+            return f(t)
+
+        return integrate(failing_f, **kwargs)
+
+    monkeypatch.setattr(integrator._solver, "integrate", failing_integrate)
+    generator = torch.Generator().manual_seed(TEST_SEED)
+    earlier = [torch.randn(p.shape, generator=generator, dtype=p.dtype) for p in params]
+    for p, g in zip(params, earlier, strict=True):
+        p.grad = g
+    with pytest.raises(ValueError, match="the integrand failed"):
+        integrator.integrate_path(path)
+
+    assert partial_gradient == [not integrate_gradient]
+    assert all(p.grad is g for p, g in zip(params, earlier, strict=True))
+
+
 @pytest.mark.parametrize(
     ("keys", "match"),
     [
