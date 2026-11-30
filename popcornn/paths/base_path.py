@@ -109,8 +109,13 @@ class BasePath(torch.nn.Module):
         self.dtype = dtype
         self.t_init = torch.tensor([[0]], dtype=self.dtype, device=self.device)
         self.t_final = torch.tensor([[1]], dtype=self.dtype, device=self.device)
+        # Set by ts_search: the TS fields stay None when the path has no TS.
         self.ts_time = None
-        self.n_crossings = None
+        self.ts_energy = None
+        self.ts_force = None
+        self.ts_force_mag = None
+        self.barrier = None
+        self.n_peaks = None
 
     def set_potential(
         self,
@@ -314,130 +319,112 @@ class BasePath(torch.nn.Module):
     def ts_search(
         self,
         samples: SamplesCache,
-    ):
+    ) -> None:
         """
-        Locate the predicted transition state on the current path.
+        Locate the transition state (TS): the highest peak of the energy
+        strictly between the endpoints, if it is higher than both.
 
-        Linearly interpolates ``t`` at **every** interior sign change of
-        ``dE/dt`` on the cached quadrature samples, appends the two
-        endpoints (``t=0`` and ``t=1``) to the candidate set, re-evaluates
-        the path at all candidates in one batched forward, and picks the
-        candidate with the highest model-truth ``energy``. Returns the
-        winning candidate's fresh ``E`` and ``F`` and the corresponding
-        barrier ``E_TS - E_reactant``.
+        The logic, from chemical intuition:
 
-        Why every interior crossing: on wiggly paths (high-capacity MLP,
-        adversarial quadrature, multi-basin landscapes) there are multiple
-        ``dE/dt = 0`` brackets and the cache-based ranking (mean of
-        bracket-endpoint energies) can mis-rank them — picking a
-        non-rate-limiting local max, or worse, a ``- → +`` crossing
-        that's actually a local *minimum* of E. Evaluating model-truth
-        ``E`` at each candidate and taking the argmax filters both
-        failure modes.
-
-        Why endpoints are included as candidates: a **barrierless** path
-        has no interior maximum — the highest-energy point lies at one
-        of the endpoints (the higher-lying reactant or product minimum
-        for an exoergic / endoergic step). The endpoint candidate
-        ``t=0`` or ``t=1`` correctly wins the argmax in that case, and
-        the barrier reduces to ``max(E_R, E_P) - E_R`` — either zero
-        (exoergic) or ``E_P - E_R`` (endoergic).
+        1. A TS is a stationary point of the energy along the path
+           (``dE/dt = 0``). Find the peaks, where ``dE/dt`` goes from
+           positive to non-positive between consecutive cached samples, and
+           interpolate ``t`` linearly to ``dE/dt = 0`` inside each bracket.
+           A sample lying exactly on a peak gives that sample's time. Dips
+           (``-`` to ``+``) are minima and never a TS.
+        2. The rate-limiting point is the highest one. On wiggly paths there
+           can be several peaks, and the cached energies can rank them
+           wrongly, so the path is re-evaluated at every peak (one batched
+           ``forward``, which also evaluates ``t=0`` and ``t=1``) and the
+           highest peak is kept.
+        3. The sign of ``dE/dt`` at the reactant and product is not trusted:
+           they are minima, where ``dE/dt`` is zero up to rounding. Samples
+           at exactly ``t_init`` or ``t_final`` (Clenshaw-Curtis and
+           Runge-Kutta place them there) are not scanned. The Gauss-Kronrod
+           methods place no sample there, so the segments between their
+           first two and last two samples are scanned.
+        4. An endpoint is never a TS, and a TS must be strictly higher in
+           energy than both the reactant (``t=0``) and the product
+           (``t=1``). A path with no peak, or whose highest peak is not
+           higher than both, has no TS.
 
         Parameters
         ----------
         samples : SamplesCache
-            Per-quadrature-point ``(time, energies, dE/dt)`` from
-            ``PathIntegrator.integrate_path(save_samples=True)``.
+            Per-quadrature-point ``(time, energies, dE/dt)``, sorted by time,
+            from ``PathIntegrator.integrate_path`` with ``track_ts=True``.
 
         Notes
         -----
-        Sets ``self.ts_time``, ``self.ts_energy``, ``self.ts_force``,
-        ``self.ts_force_mag`` (per-atom fmax = ``max_i ‖F_i‖_2`` for
-        atomistic systems; vector L2 norm for toy potentials with no
-        ``n_atoms`` set), and ``self.barrier`` (``E_TS - E_reactant``,
-        non-negative).
+        Sets ``self.n_peaks`` (the number of peaks found) on every call.
+        With a TS, sets ``self.ts_time`` (0-d tensor on the path's device),
+        ``self.ts_energy``, ``self.ts_force``, ``self.ts_force_mag``
+        (per-atom fmax ``max_i ‖F_i‖_2`` for atomistic systems; vector L2
+        norm for toy potentials with no ``n_atoms`` set) and
+        ``self.barrier`` (``E_TS - E_reactant``, positive), all on the CPU
+        except ``ts_time``. Without a TS, these five are ``None``.
 
-        The K candidates are batched into a single ``forward`` call —
-        cost is one batched MLIP eval, not K sequential evals. On
-        stiff paths ``K = 3`` (two endpoints + one interior crossing).
-        On pathological wiggly paths ``K`` can be 20+; the batched call
-        must fit in GPU memory. If it OOMs, chunk the candidates
-        yourself before calling ``ts_search``.
+        The batched ``forward`` has ``2 + n_peaks`` rows: usually 3, but 20
+        or more on pathological wiggly paths, and it must fit in GPU memory.
+        It assumes one energy column.
         """
         time = samples.time
         dEdt = samples.dEdt
-        N = time.shape[0]
 
-        # Interior sign-change brackets. ``dE/dt`` is close to zero near the
-        # endpoints (reactant/product minima), where its sign is noise, so a
-        # global sign search could falsely bracket the first/last segment;
-        # restrict to interior segments [i, i+1] with i ∈ [1, N-3]. With the
-        # Gauss–Kronrod methods the first and last samples are interior
-        # nodes, not t=0 and t=1, so this skips the stretch between the first
-        # two samples (and the last two); a saddle that close to an endpoint
-        # is not bracketed, and the endpoint candidates below cover a
-        # barrierless path.
-        #
-        # Use ``<= 0`` rather than ``< 0`` so a sample that lands exactly
-        # on the saddle (``dE/dt = 0``) is still bracketed; the linear
-        # interp then degenerates to ``t = t_zero`` cleanly. Exclude the
-        # both-zero case to avoid a 0/0 in the interp formula.
-        interior_candidates = None
-        if N >= 4:
-            d_int = dEdt[1 : N - 1]
-            both_zero = (d_int[:-1] == 0) & (d_int[1:] == 0)
-            sign_change = ((d_int[:-1] * d_int[1:]) <= 0) & ~both_zero
-            if sign_change.any():
-                # Linear-interp t at each bracketed zero crossing.
-                brackets = sign_change.nonzero(as_tuple=False).flatten()
-                # ``brackets`` indexes into the interior segments; map
-                # back to absolute indices into ``time`` / ``dEdt``.
-                i_abs = brackets + 1
-                t_i = time[i_abs]
-                t_j = time[i_abs + 1]
-                d_i = dEdt[i_abs]
-                d_j = dEdt[i_abs + 1]
-                # t_TS_k = t_i_k - d_i_k * (t_j_k - t_i_k) / (d_j_k - d_i_k)
-                interior_candidates = t_i - d_i * (t_j - t_i) / (d_j - d_i)
+        # Only samples strictly between the endpoints (logic step 3). Every
+        # candidate below lies between two of these samples, so it can reach
+        # an endpoint only by rounding, and the strict energy test below then
+        # rejects it.
+        interior = (time > self.t_init.item()) & (time < self.t_final.item())
+        time = time[interior]
+        dEdt = dEdt[interior]
 
-        self.n_crossings = (
-            int(interior_candidates.numel()) if interior_candidates is not None else 0
-        )
+        # Peaks: dE/dt goes from positive to non-positive on a segment
+        # [i, i+1]. ``<= 0`` keeps a sample lying exactly on the peak
+        # (dE/dt = 0), for which the interpolation gives t = t_j; ``> 0``
+        # excludes dips and the both-zero 0/0 case.
+        peak = (dEdt[:-1] > 0) & (dEdt[1:] <= 0)
+        i = peak.nonzero(as_tuple=False).flatten()
+        t_i = time[i]
+        t_j = time[i + 1]
+        d_i = dEdt[i]
+        d_j = dEdt[i + 1]
+        # t_TS_k = t_i_k - d_i_k * (t_j_k - t_i_k) / (d_j_k - d_i_k)
+        candidate_times = t_i - d_i * (t_j - t_i) / (d_j - d_i)
+        self.n_peaks = int(candidate_times.numel())
 
-        # Always include the endpoints as candidates so a barrierless
-        # path can pick the higher-energy reactant or product as TS.
-        # Put t=0 first so cand_E[0] is unambiguously the reactant energy.
-        endpoint_candidates = torch.tensor(
-            [0.0, 1.0],
-            device=self.device,
-            dtype=self.dtype,
-        )
-        if interior_candidates is not None:
-            candidate_times = torch.cat(
+        if self.n_peaks > 0:
+            # One batched fresh forward at t=0, t=1 and every peak. Rows 0 and
+            # 1 are the reactant and product energies, not candidates.
+            times = torch.cat(
                 [
-                    endpoint_candidates,
-                    interior_candidates.to(device=self.device, dtype=self.dtype),
+                    self.t_init.reshape(1),
+                    self.t_final.reshape(1),
+                    candidate_times.to(device=self.device, dtype=self.dtype),
                 ],
                 dim=0,
             )
-        else:
-            candidate_times = endpoint_candidates
+            cand_out = self.forward(
+                times,
+                return_velocities=False,
+                return_energies=True,
+                return_forces=True,
+            )
+            energies = cand_out.energies.detach().cpu()
+            forces = cand_out.forces.detach().cpu()
+            winner = 2 + int(torch.argmax(energies[2:]).item())
 
-        # Batched fresh forward at every candidate. Picks the model-truth
-        # global-max-E candidate — the rate-limiting saddle when several
-        # brackets exist, or the higher-energy endpoint for a barrierless
-        # path.
-        cand_out = self.forward(
-            candidate_times,
-            return_velocities=False,
-            return_energies=True,
-            return_forces=True,
-        )
-        energies = cand_out.energies.detach().cpu()
-        forces = cand_out.forces.detach().cpu()
-        winner = int(torch.argmax(energies).item())
+        # No TS when there is no peak, or when the highest peak is not
+        # strictly higher than both the reactant and the product.
+        if self.n_peaks == 0 or not energies[winner] > energies[:2].max():
+            self.ts_time = None
+            self.ts_energy = None
+            self.ts_force = None
+            self.ts_force_mag = None
+            self.barrier = None
+            return
 
-        self.ts_time = candidate_times[winner]
+        self.ts_time = times[winner]
         self.ts_energy = energies[winner]
         self.ts_force = forces[winner]
         self.ts_force_mag = self._ts_fmax(self.ts_force)
