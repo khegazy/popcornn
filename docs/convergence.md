@@ -177,8 +177,8 @@ Popcornn(..., track_loss=True, track_ts=True)
 `track_loss=True` runs a detached scalar-loss integral each iter at
 the same `(rtol, atol)`. `track_ts=True` triggers `path.ts_search`
 each iter, populating `path.ts_time`, `path.ts_energy`,
-`path.ts_force`, and `path.barrier` (`None` when the path has no
-TS). Both cost extra forward passes
+`path.ts_force`, `path.ts_force_mag`, and `path.barrier` (`None`
+when the path has no TS). Both cost extra forward passes
 — enable for diagnostic runs, leave off for production sweeps.
 
 The per-iteration progress table and the JSONL metrics log
