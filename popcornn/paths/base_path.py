@@ -324,7 +324,12 @@ class BasePath(torch.nn.Module):
         Locate the transition state (TS): the highest peak of the energy
         strictly between the endpoints, if it is higher than both.
 
-        The logic, from chemical intuition:
+        Steps 1 and 2 follow the TS search of Hegazy et al., "Neural Network
+        Path Optimization for Finding Transition States on a Machine Learned
+        Potential", arXiv:2611.22272 (2026), Sec. 4.1 and Algorithm 5
+        (Supplementary Note G.5), https://arxiv.org/abs/2611.22272; steps 3
+        and 4, the rules for the endpoints, are this code's. The logic, from
+        chemical intuition:
 
         1. A TS is a stationary point of the energy along the path
            (``dE/dt = 0``). Find the peaks, where ``dE/dt`` goes from
