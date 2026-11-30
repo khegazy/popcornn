@@ -141,9 +141,10 @@ def _reference(
 
 
 @pytest.fixture
-def mb_path(device: torch.device) -> BasePath:
-    """A fresh Muller-Brown MLP path in float64; it has one TS at t ~ 0.52."""
-    return make_path(MB_IMAGES, "muller_brown", device, torch.float64)
+def mb_path(device: torch.device, dtype: torch.dtype) -> BasePath:
+    """A fresh Muller-Brown MLP path on every device and dtype; it has one TS
+    (at t ~ 0.52 in float64 and t ~ 0.47 in float32)."""
+    return make_path(MB_IMAGES, "muller_brown", device, dtype)
 
 
 @pytest.fixture
@@ -162,22 +163,30 @@ def mb_path_cpu() -> BasePath:
     ids=["F_mag", "E+F_mag", "E+F_mag-max_norm"],
 )
 def test_ts_gradient_matches_autograd_reference(
-    mb_path, device, integrate_gradient, names, scales, norm
+    mb_path, device, dtype, integrate_gradient, names, scales, norm
 ):
     """Test 1. With pvre at scale 0 the path integral adds exactly zero, so
     ``param.grad`` is the TS term alone, ``sum_j w_j dl_j/dtheta`` at the TS
     time held fixed. It, ``losses.ts`` and ``losses.ts_grad_norm`` match a
-    reference taken by hand. Runs on CUDA too: the TS time must stay on the
-    path's device."""
-    integrator = _integrator(device, integrate_gradient, pvre_scale=0.0, norm=norm)
+    reference taken by hand. Runs on CUDA and in float32 too: the TS time
+    must stay on the path's device and in its dtype. Measured worst in
+    float32 over starting_mesh(0..9), both modes, CPU and A100: 0
+    (2026-11-30), as in float64."""
+    integrator = _integrator(
+        device, integrate_gradient, pvre_scale=0.0, norm=norm, dtype=dtype
+    )
     losses, grad = _step(
-        mb_path, integrator, ts_time_loss_names=names, ts_time_loss_scales=scales
+        mb_path,
+        integrator,
+        ts_time_loss_names=names,
+        ts_time_loss_scales=scales,
+        dtype=dtype,
     )
     assert mb_path.ts_time is not None, "the test needs a path with a TS"
     value, reference = _reference(mb_path, names, scales)
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
-    tol = REFERENCE_TOL[torch.float64]
+    tol = REFERENCE_TOL[dtype]
     assert (grad - reference).abs().max() <= tol * reference.abs().max()
     assert losses.ts.shape == ()
     assert abs(losses.ts - value) <= tol * abs(value)
