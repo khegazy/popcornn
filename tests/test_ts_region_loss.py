@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -28,6 +29,7 @@ import torch
 from popcornn.optimization.optimizer import PathOptimizer, StepLosses
 from popcornn.paths.base_path import BasePath
 from popcornn.tools import PathIntegrator
+from popcornn.tools.integrator import SamplesCache
 from tests import (
     ADDITION_ROUNDING_LIMIT,
     CHEAP_TOLERANCES,
@@ -385,6 +387,91 @@ def test_wide_energy_window_reaches_the_endpoints(mb_path_cpu):
     endpoint: with dE far above both barriers, the window is [0, 1]."""
     losses = _window_step(mb_path_cpu, {"name": "energy", "delta_energy": 1e4})
     assert [t.item() for t in bounds(losses)] == [0.0, 1.0]
+
+
+# Hand-built samples for test 4's exact bounds: times 0.05, 0.10, ..., 0.95 and
+# their energies, around a TS at t = 0.32 with E = 10. The energy has a second
+# peak (8 at t = 0.65) behind a dip (1 at t = 0.5), and endpoint energies -5
+# and -1, so the smaller barrier is 11.
+HAND_TIMES = [0.05 * k for k in range(1, 20)]
+HAND_ENERGIES = [-3, 2, 4, 6, 8, 9.5, 9, 7, 4, 1, 3, 6, 8, 6, 3, 0, -1, -2, -4]
+# (window, TS time, expected bounds), each worked out by hand with eq. (1) of
+# TSR_LOSS_BRIEF.md (linear interpolation to E* = E_TS - dE).
+HAND_CASES = {
+    "fixed-clipped-at-0": ({"name": "fixed", "half_width": 0.35}, 0.32, (0.0, 0.67)),
+    "fixed-clipped-at-1": ({"name": "fixed", "half_width": 0.05}, 0.98, (0.93, 1.0)),
+    "samples-3": ({"name": "samples", "n_samples": 3}, 0.32, (0.2, 0.45)),
+    # 6 samples below the TS: the lower bound is the endpoint.
+    "samples-7": ({"name": "samples", "n_samples": 7}, 0.32, (0.0, 0.65)),
+    # No sample above the TS.
+    "samples-near-1": ({"name": "samples", "n_samples": 2}, 0.98, (0.9, 1.0)),
+    # E* = 8, reached at a sample (t = 0.25) on the lower side.
+    "energy-2": ({"name": "energy", "delta_energy": 2.0}, 0.32, (0.25, 0.375)),
+    # E* = 3: the window stops at the dip; the second peak, also above E*, is
+    # a separate stretch and is left out.
+    "energy-7": ({"name": "energy", "delta_energy": 7.0}, 0.32, (0.125, 0.45 + 1 / 60)),
+    # E* = 0.5: the dip (E = 1) is above E*, so the window runs past it.
+    "energy-9.5": (
+        {"name": "energy", "delta_energy": 9.5},
+        0.32,
+        (0.085, 0.75 + 0.125 / 3),
+    ),
+    # E* = -90: no sample is below it on either side.
+    "energy-100": ({"name": "energy", "delta_energy": 100.0}, 0.32, (0.0, 1.0)),
+    # E* = 10 - 0.5 * 11 = 4.5.
+    "barrier_fraction-0.5": (
+        {"name": "barrier_fraction", "fraction": 0.5},
+        0.32,
+        (0.1625, 0.4 + 0.125 / 3),
+    ),
+    # E* = -1, the higher endpoint's energy, reached at a sample (t = 0.85).
+    "barrier_fraction-1": (
+        {"name": "barrier_fraction", "fraction": 1.0},
+        0.32,
+        (0.07, 0.85),
+    ),
+}
+# Limit on the hand-built bounds' error, which is the rounding of the inputs
+# and of eq. (1) to the dtype: the smallest {1, 2, 5} x 10^k at least 10 times
+# the worst over HAND_CASES, CPU and A100 (2026-11-30; the worst in the
+# comment).
+HAND_BOUNDS_LIMIT = {torch.float64: 2e-15, torch.float32: 5e-7}  # 1.1e-16, 4.3e-8
+
+
+@pytest.mark.parametrize("case", HAND_CASES)
+def test_window_bounds_on_hand_built_samples(mb_path_cpu, device, dtype, case):
+    """Test 4. Each window's bounds on hand-built samples, worked out by hand:
+    clipping at both endpoints, a TS near t = 1, too few samples on a side,
+    and an energy with a second stretch above E* that the window must leave
+    out, on every device and dtype."""
+    window, ts_time, expected = HAND_CASES[case]
+    optimizer = ts_optimizer(
+        mb_path_cpu, ts_region_loss_names=["E"], ts_region_loss_window=window
+    )
+    on_device = {"dtype": dtype, "device": device}
+    times = torch.tensor(HAND_TIMES, **on_device)
+    path = SimpleNamespace(
+        ts_time=torch.tensor(ts_time, **on_device),
+        ts_energy=torch.tensor([10.0], dtype=dtype),
+        endpoint_energies=torch.tensor([[-5.0], [-1.0]], dtype=dtype),
+        t_init=torch.tensor([[0.0]], **on_device),
+        t_final=torch.tensor([[1.0]], **on_device),
+    )
+    samples = SamplesCache(
+        time=times,
+        energies=torch.tensor(HAND_ENERGIES, **on_device)[:, None],
+        dEdt=torch.zeros_like(times),
+    )
+    t_i, t_f = optimizer._ts_region_bounds(path, samples)
+    for bound in (t_i, t_f):
+        assert bound.shape == ()
+        assert (bound.dtype, bound.device.type) == (dtype, device.type)
+    torch.testing.assert_close(
+        torch.stack([t_i, t_f]).cpu(),
+        torch.tensor(expected, dtype=dtype),
+        rtol=0.0,
+        atol=HAND_BOUNDS_LIMIT[dtype],
+    )
 
 
 def test_endpoint_energies(mb_path_cpu):
