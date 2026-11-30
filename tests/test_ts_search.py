@@ -4,7 +4,7 @@ otherwise the path has no TS and the five TS fields are ``None``.
 
 Part 1 runs ``ts_search`` on samples built by hand from a straight-line path, so
 every case is exact or off only by rounding. Part 2 runs it on the samples of a
-real ``PathIntegrator`` call. TS_SEARCH_BRIEF.md, section 9, lists the cases.
+real ``PathIntegrator`` call.
 """
 
 from __future__ import annotations
@@ -256,7 +256,7 @@ def test_bad_input_raises(profile, bad_dEdt, match, device):
 
 # Limits on |t_TS - t_ref| for the near-end TS: the smallest {1,2,5}x10^k at least
 # 10 times the worst error over starting_mesh(0..9), measured 2026-11-29 on CPU
-# with padaquad 2.0.0 (TS_SEARCH_BRIEF.md, section 9). The error is that of the
+# with padaquad 2.0.0. The error is that of the
 # linear interpolation within a bracket, so it grows with the width of the panel
 # that rtol=1.0 leaves near the end; float32 accepts much wider panels there. In
 # float32 gk7 with the TS near the start, starting_mesh(5) finds no TS (the
