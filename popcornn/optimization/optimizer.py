@@ -370,8 +370,10 @@ class PathOptimizer:
         ------
         ValueError
             If a TS loss is set but the integrator returned no samples (it was
-            built with ``track_ts=False``), so this step ran no TS search; or
-            if the region window's bounds are not increasing.
+            built with ``track_ts=False``), so this step ran no TS search; if
+            this optimizer's device or dtype is not the integrator's when the
+            region integrator is built; or if the region window's bounds are
+            not increasing.
         """
         self.optimizer.zero_grad()
         # integrand_scales = {
@@ -449,6 +451,17 @@ class PathOptimizer:
         ts_region = None
         if ts_region_on:
             if self._ts_region_integrator is None:
+                # Built with this optimizer's device and dtype, which must be
+                # the main integrator's (the path's).
+                if (str(self.device), self.dtype) != (
+                    str(integrator.device),
+                    integrator.dtype,
+                ):
+                    raise ValueError(
+                        "The TS region loss needs PathOptimizer's device and "
+                        f"dtype ({self.device}, {self.dtype}) to be those of the "
+                        f"integrator ({integrator.device}, {integrator.dtype})."
+                    )
                 self._ts_region_integrator = PathIntegrator(
                     method=integrator.method,
                     integrate_gradient=integrator.integrate_gradient,

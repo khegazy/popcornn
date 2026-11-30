@@ -723,6 +723,20 @@ def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
         optimizer.optimization_step(mb_path_cpu, integrator, update_path=False)
 
 
+@pytest.mark.parametrize(
+    "keys", [{"dtype": None}, {"dtype": torch.float32}, {"device": None}]
+)
+def test_region_loss_refuses_another_device_or_dtype(mb_path_cpu, keys):
+    """Test 8. The region integrator is built with the optimizer's device and
+    dtype; when they are not the main integrator's, the first step with a TS
+    raises, naming both, instead of failing inside the path's forward."""
+    optimizer = ts_optimizer(mb_path_cpu, **region_loss("fixed"), **keys)
+    with pytest.raises(ValueError, match=r"device and dtype .* to be those of"):
+        optimizer.optimization_step(
+            mb_path_cpu, ts_integrator(CPU, True), update_path=False
+        )
+
+
 @pytest.mark.parametrize("track_loss", [True, False])
 def test_region_columns_and_metrics(
     tmp_path, capsys, cheap_integrator_params, track_loss
