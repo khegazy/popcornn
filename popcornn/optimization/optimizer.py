@@ -173,8 +173,9 @@ class PathOptimizer:
         ValueError
             If a TS loss is set while ``track_ts`` is False, if a TS loss's
             scales (or the region's window) are given without its names, if
-            ``build_integrand_terms`` rejects the names or scales, or if
-            ``ts_region_loss_window`` is missing or not one of the forms above.
+            ``build_integrand_terms`` rejects the names or scales, if
+            ``ts_region_loss_window`` is missing or not one of the forms above,
+            or if a region tolerance is not a finite number >= 0.
         """
         super().__init__()
 
@@ -235,7 +236,8 @@ class PathOptimizer:
             )
             if (
                 not isinstance(window, dict)
-                or window.get("name") not in TS_REGION_WINDOWS
+                or not isinstance(window.get("name"), str)
+                or window["name"] not in TS_REGION_WINDOWS
                 or set(window) != {"name", TS_REGION_WINDOWS[window["name"]][0]}
             ):
                 raise ValueError(
@@ -259,6 +261,18 @@ class PathOptimizer:
                     f"The {window['name']!r} TS region window needs {parameter} "
                     f"to be {values}; got {value!r}."
                 )
+            # padaquad makes the same check, but only when the region
+            # integrator is built, at the first step with a TS.
+            for key, tol in (
+                ("ts_region_loss_rtol", ts_region_loss_rtol),
+                ("ts_region_loss_atol", ts_region_loss_atol),
+            ):
+                if isinstance(tol, bool) or not (
+                    isinstance(tol, int | float) and math.isfinite(tol) and tol >= 0
+                ):
+                    raise ValueError(
+                        f"{key} must be a finite number >= 0; got {tol!r}."
+                    )
 
         # Steps of this stage on which the TS losses were skipped because the
         # path had no TS.

@@ -653,6 +653,7 @@ _FORMS = "ts_region_loss_window must be one of"
             "does not match",
         ),
         ({"ts_region_loss_window": {"name": "nope"}}, ValueError, _FORMS),
+        ({"ts_region_loss_window": {"name": ["fixed"]}}, ValueError, _FORMS),
         ({"ts_region_loss_window": None}, ValueError, _FORMS),
         ({"ts_region_loss_window": "fixed"}, ValueError, _FORMS),
         ({"ts_region_loss_window": {"name": "fixed"}}, ValueError, _FORMS),
@@ -681,6 +682,11 @@ _FORMS = "ts_region_loss_window must be one of"
                 ("barrier_fraction", "fraction", 0.0),
                 ("barrier_fraction", "fraction", 1.5),
             ]
+        ],
+        *[
+            ({key: value}, ValueError, f"{key} must be a finite number >= 0")
+            for key in ("ts_region_loss_rtol", "ts_region_loss_atol")
+            for value in (-1e-2, math.nan, math.inf, True, "1e-2", None)
         ],
         ({"ts_region_loss_schedulers": {}}, TypeError, "unexpected keyword"),
         ({"ts_region_loss_kwargs": {}}, TypeError, "unexpected keyword"),
