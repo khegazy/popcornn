@@ -376,10 +376,18 @@ class BasePath(torch.nn.Module):
 
         The batched ``forward`` has ``2 + n_peaks`` rows: usually 3, but 20
         or more on pathological wiggly paths, and it must fit in GPU memory.
-        It assumes one energy column.
+
+        Raises
+        ------
+        ValueError
+            If ``samples.dEdt`` or the fresh energies are not finite, since a
+            NaN would otherwise hide a peak and read as "no TS"; or if the
+            potential returns more than one energy column.
         """
         time = samples.time
         dEdt = samples.dEdt
+        if not torch.isfinite(dEdt).all():
+            raise ValueError("ts_search: samples.dEdt has NaN or inf values.")
 
         # Only samples strictly between the endpoints (logic step 3). Every
         # candidate below lies between two of these samples, so it can reach
@@ -422,6 +430,15 @@ class BasePath(torch.nn.Module):
             )
             energies = cand_out.energies.detach().cpu()
             forces = cand_out.forces.detach().cpu()
+            if energies.shape[-1] != 1:
+                raise ValueError(
+                    "ts_search needs one energy column; the potential returned "
+                    f"energies of shape {tuple(energies.shape)}."
+                )
+            if not torch.isfinite(energies).all():
+                raise ValueError(
+                    "ts_search: the energy at t=0, t=1 or a peak is NaN or inf."
+                )
             winner = 2 + int(torch.argmax(energies[2:]).item())
 
         # No TS when there is no peak, or when the highest peak is not

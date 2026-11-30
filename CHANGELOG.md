@@ -16,6 +16,7 @@ The transition-state (TS) search never reports an endpoint as the TS.
 ### Fixed
 
 - With Gauss–Kronrod quadrature (`gk7`, the default, and `gk21`), a TS between the first two or the last two samples is now found. Before, those two segments were never scanned, so a TS close to an endpoint was missed and the endpoint was reported instead. Samples at exactly `t = 0` or `t = 1`, which Clenshaw–Curtis and the Runge–Kutta methods place there, are still not scanned, because the sign of `dE/dt` at a minimum is rounding noise. See the [advanced docs](https://github.com/khegazy/popcornn/blob/main/docs/advanced.md#transition-state-losses).
+- `BasePath.ts_search` raises `ValueError` when `dE/dt` in the samples, or the energy it evaluates at `t = 0`, `t = 1` or a peak, is NaN or inf. Before, a NaN in `dE/dt` dropped the peak it touched, and a NaN energy could win the search; with the new rule either would read as "no TS". It also raises when the potential returns more than one energy column, which it never checked before.
 
 ## [0.5.0] - 2026-11-28
 

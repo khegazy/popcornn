@@ -223,6 +223,35 @@ def test_sign_noise_at_an_endpoint_sample_is_ignored(profile, index, noise, devi
     _assert_no_ts(path, n_peaks=0)
 
 
+def _two_columns(s: torch.Tensor) -> torch.Tensor:
+    return torch.cat([torch.sin(math.pi * s), 2 * torch.sin(math.pi * s)], dim=-1)
+
+
+@pytest.mark.parametrize(
+    ("profile", "bad_dEdt", "match"),
+    [
+        (lambda s: torch.sin(math.pi * s), float("nan"), "dEdt has NaN or inf"),
+        (lambda s: torch.sin(math.pi * s), float("inf"), "dEdt has NaN or inf"),
+        (  # NaN only at s = 0, so the samples are finite and E(t=0) is not
+            lambda s: torch.sin(math.pi * s) + torch.where(s == 0, math.nan, 0.0),
+            None,
+            "energy at t=0, t=1 or a peak is NaN or inf",
+        ),
+        (_two_columns, None, "one energy column"),
+    ],
+    ids=["nan_dEdt", "inf_dEdt", "nan_energy", "two_energy_columns"],
+)
+def test_bad_input_raises(profile, bad_dEdt, match, device):
+    """A NaN must not read as "no TS", and more than one energy column has no
+    single TS, so both raise instead of returning."""
+    path = _line_path(profile, FORWARD, device)
+    samples = _samples(path, INTERIOR_TIMES)
+    if bad_dEdt is not None:
+        samples.dEdt[0] = bad_dEdt  # far from the peak near t = 0.5
+    with pytest.raises(ValueError, match=match):
+        path.ts_search(samples)
+
+
 # ---- Part 2: samples from PathIntegrator ---------------------------------------
 
 # Limits on |t_TS - t_ref| for the near-end TS: the smallest {1,2,5}x10^k at least
