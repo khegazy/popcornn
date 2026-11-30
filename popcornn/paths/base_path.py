@@ -109,7 +109,17 @@ class BasePath(torch.nn.Module):
         self.dtype = dtype
         self.t_init = torch.tensor([[0]], dtype=self.dtype, device=self.device)
         self.t_final = torch.tensor([[1]], dtype=self.dtype, device=self.device)
-        # Set by ts_search: the TS fields stay None when the path has no TS.
+        self.clear_ts()
+
+    def clear_ts(self) -> None:
+        """Set the six TS fields to ``None``: no TS is known for this path.
+
+        The fields are ``ts_time``, ``ts_energy``, ``ts_force``,
+        ``ts_force_mag``, ``barrier`` and ``n_peaks``. ``ts_search`` sets
+        them; this method is the one place that lists them all, used by
+        ``__init__``, by ``ts_search`` when it finds no TS, and by
+        ``Popcornn`` at the end of a stage with ``track_ts`` off.
+        """
         self.ts_time = None
         self.ts_energy = None
         self.ts_force = None
@@ -409,9 +419,9 @@ class BasePath(torch.nn.Module):
         d_j = dEdt[i + 1]
         # t_TS_k = t_i_k - d_i_k * (t_j_k - t_i_k) / (d_j_k - d_i_k)
         candidate_times = t_i - d_i * (t_j - t_i) / (d_j - d_i)
-        self.n_peaks = int(candidate_times.numel())
+        n_peaks = int(candidate_times.numel())
 
-        if self.n_peaks > 0:
+        if n_peaks > 0:
             # One batched fresh forward at t=0, t=1 and every peak. Rows 0 and
             # 1 are the reactant and product energies, not candidates.
             times = torch.cat(
@@ -441,14 +451,13 @@ class BasePath(torch.nn.Module):
                 )
             winner = 2 + int(torch.argmax(energies[2:]).item())
 
+        # Drop the previous TS; the number of peaks is set on every call.
+        self.clear_ts()
+        self.n_peaks = n_peaks
+
         # No TS when there is no peak, or when the highest peak is not
         # strictly higher than both the reactant and the product.
-        if self.n_peaks == 0 or not energies[winner] > energies[:2].max():
-            self.ts_time = None
-            self.ts_energy = None
-            self.ts_force = None
-            self.ts_force_mag = None
-            self.barrier = None
+        if n_peaks == 0 or not energies[winner] > energies[:2].max():
             return
 
         self.ts_time = times[winner]
