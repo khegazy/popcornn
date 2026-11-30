@@ -44,7 +44,7 @@ MB_IMAGES = str(IMAGES_DIR / "muller_brown.json")
 MB_ENDPOINTS = [[-0.558, 1.442], [0.623, 0.028]]  # the 2-image Muller-Brown run
 EXAMPLE_CONFIGS = Path(__file__).parents[1] / "examples" / "configs"
 TS_FIELDS = ("ts_time", "ts_energy", "ts_force", "ts_force_mag", "barrier", "n_peaks")
-SKIP_WARNING = "the path has no transition state, so the TS loss is skipped"
+SKIP_WARNING = "the path has no transition state, so the TS losses are skipped"
 
 # Limit on |grad(TS loss on) - grad(TS loss off) - reference TS gradient|,
 # relative to the largest entry of grad(TS loss off) (test 2). The two runs
