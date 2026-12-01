@@ -297,10 +297,12 @@ class PathIntegrator:
         self._state = None
         self._loss_state = None
 
+        # The weighted integrand terms. Public: the TS region loss gives its
+        # integrator its own terms (see TSRegionLoss.add_gradient).
         if path_integrand_names is None:
-            self._terms = []
+            self.terms = []
         else:
-            self._terms = build_integrand_terms(
+            self.terms = build_integrand_terms(
                 path_integrand_names,
                 path_integrand_scales,
                 path_integrand_kwargs,
@@ -349,14 +351,14 @@ class PathIntegrator:
         """Replace one or more per-term scales. Used by schedulers to ramp
         terms up/down between iterations."""
         for name, scale in kwargs.items():
-            for term in self._terms:
+            for term in self.terms:
                 if term.name == name:
                     term.scale = float(scale)
                     break
             else:
                 raise KeyError(
                     f"No integrand named {name!r} in this integrator "
-                    f"(have: {[t.name for t in self._terms]})."
+                    f"(have: {[t.name for t in self.terms]})."
                 )
 
     def integrate_path(
@@ -434,7 +436,7 @@ class PathIntegrator:
             ``[N, 1]`` (already 2-D) — no unsqueeze. ``dE/dt = -(F·v).sum(-1)``
             reuses the forces/velocities already resolved for the loss."""
             loss, variables = evaluate_integrand_sum(
-                self._terms,
+                self.terms,
                 t,
                 path,
                 also_resolve=also_resolve,
@@ -584,7 +586,7 @@ class PathIntegrator:
             # The main pass integrated the gradient, not the loss, so run a
             # separate detached loss integral on its own solver (own tolerances).
             def fval(t):
-                loss, _ = evaluate_integrand_sum(self._terms, t, path)
+                loss, _ = evaluate_integrand_sum(self.terms, t, path)
                 return loss.reshape(t.shape[0], -1).detach()  # [N, 1], bare tensor
 
             # Warm start from this solver's own state. Its first call finds its

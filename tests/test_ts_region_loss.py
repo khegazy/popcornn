@@ -893,8 +893,8 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         assert getattr(region, setting) == getattr(main, setting), setting
     assert torch.equal(region.initial_mesh, main.initial_mesh)
     assert region._state.max_batch == main._state.max_batch == 300
-    assert region._terms is optimizer.ts_region_loss.terms
-    assert [(t.name, t.scale) for t in region._terms] == [("E", 0.5), ("F_mag", 2.0)]
+    assert region.terms is optimizer.ts_region_loss.terms
+    assert [(t.name, t.scale) for t in region.terms] == [("E", 0.5), ("F_mag", 2.0)]
     assert (region.rtol, region.atol, region.track_ts) == (1e-2, 0.0, False)
     optimizer.optimization_step(mb_path_cpu, main, update_path=False)
     assert optimizer.ts_region_loss.integrator is region

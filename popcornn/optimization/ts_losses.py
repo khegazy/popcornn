@@ -302,7 +302,7 @@ class TSRegionLoss(TSLoss):
             # This loss's terms themselves, not a second set built from the
             # same names, scales and kwargs: one set of integrand objects,
             # each constructed once.
-            self.integrator._terms = self.terms
+            self.integrator.terms = self.terms
         t_i, t_f = self.bounds(path, samples)
         if not bool(t_i < t_f):
             raise ValueError(

@@ -538,7 +538,7 @@ class Popcornn:
         # {log_path}/stage_{stage_idx}_metrics.jsonl.
         stage_log = _StageLogger(
             stage_idx=stage_idx,
-            integrand_terms=integrator._terms,
+            integrand_terms=integrator.terms,
             lr=optimizer.optimizer.param_groups[0]["lr"],
             threshold=optimizer.threshold,
             n_iter=num_optimizer_iterations,
