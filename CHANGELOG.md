@@ -15,6 +15,7 @@ The TS loss and the TS region loss move into their own classes and take their se
 - The TS loss's integrands can read `reactant_energy` and `product_energy`, the energies at `t = 0` and `t = 1` from the iteration's TS search (constants, shape `[1, 1]`), so for example `energies - reactant_energy` is a loss on the forward barrier.
 - `popcornn.optimization.ts_losses`: `TSTimeLoss` and `TSRegionLoss`, which compute the two losses, and `TSLossResult` and `TSRegionLossResult`, which hold their results.
 - The metrics file (written with `log_path`) gains the field `ts_time`, which the progress table already showed.
+- `StepLosses.metrics()` and `BasePath.ts_metrics()` return the values of the progress table and the metrics file as Python floats, ints or `None`, under their metrics names.
 
 ### Changed
 

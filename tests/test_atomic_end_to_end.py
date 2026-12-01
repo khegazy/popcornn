@@ -52,7 +52,8 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     # Cheap settings (conftest) plus the fast gradient mode (#89).
     integrator_params = {**cheap_integrator_params, "integrate_gradient": False}
     # Stage 1: cheap clash removal. Stage 2: Morse stands in for an MLIP;
-    # scales from tests_ongoing's initialize_geodesic.yaml.
+    # scales from tests_ongoing/configs/initialize_geodesic.yaml (removed after
+    # 0.6.0; see the git history).
     stage_repel = {
         "potential_params": {"name": "repel"},
         "integrator_params": {

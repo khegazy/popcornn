@@ -105,7 +105,11 @@ variables, because each one is already available:
 - **Use differentiable PyTorch operations.** `.item()`, `.numpy()`,
   `float(...)` or `.detach()` on part of the computation silently remove
   that part from the gradient, so it no longer moves the path. A fully
-  detached output raises an error.
+  detached output (one with no gradient at all) raises a `RuntimeError`
+  ("does not require grad") only when it is the sole integrand of the TS
+  loss, or of an integral with `integrate_gradient: true`. Next to other
+  integrands, or in an integral with `integrate_gradient: false`, it
+  silently adds no gradient.
 - **Use operations that support batched gradients.** With
   `integrate_gradient: true`, the gradients of all rows are computed in one
   vectorized backward pass. Standard PyTorch math supports it; the
