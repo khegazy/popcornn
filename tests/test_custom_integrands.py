@@ -7,8 +7,10 @@ The TS loss gives its integrands two extra variables, ``reactant_energy`` and
 ``product_energy``. These tests check each piece on Muller-Brown (and the
 docs' ``BondLength`` example on 13 Lennard-Jones atoms), with the TS-loss
 helpers of ``tests/__init__.py`` (pinned ``max_batch``, ``runtime_checks``, a
-fixed starting mesh). Every comparison is with ``torch.equal``: each one
-compares two computations that do the same floating-point operations.
+fixed starting mesh). Every comparison is with ``torch.equal``, where each
+one compares two computations that do the same floating-point operations,
+except the endpoint-energy values, which compare two evaluations of the
+potential in batches of different sizes (``REFERENCE_TOL``).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from tests import (
     CHEAP_TOLERANCES,
     IMAGES_DIR,
     MB_IMAGES,
+    REFERENCE_TOL,
     make_path,
     step_without_update,
     trainable_params,
@@ -250,10 +253,12 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, integrand_class, endpoint
     dtype: ``E - reactant_energy`` at the TS equals ``ts_energy -
     endpoint_energies[0]`` (``path.barrier``), ``E - product_energy`` equals
     ``ts_energy - endpoint_energies[1]``, and the gradient of each equals the
-    gradient of ``E``, since the endpoint energies are constants. (The energies
-    at the TS are separate evaluations of the same analytic potential at the
-    same time; the difference measured on 2026-12-01 is exactly 0 in float64
-    and float32, on the CPU and an A100.)"""
+    gradient of ``E``, since the endpoint energies are constants. The energy
+    at the TS of the loss and of ``ts_search`` are separate evaluations at the
+    same time, in batches of 1 and 3 rows, which may round differently on a
+    GPU, so the values are compared within ``REFERENCE_TOL`` (measured on
+    2026-12-01: exactly 0 in float64 and float32, on the CPU and an A100). The
+    two gradients come from the same operations, so they are bit-identical."""
     register_integrand("barrier", integrand_class)
     path = make_path(MB_IMAGES, "muller_brown", device, dtype)
     integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
@@ -262,7 +267,8 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, integrand_class, endpoint
     )
     assert path.ts_time is not None, "the test needs a path with a TS"
     expected = (path.ts_energy - path.endpoint_energies[endpoint]).reshape(())
-    assert torch.equal(barrier.ts.value.cpu(), expected)
+    error = (barrier.ts.value.cpu() - expected).abs()
+    assert error <= REFERENCE_TOL[dtype] * expected.abs()
     integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
     _, grad_energy = step_without_update(
         path, integrator, ts_time_loss={"names": ["E"]}

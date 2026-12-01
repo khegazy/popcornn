@@ -34,7 +34,9 @@ TEST_SEED = 0
 # largest value. Used by test_potentials.py (pair potentials against a pair loop),
 # test_integrator_gradient.py (the sphere's exact pvre loss and gradient) and
 # test_ts_time_loss.py (the TS loss's gradient against autograd by hand; measured
-# worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30).
+# worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30)
+# and test_custom_integrands.py (a barrier TS loss against the TS search's barrier;
+# measured 0 in float64 and float32, CPU and A100, 2026-12-01).
 # Measured worst for the pair potentials, CPU and A100 (2026-11-14): float64
 # 1.7e-15, float32 1.4e-6. The float32 value assumes coordinates within a few
 # Angstrom of the origin.
