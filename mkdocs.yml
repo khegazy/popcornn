@@ -13,6 +13,7 @@ nav:
   - Potentials: potentials.md
   - Paths: paths.md
   - Loss functions: loss-functions.md
+  - Custom integrands: custom-integrands.md
   - Convergence: convergence.md
   - Memory & OOM: memory-and-oom.md
   - Advanced: advanced.md

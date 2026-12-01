@@ -140,15 +140,23 @@ Note B.5, Eq. B47):
 
 $$L_\text{TS} = \sum_j w_j\, \ell_j\big(x(t_\text{TS})\big),$$
 
-where $\ell_j$ are integrands from `PATH_INTEGRANDS` and $w_j$ their
-constant weights. Set them in a stage's `optimizer_params`:
+where $\ell_j$ are integrands, built-in or
+[your own](custom-integrands.md), and $w_j$ their constant weights. Set
+them with the `ts_time_loss` dict of a stage's `optimizer_params`:
 
 ```yaml
 optimizer_params:
   optimizer: {name: adam, lr: 5.0e-3}
-  ts_time_loss_names: [F_mag]  # or [E], or [E, F_mag]
-  ts_time_loss_scales: [1.0]  # default: all 1.0
+  ts_time_loss:
+    names: [F_mag]  # or [E], or [E, F_mag]
+    scales: [1.0]  # default: all 1.0
+    kwargs: {}  # default: none; constructor arguments per name
 ```
+
+The TS loss's integrands can also read `reactant_energy` and
+`product_energy`, the energies at $t = 0$ and $t = 1$ from the TS search,
+so a loss on the barrier is possible; see
+[Custom integrands](custom-integrands.md#the-variables).
 
 `F_mag` lowers the force magnitude at the TS; `E` lowers the energy
 there. Each iteration, $t_\text{TS}$ comes from that iteration's TS
@@ -182,18 +190,23 @@ $$L_\text{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,dt, \qquad t_
 The paper suggests `E` (to lower the energy of the highest stretch of
 the path, so that the TS stands out from nearby structures of similar
 energy) and `F_mag`, and does not say how wide the window is. popcornn
-offers four window definitions; a stage picks one with
-`ts_region_loss_window`:
+offers four window definitions; a stage picks one with the `window` of
+its `ts_region_loss` dict:
 
 ```yaml
 optimizer_params:
   optimizer: {name: adam, lr: 5.0e-3}
-  ts_region_loss_names: [E]  # or [F_mag], or [E, F_mag]
-  ts_region_loss_scales: [1.0]  # default: all 1.0
-  ts_region_loss_window: {name: fixed, half_width: 0.02}  # required
-  ts_region_loss_rtol: 1.0e-2  # default
-  ts_region_loss_atol: 0.0  # default
+  ts_region_loss:
+    names: [E]  # or [F_mag], or [E, F_mag]
+    scales: [1.0]  # default: all 1.0
+    window: {name: fixed, half_width: 0.02}  # required
+    kwargs: {}  # default: none; constructor arguments per name
+    rtol: 1.0e-2  # default
+    atol: 0.0  # default
 ```
+
+Its integrands, built-in or [your own](custom-integrands.md), read the
+same variables as the path integral's.
 
 | `name` | Parameter | Window |
 | --- | --- | --- |
@@ -296,13 +309,14 @@ to the `Popcornn` constructor. Each stage `i` writes one JSONL row per
 iteration to `<dir>/stage_<i>_metrics.jsonl` with fields:
 
 ```
-iter, loss, grad_norm, ts_loss, ts_grad_norm, ts_loss_skips, tsr_loss, tsr_grad_norm, tsr_t_i, tsr_t_f, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_peaks
+iter, loss, grad_norm, ts_loss, ts_grad_norm, tsr_loss, tsr_grad_norm, tsr_t_i, tsr_t_f, ts_loss_skips, lr, step_s, wall_s, converged, barrier, ts_force_norm, ts_time, n_peaks
 ```
 
 Rows are flushed each iteration so a killed run still leaves a valid
-file. The `barrier`, `ts_force_norm` and `n_peaks` fields are non-null
-only in stages with `track_ts` on, and `barrier` and `ts_force_norm`
-are also null on an iteration whose path has no TS; the `loss` field
+file. The `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` fields are
+non-null only in stages with `track_ts` on, and `barrier`,
+`ts_force_norm` and `ts_time` are also null on an iteration whose path
+has no TS; the `loss` field
 is non-null only when `track_loss=True` was passed. `ts_loss` and
 `ts_grad_norm` (the TS loss's value and the norm of its gradient; the
 `ts_loss` and `ts_grad` table columns) are null when the stage has no
@@ -329,23 +343,8 @@ stage actually get".
 
 ## Custom path integrands
 
-To add a new per-point loss term, edit `popcornn/tools/integrand.py`,
-write a subclass of `PathIntegrand`, and register it in
-`PATH_INTEGRANDS`:
-
-```python
-class MyLoss(PathIntegrand):
-    requires = ("forces", "velocities")  # cache keys this term consumes
-
-    def evaluate(self, variables) -> torch.Tensor:
-        # return shape [N, 1]
-        return ...
-
-
-PATH_INTEGRANDS["my_loss"] = MyLoss
-```
-
-Then reference it from any config as `path_integrand_names: my_loss`.
+To use your own integrand in the path integral, the TS loss or the TS
+region loss, see [Custom integrands](custom-integrands.md).
 
 ## Custom path / potential classes
 

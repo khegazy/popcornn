@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+The TS loss and the TS region loss move into their own classes and take their settings as one dict each. Users can now write their own integrands and use them in the path integral, the TS loss and the TS region loss.
+
+### Added
+
+- `register_integrand(name, cls)` in `popcornn.tools`: makes a user-defined `PathIntegrand` subclass usable by name in `path_integrand_names` and in the `names` of `ts_time_loss` and `ts_region_loss`, without editing popcornn. A built-in name cannot be registered; registering a user name again replaces it with a warning. `INTEGRAND_VARIABLES` lists the variables an integrand can read. See the new [Custom integrands](https://github.com/khegazy/popcornn/blob/main/docs/custom-integrands.md) page, which lists every variable, its shape and where it is available.
+- `kwargs` for the TS loss and the TS region loss: constructor arguments per integrand name, as `path_integrand_kwargs` gives the path integral's.
+- The TS loss's integrands can read `reactant_energy` and `product_energy`, the energies at `t = 0` and `t = 1` from the iteration's TS search (constants, shape `[1, 1]`), so for example `energies - reactant_energy` is a loss on the forward barrier.
+- `popcornn.optimization.ts_losses`: `TSTimeLoss` and `TSRegionLoss`, which compute the two losses, and `TSLossResult` and `TSRegionLossResult`, which hold their results.
+- The metrics file (written with `log_path`) gains the field `ts_time`, which the progress table already showed.
+
+### Changed
+
+- **Breaking:** the TS-loss settings in a stage's `optimizer_params` are now two dicts. `ts_time_loss_names` and `ts_time_loss_scales` become `ts_time_loss: {names: ..., scales: ...}`, and `ts_region_loss_names`, `_scales`, `_window`, `_rtol` and `_atol` become `ts_region_loss: {names: ..., scales: ..., window: ..., rtol: ..., atol: ...}`. The old keys raise `TypeError`. See the [advanced docs](https://github.com/khegazy/popcornn/blob/main/docs/advanced.md#transition-state-losses).
+- **Breaking:** `StepLosses.ts` and `StepLosses.ts_region` are now result objects: read `losses.ts.value` and `losses.ts.grad_norm`, and `losses.ts_region.value`, `.grad_norm` and `.bounds`. The fields `ts_grad_norm`, `ts_region_grad_norm` and `ts_region_bounds` are gone. `losses.path` is still a tensor.
+- **Breaking:** `PathOptimizer` no longer takes `device` or `dtype`; the TS region loss's integrator takes them from the step's integrator. `TS_REGION_WINDOWS` moved from `popcornn.optimization.optimizer` to `TSRegionLoss.WINDOWS`.
+- **Breaking:** integrands are checked. An integrand that requires a variable that is not available where it is used raises `ValueError` when the stage is built; an integrand's `evaluate` receives only the variables in its `requires`, so reading another raises `KeyError`; and an output that is not of shape `[N, 1]` raises `ValueError`. Every built-in integrand passes these checks.
+- A stage with `track_ts` off clears an earlier stage's TS at its start instead of its end. Its rows, stage-end line and `get_ts()` behave as before.
+
+### Fixed
+
+- An integrand that requires `positions` received `None`; it now receives the path's positions.
+
 ## [0.6.0] - 2026-11-30
 
 The transition-state (TS) search never reports an endpoint as the TS. The TS loss and the TS region loss return, and each stage can turn the TS search on or off with its own `track_ts`.

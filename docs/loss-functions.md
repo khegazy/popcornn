@@ -8,7 +8,8 @@ $$\text{loss}(\theta) = \int_0^1 \ell\big(x(t; \theta)\big) \, \mathrm{d}t$$
 The per-point quantity $\ell$ is whatever you put in
 `integrator_params.path_integrand_names`. You can pass a single name
 (the common case) or a list of names with `path_integrand_scales`
-weights (for weighted combinations).
+weights (for weighted combinations). The names are the built-in terms
+below, or [your own integrands](custom-integrands.md).
 
 ```yaml
 integrator_params:
