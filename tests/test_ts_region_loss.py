@@ -321,6 +321,17 @@ def test_fixed_window_bounds(mb_path_cpu, half_width):
     assert [t.item() for t in losses.ts_region.bounds] == [float(t) for t in expected]
 
 
+def test_window_is_copied(mb_path_cpu):
+    """Test 4. The region loss keeps a copy of its checked window, so a
+    caller that changes its settings dict afterwards cannot change it."""
+    window = dict(WINDOWS["fixed"])
+    optimizer = ts_optimizer(
+        mb_path_cpu, ts_region_loss={"names": ["E"], "window": window}
+    )
+    window["half_width"] = -1.0
+    assert optimizer.ts_region_loss.window == WINDOWS["fixed"]
+
+
 @pytest.mark.parametrize("n_samples", [3, 1000])
 def test_samples_window_bounds(mb_path_cpu, n_samples):
     """Test 4. ``samples`` runs from the k-th sample below the TS to the k-th

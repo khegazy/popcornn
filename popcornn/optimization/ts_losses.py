@@ -248,7 +248,9 @@ class TSRegionLoss(TSLoss):
                 raise ValueError(
                     f"ts_region_loss.{key} must be a finite number >= 0; got {tol!r}."
                 )
-        self.window = window
+        # A copy: the window checked above is the one used, even if the
+        # caller changes its dict later.
+        self.window = dict(window)
         self.rtol = rtol
         self.atol = atol
         # Built at the first step that evaluates the loss, from the integrator
