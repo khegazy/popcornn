@@ -36,17 +36,21 @@ from popcornn.tools.integrator import SamplesCache
 from tests import (
     ADDITION_ROUNDING_LIMIT,
     CHEAP_TOLERANCES,
+    CPU,
     MB_IMAGES,
     NO_TS_IMAGES,
     REFERENCE_TOL,
+    REGION_TOLERANCES,
     TEST_SEED,
     TS_LOSS_SKIP_WARNING,
+    WINDOWS,
     flat_grad,
     integrand_reference,
     make_path,
     mb_popcornn,
     mb_stage,
     progress_table_rows,
+    region_loss,
     stage_metrics,
     starting_mesh,
     step_without_update,
@@ -58,18 +62,6 @@ from tests import (
 if TYPE_CHECKING:
     from popcornn.optimization.optimizer import StepLosses
 
-CPU = torch.device("cpu")
-
-# One window of each definition. delta_energy = 5 is about 4% of the fresh
-# path's barrier and 1% of the converged path's.
-WINDOWS = {
-    "fixed": {"name": "fixed", "half_width": 0.02},
-    "samples": {"name": "samples", "n_samples": 3},
-    "energy": {"name": "energy", "delta_energy": 5.0},
-    "barrier_fraction": {"name": "barrier_fraction", "fraction": 0.5},
-}
-# The region integral's tolerances: popcornn's defaults, explicit.
-REGION_TOLERANCES = {"rtol": 1e-2, "atol": 0.0}
 # Gauss-Legendre nodes of the reference on each side of the TS.
 GL_NODES = 200
 
@@ -106,21 +98,6 @@ CONVERGED_GRADIENT_LIMIT = {
     "energy": {True: 1e-1, False: 5e-1},  # 8.7e-3, 4.1e-2
     "barrier_fraction": {True: 1e-1, False: 5e-1},  # 6.9e-3, 2.9e-2
 }
-
-
-def region_loss(
-    window: str = "fixed", names: list[str] | None = None, scales=None
-) -> dict:
-    """The ``optimizer_params`` key ``ts_region_loss`` for a region loss with
-    one of ``WINDOWS``."""
-    settings = {
-        "names": names if names is not None else ["F_mag"],
-        "window": WINDOWS[window],
-        **REGION_TOLERANCES,
-    }
-    if scales is not None:
-        settings["scales"] = scales
-    return {"ts_region_loss": settings}
 
 
 def region_reference(
@@ -319,17 +296,6 @@ def test_fixed_window_bounds(mb_path_cpu, half_width):
     t_ts = mb_path_cpu.ts_time
     expected = (max(t_ts - half_width, 0.0), min(t_ts + half_width, 1.0))
     assert [t.item() for t in losses.ts_region.bounds] == [float(t) for t in expected]
-
-
-def test_window_is_copied(mb_path_cpu):
-    """Test 4. The region loss keeps a copy of its checked window, so a
-    caller that changes its settings dict afterwards cannot change it."""
-    window = dict(WINDOWS["fixed"])
-    optimizer = ts_optimizer(
-        mb_path_cpu, ts_region_loss={"names": ["E"], "window": window}
-    )
-    window["half_width"] = -1.0
-    assert optimizer.ts_region_loss.window == WINDOWS["fixed"]
 
 
 @pytest.mark.parametrize("n_samples", [3, 1000])

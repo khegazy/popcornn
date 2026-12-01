@@ -514,19 +514,13 @@ def evaluate_integrand_sum(
     Raises
     ------
     ValueError
-        If an extra variable has the name of a standard one, or if a term's
-        output is not of shape ``[N, 1]``, with ``N = eval_time.shape[0]``.
+        If a term's output is not of shape ``[N, 1]``, with
+        ``N = eval_time.shape[0]``.
     """
     requires = {r for term in terms for r in term.integrand.requires}
     requires |= set(also_resolve)
     variables = resolve_variables(eval_time, path, requires, **(cache or {}))
-    if extra_variables:
-        clash = set(extra_variables) & set(variables)
-        if clash:
-            raise ValueError(
-                f"extra_variables {sorted(clash)} would replace standard variables."
-            )
-        variables = {**variables, **extra_variables}
+    variables.update(extra_variables or {})
 
     expected = (eval_time.shape[0], 1)
     total = 0

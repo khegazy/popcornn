@@ -13,7 +13,7 @@ The TS loss and the TS region loss move into their own classes and take their se
 - `register_integrand(name, cls)` in `popcornn.tools`: makes a user-defined `PathIntegrand` subclass usable by name in `path_integrand_names` and in the `names` of `ts_time_loss` and `ts_region_loss`, without editing popcornn. A built-in name cannot be registered; registering a user name again replaces it with a warning. `INTEGRAND_VARIABLES` lists the variables an integrand can read. See the new [Custom integrands](https://github.com/khegazy/popcornn/blob/main/docs/custom-integrands.md) page, which lists every variable, its shape and where it is available.
 - `kwargs` for the TS loss and the TS region loss: constructor arguments per integrand name, as `path_integrand_kwargs` gives the path integral's.
 - The TS loss's integrands can read `reactant_energy` and `product_energy`, the energies at `t = 0` and `t = 1` from the iteration's TS search (constants, shape `[1, 1]`), so for example `energies - reactant_energy` is a loss on the forward barrier.
-- `popcornn.optimization.ts_losses`: `TSTimeLoss` and `TSRegionLoss`, which compute the two losses, and `TSLossResult` and `TSRegionLossResult`, which hold their results.
+- `popcornn.optimization.ts_losses`: `TSTimeLoss` and `TSRegionLoss`, which compute the two losses, and `TSLossResult`, which holds a loss's value, gradient norm and, for the region loss, window.
 - The metrics file (written with `log_path`) gains the field `ts_time`, which the progress table already showed.
 - `StepLosses.metrics()` and `BasePath.ts_metrics()` return the values of the progress table and the metrics file as Python floats, ints or `None`, under their metrics names.
 

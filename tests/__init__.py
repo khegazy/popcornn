@@ -182,8 +182,39 @@ def stage_metrics(log_path: Path, stage_idx: int) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py)
+# Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py,
+# test_custom_integrands.py)
 # ---------------------------------------------------------------------------
+
+CPU = torch.device("cpu")
+
+# One TS region window of each definition. delta_energy = 5 is about 4% of the
+# fresh Muller-Brown path's barrier and 1% of the converged path's.
+WINDOWS = {
+    "fixed": {"name": "fixed", "half_width": 0.02},
+    "samples": {"name": "samples", "n_samples": 3},
+    "energy": {"name": "energy", "delta_energy": 5.0},
+    "barrier_fraction": {"name": "barrier_fraction", "fraction": 0.5},
+}
+# The region integral's tolerances: popcornn's defaults, explicit.
+REGION_TOLERANCES = {"rtol": 1e-2, "atol": 0.0}
+
+
+def region_loss(
+    window: str = "fixed", names: list[str] | None = None, scales=None, **settings
+) -> dict:
+    """The ``optimizer_params`` key ``ts_region_loss`` for a region loss with
+    one of ``WINDOWS`` (F_mag by default); ``settings`` adds keys such as
+    ``kwargs``."""
+    loss = {
+        "names": names if names is not None else ["F_mag"],
+        "window": WINDOWS[window],
+        **REGION_TOLERANCES,
+        **settings,
+    }
+    if scales is not None:
+        loss["scales"] = scales
+    return {"ts_region_loss": loss}
 
 
 def ts_integrator(

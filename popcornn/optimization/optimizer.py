@@ -7,12 +7,7 @@ import torch
 from torch import optim
 from torch.optim import lr_scheduler
 
-from popcornn.optimization.ts_losses import (
-    TSLossResult,
-    TSRegionLoss,
-    TSRegionLossResult,
-    TSTimeLoss,
-)
+from popcornn.optimization.ts_losses import TSLossResult, TSRegionLoss, TSTimeLoss
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +32,7 @@ class StepLosses:
         gradient (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note
         B.5, Eq. B47). None when no TS loss is set, when all its weights are
         0, or when the path has no TS.
-    ts_region : TSRegionLossResult or None
+    ts_region : TSLossResult or None
         The TS region loss ``L_TSR``, the integral of the weighted integrands
         over the window ``[t_i, t_f]`` around the TS (Eq. B48 of the same
         paper), the norm of its gradient, and the window's bounds. None in
@@ -48,7 +43,7 @@ class StepLosses:
     path: torch.Tensor | None
     path_grad_norm: torch.Tensor
     ts: TSLossResult | None = None
-    ts_region: TSRegionLossResult | None = None
+    ts_region: TSLossResult | None = None
 
     @property
     def total(self) -> torch.Tensor | None:
@@ -153,32 +148,26 @@ class PathOptimizer:
         self._below_threshold_count = 0
 
         #####  Initialize the transition-state losses  #####
-        for key, settings in (
-            ("ts_time_loss", ts_time_loss),
-            ("ts_region_loss", ts_region_loss),
+        # Each loss is built from its settings dict; every one is evaluated at
+        # this stage's ts_search, so each needs track_ts.
+        losses = {}
+        for key, loss_class, settings in (
+            ("ts_time_loss", TSTimeLoss, ts_time_loss),
+            ("ts_region_loss", TSRegionLoss, ts_region_loss),
         ):
-            if settings is not None and not isinstance(settings, dict):
+            if settings is None:
+                continue
+            if not isinstance(settings, dict):
                 raise TypeError(
                     f"{key} must be a dict of its settings, such as "
                     f"{{'names': ['E']}}; got {settings!r}."
                 )
-        self.ts_time_loss = None if ts_time_loss is None else TSTimeLoss(**ts_time_loss)
-        self.ts_region_loss = (
-            None if ts_region_loss is None else TSRegionLoss(**ts_region_loss)
-        )
-        # Every TS loss is evaluated at this stage's ts_search, so each needs
-        # track_ts.
-        set_keys = [
-            key
-            for key, loss in (
-                ("ts_time_loss", self.ts_time_loss),
-                ("ts_region_loss", self.ts_region_loss),
-            )
-            if loss is not None
-        ]
-        if set_keys and not track_ts:
+            losses[key] = loss_class(**settings)
+        self.ts_time_loss = losses.get("ts_time_loss")
+        self.ts_region_loss = losses.get("ts_region_loss")
+        if losses and not track_ts:
             raise ValueError(
-                f"{' and '.join(set_keys)} {'needs' if len(set_keys) == 1 else 'need'} "
+                f"{' and '.join(losses)} {'needs' if len(losses) == 1 else 'need'} "
                 "the TS search, but track_ts is off in this stage. Turn track_ts "
                 "on for the stage, or remove the TS loss."
             )

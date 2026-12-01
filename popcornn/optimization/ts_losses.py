@@ -40,23 +40,14 @@ class TSLossResult:
     grad_norm : torch.Tensor
         The norm, taken with the integrator's ``norm``, of the gradient that
         this loss added to ``param.grad``.
+    bounds : tuple of torch.Tensor or None
+        The TS region loss's window ``(t_i, t_f)``, detached 0-d tensors;
+        None for the TS loss.
     """
 
     value: torch.Tensor | None
     grad_norm: torch.Tensor
-
-
-@dataclass(frozen=True)
-class TSRegionLossResult(TSLossResult):
-    """The TS region loss on one optimizer step: a ``TSLossResult`` plus its window.
-
-    Attributes
-    ----------
-    bounds : tuple of torch.Tensor
-        The window's bounds ``(t_i, t_f)``, detached 0-d tensors.
-    """
-
-    bounds: tuple[torch.Tensor, torch.Tensor]
+    bounds: tuple[torch.Tensor, torch.Tensor] | None = None
 
 
 class TSLoss:
@@ -248,9 +239,7 @@ class TSRegionLoss(TSLoss):
                 raise ValueError(
                     f"ts_region_loss.{key} must be a finite number >= 0; got {tol!r}."
                 )
-        # A copy: the window checked above is the one used, even if the
-        # caller changes its dict later.
-        self.window = dict(window)
+        self.window = window
         self.rtol = rtol
         self.atol = atol
         # Built at the first step that evaluates the loss, from the integrator
@@ -310,7 +299,7 @@ class TSRegionLoss(TSLoss):
                 f"[{float(t_i)}, {float(t_f)}], which are not increasing."
             )
         region = self.integrator.integrate_path(path, t_init=t_i, t_final=t_f)
-        return TSRegionLossResult(
+        return TSLossResult(
             value=None if region.loss is None else region.loss.reshape(()),
             grad_norm=region.grad_norm,
             bounds=(t_i, t_f),

@@ -26,7 +26,7 @@ import yaml
 
 import popcornn.popcornn
 from popcornn.optimization.optimizer import StepLosses
-from popcornn.optimization.ts_losses import TSLossResult, TSRegionLossResult
+from popcornn.optimization.ts_losses import TSLossResult
 from popcornn.paths.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
@@ -492,7 +492,7 @@ def test_metrics_name_each_value(mb_path_cpu):
     def scalar(x):
         return torch.tensor(x, dtype=torch.float64)
 
-    region = TSRegionLossResult(
+    region = TSLossResult(
         value=scalar(5.0), grad_norm=scalar(6.0), bounds=(scalar(0.25), scalar(0.75))
     )
     losses = StepLosses(
@@ -515,9 +515,7 @@ def test_metrics_name_each_value(mb_path_cpu):
     untracked = StepLosses(
         path=None,
         path_grad_norm=scalar(2.0),
-        ts_region=TSRegionLossResult(
-            value=None, grad_norm=scalar(6.0), bounds=region.bounds
-        ),
+        ts_region=TSLossResult(value=None, grad_norm=scalar(6.0), bounds=region.bounds),
     )
     metrics = untracked.metrics()
     assert [
