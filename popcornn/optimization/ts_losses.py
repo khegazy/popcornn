@@ -86,7 +86,6 @@ class TSLoss:
     EXTRA_VARIABLES: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, names, scales=None, kwargs=None):
-        self.kwargs = kwargs
         self.terms = build_integrand_terms(
             names, scales, kwargs, extra_variables=self.EXTRA_VARIABLES
         )
@@ -193,7 +192,7 @@ class TSRegionLoss(TSLoss):
     Raises
     ------
     ValueError
-        If ``build_integrand_terms`` rejects the names or scales, if
+        If ``build_integrand_terms`` rejects the names, scales or kwargs, if
         ``window`` is not one of the forms above, or if a tolerance is not a
         finite number >= 0.
     """
@@ -260,12 +259,13 @@ class TSRegionLoss(TSLoss):
         """Integrate the loss's gradient over the window into ``param.grad``.
 
         The region integrator is built at the first call. Its integrands are
-        this loss's terms (names, scales and kwargs) and its tolerances
-        ``rtol`` and ``atol``; its
-        ``max_batch`` is the batch size ``integrator`` settled on in this
-        step's call, and ``track_ts`` is False; every other setting, device
-        and dtype included, is read from ``integrator``. It adds its gradient
-        to ``param.grad`` out of place, and reports its own gradient norm.
+        this loss's own ``terms`` (the same objects, so a change to a term's
+        scale reaches both ``is_used`` and the integral) and its tolerances
+        ``rtol`` and ``atol``; its ``max_batch`` is the batch size
+        ``integrator`` settled on in this step's call, and ``track_ts`` is
+        False; every other setting, device and dtype included, is read from
+        ``integrator``. It adds its gradient to ``param.grad`` out of place,
+        and reports its own gradient norm.
 
         Raises
         ------
@@ -276,9 +276,7 @@ class TSRegionLoss(TSLoss):
             self.integrator = PathIntegrator(
                 method=integrator.method,
                 integrate_gradient=integrator.integrate_gradient,
-                path_integrand_names=[term.name for term in self.terms],
-                path_integrand_scales=[term.scale for term in self.terms],
-                path_integrand_kwargs=self.kwargs,
+                # No integrand names: its terms are this loss's (below).
                 rtol=self.rtol,
                 atol=self.atol,
                 norm=integrator.norm,
@@ -299,6 +297,10 @@ class TSRegionLoss(TSLoss):
                 dtype=integrator.dtype,
                 initial_mesh=integrator.initial_mesh,
             )
+            # This loss's terms themselves, not a second set built from the
+            # same names, scales and kwargs: one set of integrand objects,
+            # each constructed once.
+            self.integrator._terms = self.terms
         t_i, t_f = self.bounds(path, samples)
         if not bool(t_i < t_f):
             raise ValueError(
