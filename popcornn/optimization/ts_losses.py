@@ -65,19 +65,31 @@ class TSLoss:
     Parameters
     ----------
     names : str or list of str
-        Integrands, by their names in ``PATH_INTEGRANDS`` (for example ``"E"``
-        or ``"F_mag"``).
+        Integrands, by their names in ``PATH_INTEGRANDS``: built-in names
+        (for example ``"E"`` or ``"F_mag"``) or names added with
+        ``register_integrand`` (see the docs page "Custom integrands").
     scales : float or list of float, optional
         Constant weights of ``names``; default all ones.
+    kwargs : dict, optional
+        Constructor arguments per name, as the path integral's
+        ``path_integrand_kwargs``, for example ``{"pvre_huber": {"delta":
+        0.5}}``.
 
     Raises
     ------
     ValueError
-        If ``build_integrand_terms`` rejects the names or scales.
+        If ``build_integrand_terms`` rejects the names, scales or kwargs, or
+        an integrand requires a variable this loss does not provide.
     """
 
-    def __init__(self, names, scales=None):
-        self.terms = build_integrand_terms(names, scales)
+    # Variables this loss gives its integrands beyond INTEGRAND_VARIABLES.
+    EXTRA_VARIABLES: ClassVar[tuple[str, ...]] = ()
+
+    def __init__(self, names, scales=None, kwargs=None):
+        self.kwargs = kwargs
+        self.terms = build_integrand_terms(
+            names, scales, kwargs, extra_variables=self.EXTRA_VARIABLES
+        )
 
     @property
     def is_used(self) -> bool:
@@ -110,12 +122,29 @@ class TSTimeLoss(TSLoss):
     ``ts_search`` (Eq. B47 of Hegazy et al., arXiv:2611.22272 (2026)). Set
     with the ``optimizer_params`` key ``ts_time_loss``, a dict of this
     class's arguments, for example ``{"names": ["F_mag"]}``.
+
+    Its integrands can read two variables beyond ``INTEGRAND_VARIABLES``:
+    ``reactant_energy`` and ``product_energy``, the energies at ``t = 0`` and
+    ``t = 1`` that the step's ``ts_search`` compared the TS with, each of
+    shape ``[1, 1]``. They are constants (no gradient flows through them), so
+    for example ``energies - reactant_energy`` is a loss on the forward
+    barrier.
     """
+
+    EXTRA_VARIABLES = ("reactant_energy", "product_energy")
 
     # samples is unused: both losses share add_gradient's signature.
     def add_gradient(self, path, integrator, samples):  # noqa: ARG002
+        # Detached by ts_search, on the CPU: moved to the path's device and
+        # dtype, one [1, 1] tensor per endpoint.
+        endpoint_energies = path.endpoint_energies.to(path.t_init).split(1)
         value, _ = evaluate_integrand_sum(
-            self.terms, path.ts_time.detach().reshape(1, 1), path
+            self.terms,
+            path.ts_time.detach().reshape(1, 1),
+            path,
+            extra_variables=dict(
+                zip(self.EXTRA_VARIABLES, endpoint_energies, strict=True)
+            ),
         )
         # The same parameters the integrator differentiates.
         params = [p for p in path.parameters() if p.requires_grad]
@@ -140,7 +169,7 @@ class TSRegionLoss(TSLoss):
 
     Parameters
     ----------
-    names, scales
+    names, scales, kwargs
         As for ``TSLoss``.
     window : dict
         The window, required: ``{"name": <definition>, <parameter>: <value>}``
@@ -178,8 +207,8 @@ class TSRegionLoss(TSLoss):
         "barrier_fraction": ("fraction", "a number in (0, 1]"),
     }
 
-    def __init__(self, names, window, scales=None, rtol=1e-2, atol=0.0):
-        super().__init__(names, scales)
+    def __init__(self, names, window, scales=None, kwargs=None, rtol=1e-2, atol=0.0):
+        super().__init__(names, scales, kwargs)
         forms = ", ".join(
             f"{{'name': {name!r}, {parameter!r}: {values}}}"
             for name, (parameter, values) in self.WINDOWS.items()
@@ -231,7 +260,8 @@ class TSRegionLoss(TSLoss):
         """Integrate the loss's gradient over the window into ``param.grad``.
 
         The region integrator is built at the first call. Its integrands are
-        this loss's terms and its tolerances ``rtol`` and ``atol``; its
+        this loss's terms (names, scales and kwargs) and its tolerances
+        ``rtol`` and ``atol``; its
         ``max_batch`` is the batch size ``integrator`` settled on in this
         step's call, and ``track_ts`` is False; every other setting, device
         and dtype included, is read from ``integrator``. It adds its gradient
@@ -248,6 +278,7 @@ class TSRegionLoss(TSLoss):
                 integrate_gradient=integrator.integrate_gradient,
                 path_integrand_names=[term.name for term in self.terms],
                 path_integrand_scales=[term.scale for term in self.terms],
+                path_integrand_kwargs=self.kwargs,
                 rtol=self.rtol,
                 atol=self.atol,
                 norm=integrator.norm,

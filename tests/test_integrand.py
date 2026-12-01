@@ -18,7 +18,8 @@ def test_single_integrand_outputs_match_per_class():
     T = 100
     N_atoms = 17
     time = torch.linspace(0, 1, T).unsqueeze(-1)
-    energies = torch.randn(T, N_atoms) * 50 + 1400
+    # Shape [T, 1], as every potential returns.
+    energies = torch.randn(T, 1) * 50 + 1400
     velocities = torch.rand((T, N_atoms * 3)) * 5 + 3
     forces = torch.rand((T, N_atoms * 3)) * 20 + 10
     cache = {
@@ -45,7 +46,8 @@ def test_weighted_sum_matches_linear_combination():
     N_atoms = 17
     torch.manual_seed(1)
     time = torch.linspace(0, 1, T).unsqueeze(-1)
-    energies = torch.randn(T, N_atoms) * 50 + 1400
+    # Shape [T, 1], as every potential returns.
+    energies = torch.randn(T, 1) * 50 + 1400
     velocities = torch.rand((T, N_atoms * 3)) * 5 + 3
     forces = torch.rand((T, N_atoms * 3)) * 20 + 10
     cache = {
@@ -79,7 +81,7 @@ def test_also_resolve_returns_requested_fields():
     N_atoms = 5
     torch.manual_seed(2)
     time = torch.linspace(0, 1, T).unsqueeze(-1)
-    energies = torch.randn(T, N_atoms)
+    energies = torch.randn(T, 1)
     velocities = torch.rand(T, N_atoms * 3)
     forces = torch.rand(T, N_atoms * 3)
     cache = {
