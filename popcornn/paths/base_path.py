@@ -118,7 +118,7 @@ class BasePath(torch.nn.Module):
         ``ts_force_mag``, ``barrier``, ``endpoint_energies`` and ``n_peaks``.
         ``ts_search`` sets them; this method is the one place that lists them
         all, used by ``__init__``, by ``ts_search`` when it finds no TS, and by
-        ``Popcornn`` at the end of a stage with ``track_ts`` off.
+        ``Popcornn`` at the start of a stage with ``track_ts`` off.
         """
         self.ts_time = None
         self.ts_energy = None
@@ -127,6 +127,25 @@ class BasePath(torch.nn.Module):
         self.barrier = None
         self.endpoint_energies = None
         self.n_peaks = None
+
+    def ts_metrics(self) -> dict[str, float | int | None]:
+        """The TS fields that the progress table and the metrics file report.
+
+        Returns
+        -------
+        dict
+            ``barrier``, ``ts_force_norm`` (``‖ts_force‖₂``, the vector norm
+            over all coordinates) and ``ts_time`` as Python floats, and
+            ``n_peaks`` as an int; each None when its field is None.
+        """
+        return {
+            "barrier": None if self.barrier is None else self.barrier.item(),
+            "ts_force_norm": (
+                None if self.ts_force is None else self.ts_force.norm().item()
+            ),
+            "ts_time": None if self.ts_time is None else self.ts_time.item(),
+            "n_peaks": self.n_peaks,
+        }
 
     def set_potential(
         self,

@@ -221,8 +221,6 @@ def ts_optimizer(path: BasePath, **kwargs) -> PathOptimizer:
             "path": path,
             "optimizer": {"name": "adam", "lr": 1e-3},
             "track_ts": True,
-            "device": path.device,
-            "dtype": torch.float64,
             **kwargs,
         }
     )

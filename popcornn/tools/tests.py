@@ -209,7 +209,7 @@ def scheduler_test(path, config, schedule_fxn, device):
 
     # Run optimizer and get integration values with scheduler
     integrator = PathIntegrator(**config["integrator_params"], device=device)
-    optimizer = PathOptimizer(path=path, **config["optimizer_params"], device=device)
+    optimizer = PathOptimizer(path=path, **config["optimizer_params"])
 
     time = None
     scheduled_evals = []

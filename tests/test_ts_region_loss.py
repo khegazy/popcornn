@@ -3,9 +3,11 @@
 The TS region loss is the integral of weighted integrands over a window
 ``[t_i, t_f]`` around the TS time found by each step's ``ts_search`` (Hegazy et
 al., arXiv:2611.22272 (2026), Supplementary Note B.5, Eq. B48). A second
-``PathIntegrator``, owned by ``PathOptimizer``, integrates it. Adam steps on
-its gradient plus the others', but only the path integral's gradient norm
-decides convergence. ``StepLosses.ts_region`` holds its value.
+``PathIntegrator``, owned by the ``TSRegionLoss`` that ``PathOptimizer`` builds
+from the ``ts_region_loss`` setting, integrates it. Adam steps on its gradient
+plus the others', but only the path integral's gradient norm decides
+convergence. ``StepLosses.ts_region`` holds its value, gradient norm and
+window.
 
 The tests are numbered 1-9 in their docstrings. They
 build ``PathOptimizer`` and ``PathIntegrator`` directly on Muller-Brown, with
@@ -21,12 +23,13 @@ from __future__ import annotations
 import logging
 import math
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 import torch
 
-from popcornn.optimization.optimizer import PathOptimizer, StepLosses
+from popcornn.optimization.ts_losses import TSRegionLoss
 from popcornn.paths.base_path import BasePath
 from popcornn.tools import PathIntegrator
 from popcornn.tools.integrator import SamplesCache
@@ -52,6 +55,9 @@ from tests import (
     ts_optimizer,
 )
 
+if TYPE_CHECKING:
+    from popcornn.optimization.optimizer import StepLosses
+
 CPU = torch.device("cpu")
 
 # One window of each definition. delta_energy = 5 is about 4% of the fresh
@@ -63,7 +69,7 @@ WINDOWS = {
     "barrier_fraction": {"name": "barrier_fraction", "fraction": 0.5},
 }
 # The region integral's tolerances: popcornn's defaults, explicit.
-REGION_TOLERANCES = {"ts_region_loss_rtol": 1e-2, "ts_region_loss_atol": 0.0}
+REGION_TOLERANCES = {"rtol": 1e-2, "atol": 0.0}
 # Gauss-Legendre nodes of the reference on each side of the TS.
 GL_NODES = 200
 
@@ -105,15 +111,16 @@ CONVERGED_GRADIENT_LIMIT = {
 def region_loss(
     window: str = "fixed", names: list[str] | None = None, scales=None
 ) -> dict:
-    """``optimizer_params`` keys for a region loss with one of ``WINDOWS``."""
-    keys = {
-        "ts_region_loss_names": names if names is not None else ["F_mag"],
-        "ts_region_loss_window": WINDOWS[window],
+    """The ``optimizer_params`` key ``ts_region_loss`` for a region loss with
+    one of ``WINDOWS``."""
+    settings = {
+        "names": names if names is not None else ["F_mag"],
+        "window": WINDOWS[window],
         **REGION_TOLERANCES,
     }
     if scales is not None:
-        keys["ts_region_loss_scales"] = scales
-    return keys
+        settings["scales"] = scales
+    return {"ts_region_loss": settings}
 
 
 def region_reference(
@@ -125,7 +132,7 @@ def region_reference(
     t_TS]`` and ``[t_TS, t_f]``, with the bounds the step reports. Splitting at
     the TS puts the corner of |F| on a converged path at a boundary.
     """
-    t_i, t_f = (t.item() for t in losses.ts_region_bounds)
+    t_i, t_f = (t.item() for t in losses.ts_region.bounds)
     t_ts = path.ts_time.item()
     x, w = np.polynomial.legendre.leggauss(GL_NODES)
     times, weights = [], []
@@ -152,7 +159,7 @@ def region_step(
     """
     optimizer = ts_optimizer(path, **optimizer_kwargs)
     losses = optimizer.optimization_step(path, integrator, update_path=False)
-    region = optimizer._ts_region_integrator.integral_output
+    region = optimizer.ts_region_loss.integrator.integral_output
     return losses, flat_grad(path), region.grad_integral
 
 
@@ -201,7 +208,7 @@ def _check_region_gradient(
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
     assert (grad - reference).abs().max() <= limit * reference.abs().max()
-    assert abs(losses.ts_region_grad_norm - reference_norm) <= limit * reference_norm
+    assert abs(losses.ts_region.grad_norm - reference_norm) <= limit * reference_norm
 
 
 @pytest.mark.parametrize("dtype", [torch.float64])
@@ -249,7 +256,7 @@ def test_terms_add_and_path_entry_is_unchanged(
     integrator_off = ts_integrator(CPU, integrate_gradient)
     integrator_on = ts_integrator(CPU, integrate_gradient, track_loss=True)
     losses_off, grad_off = step_without_update(path, integrator_off)
-    ts_loss = {"ts_time_loss_names": ["F_mag"]} if with_ts_loss else {}
+    ts_loss = {"ts_time_loss": {"names": ["F_mag"]}} if with_ts_loss else {}
     losses_on, grad_on, g_region = region_step(
         path, integrator_on, **ts_loss, **region_loss("fixed")
     )
@@ -260,8 +267,8 @@ def test_terms_add_and_path_entry_is_unchanged(
         integrator_off.integral_output.grad_integral,
     )
     assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
-    ts = losses_on.ts if with_ts_loss else 0.0
-    assert torch.equal(losses_on.total, losses_on.path + ts + losses_on.ts_region)
+    ts = losses_on.ts.value if with_ts_loss else 0.0
+    assert torch.equal(losses_on.total, losses_on.path + ts + losses_on.ts_region.value)
     error = (grad_on - grad_off - g_ts - g_region).abs().max()
     scale = torch.stack([grad_off, g_ts, g_region]).abs().max()
     assert error <= ADDITION_ROUNDING_LIMIT * scale
@@ -286,7 +293,7 @@ def test_window_follows_the_one_ts_search(mb_path_cpu, monkeypatch):
     assert len(calls) == 1
     h = WINDOWS["fixed"]["half_width"]
     expected = torch.tensor(sentinel, dtype=torch.float64)
-    t_i, t_f = losses.ts_region_bounds
+    t_i, t_f = losses.ts_region.bounds
     assert torch.equal(t_i, expected - h)
     assert torch.equal(t_f, expected + h)
 
@@ -300,9 +307,7 @@ def _window_step(path: BasePath, window: dict) -> tuple[StepLosses, SamplesCache
     losses, _ = step_without_update(
         path,
         integrator,
-        ts_region_loss_names=["F_mag"],
-        ts_region_loss_window=window,
-        **REGION_TOLERANCES,
+        ts_region_loss={"names": ["F_mag"], "window": window, **REGION_TOLERANCES},
     )
     return losses, integrator.integral_output.samples
 
@@ -313,7 +318,7 @@ def test_fixed_window_bounds(mb_path_cpu, half_width):
     losses, _ = _window_step(mb_path_cpu, {"name": "fixed", "half_width": half_width})
     t_ts = mb_path_cpu.ts_time
     expected = (max(t_ts - half_width, 0.0), min(t_ts + half_width, 1.0))
-    assert [t.item() for t in losses.ts_region_bounds] == [float(t) for t in expected]
+    assert [t.item() for t in losses.ts_region.bounds] == [float(t) for t in expected]
 
 
 @pytest.mark.parametrize("n_samples", [3, 1000])
@@ -326,7 +331,7 @@ def test_samples_window_bounds(mb_path_cpu, n_samples):
     time = samples.time
     t_ts = mb_path_cpu.ts_time
     below, above = time[time < t_ts], time[time > t_ts]
-    t_i, t_f = losses.ts_region_bounds
+    t_i, t_f = losses.ts_region.bounds
     if n_samples == 3:
         assert torch.equal(t_i, below[-3])
         assert torch.equal(t_f, above[2])
@@ -357,8 +362,8 @@ def _check_energy_window(
     t_ts = path.ts_time
     e_ts = path.ts_energy.item()
     for bound, side, outward in (
-        (losses.ts_region_bounds[0], time < t_ts, -1.0),
-        (losses.ts_region_bounds[1], time > t_ts, 1.0),
+        (losses.ts_region.bounds[0], time < t_ts, -1.0),
+        (losses.ts_region.bounds[1], time > t_ts, 1.0),
     ):
         distance = (time - t_ts) * outward
         bound_distance = (bound - t_ts) * outward
@@ -402,7 +407,7 @@ def test_wide_energy_window_reaches_the_endpoints(mb_path_cpu):
     """Test 4. With no sample below E* on a side, the bound is that side's
     endpoint: with dE far above both barriers, the window is [0, 1]."""
     losses, _ = _window_step(mb_path_cpu, {"name": "energy", "delta_energy": 1e4})
-    assert [t.item() for t in losses.ts_region_bounds] == [0.0, 1.0]
+    assert [t.item() for t in losses.ts_region.bounds] == [0.0, 1.0]
 
 
 # Hand-built samples for test 4's exact bounds: times 0.05, 0.10, ..., 0.95 and
@@ -463,7 +468,7 @@ def test_window_bounds_on_hand_built_samples(mb_path_cpu, device, dtype, case):
     out, on every device and dtype."""
     window, ts_time, expected = HAND_CASES[case]
     optimizer = ts_optimizer(
-        mb_path_cpu, ts_region_loss_names=["E"], ts_region_loss_window=window
+        mb_path_cpu, ts_region_loss={"names": ["E"], "window": window}
     )
     on_device = {"dtype": dtype, "device": device}
     times = torch.tensor(HAND_TIMES, **on_device)
@@ -479,7 +484,7 @@ def test_window_bounds_on_hand_built_samples(mb_path_cpu, device, dtype, case):
         energies=torch.tensor(HAND_ENERGIES, **on_device)[:, None],
         dEdt=torch.zeros_like(times),
     )
-    t_i, t_f = optimizer._ts_region_bounds(path, samples)
+    t_i, t_f = optimizer.ts_region_loss.bounds(path, samples)
     for bound in (t_i, t_f):
         assert bound.shape == ()
         assert (bound.dtype, bound.device.type) == (dtype, device.type)
@@ -508,7 +513,7 @@ def test_endpoint_energies(mb_path_cpu):
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_no_ts_skips_both_losses_once_per_step(caplog, integrate_gradient):
-    """Test 5. On a path with no TS, both TS losses add nothing, their entries
+    """Test 5. On a path with no TS, both TS losses add nothing, their results
     are None, and each step counts one skip, however many losses are set. It
     checks wiring and compares two identical runs, so it uses the cheap
     tolerances (as test 3 of test_ts_time_loss.py does)."""
@@ -517,7 +522,7 @@ def test_no_ts_skips_both_losses_once_per_step(caplog, integrate_gradient):
     integrator_on = ts_integrator(CPU, integrate_gradient, **CHEAP_TOLERANCES)
     optimizer_off = ts_optimizer(path)
     optimizer_on = ts_optimizer(
-        path, ts_time_loss_names=["F_mag"], **region_loss("fixed")
+        path, ts_time_loss={"names": ["F_mag"]}, **region_loss("fixed")
     )
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         for _ in range(3):
@@ -538,7 +543,7 @@ def test_no_ts_skips_both_losses_once_per_step(caplog, integrate_gradient):
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_zero_weight_region_loss_is_off(mb_path_cpu, integrate_gradient):
-    """Test 5. With every region weight 0, the entry is None and
+    """Test 5. With every region weight 0, the result is None and
     ``param.grad`` is the path gradient alone."""
     losses_off, grad_off = step_without_update(
         mb_path_cpu, ts_integrator(CPU, integrate_gradient)
@@ -559,7 +564,7 @@ def test_zero_width_window_raises(mb_path_cpu, monkeypatch):
     the window and the bounds, before padaquad is called."""
     point = torch.tensor(0.5, dtype=torch.float64)
     monkeypatch.setattr(
-        PathOptimizer, "_ts_region_bounds", lambda self, path, samples: (point, point)
+        TSRegionLoss, "bounds", lambda self, path, samples: (point, point)
     )
     with pytest.raises(
         ValueError,
@@ -715,10 +720,10 @@ def test_integrator_keeps_the_earlier_gradient_when_padaquad_raises(
 @pytest.mark.parametrize(
     ("keys", "match"),
     [
-        ({"ts_region_loss_names": ["F_mag"]}, "ts_region_loss_names needs the TS"),
+        (region_loss(), "ts_region_loss needs the TS"),
         (
-            {"ts_time_loss_names": ["F_mag"], "ts_region_loss_names": ["F_mag"]},
-            "ts_time_loss_names and ts_region_loss_names need the TS",
+            {"ts_time_loss": {"names": ["F_mag"]}, **region_loss()},
+            "ts_time_loss and ts_region_loss need the TS",
         ),
     ],
     ids=["region", "both"],
@@ -727,12 +732,7 @@ def test_region_loss_needs_track_ts(mb_path_cpu, keys, match):
     """Test 8. A region loss in a stage with track_ts off raises when the
     stage is built, from the one check of every TS loss."""
     with pytest.raises(ValueError, match=match):
-        ts_optimizer(
-            mb_path_cpu,
-            track_ts=False,
-            ts_region_loss_window=WINDOWS["fixed"],
-            **keys,
-        )
+        ts_optimizer(mb_path_cpu, track_ts=False, **keys)
 
 
 def test_region_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
@@ -742,31 +742,27 @@ def test_region_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
         mb_popcornn(quiet=True).optimize_path(stage)
 
 
-_FORMS = "ts_region_loss_window must be one of"
+_FORMS = r"ts_region_loss\.window must be one of"
 
 
 @pytest.mark.parametrize(
     ("keys", "error", "match"),
     [
-        ({"ts_region_loss_names": ["nope"]}, ValueError, "Unknown integrand"),
+        ({"names": ["nope"]}, ValueError, "Unknown integrand"),
+        ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
+        ({"window": {"name": "nope"}}, ValueError, _FORMS),
+        ({"window": {"name": ["fixed"]}}, ValueError, _FORMS),
+        ({"window": None}, ValueError, _FORMS),
+        ({"window": "fixed"}, ValueError, _FORMS),
+        ({"window": {"name": "fixed"}}, ValueError, _FORMS),
         (
-            {"ts_region_loss_names": ["E", "F_mag"], "ts_region_loss_scales": [1.0]},
-            ValueError,
-            "does not match",
-        ),
-        ({"ts_region_loss_window": {"name": "nope"}}, ValueError, _FORMS),
-        ({"ts_region_loss_window": {"name": ["fixed"]}}, ValueError, _FORMS),
-        ({"ts_region_loss_window": None}, ValueError, _FORMS),
-        ({"ts_region_loss_window": "fixed"}, ValueError, _FORMS),
-        ({"ts_region_loss_window": {"name": "fixed"}}, ValueError, _FORMS),
-        (
-            {"ts_region_loss_window": {**WINDOWS["fixed"], "n_samples": 3}},
+            {"window": {**WINDOWS["fixed"], "n_samples": 3}},
             ValueError,
             _FORMS,
         ),
         *[
             (
-                {"ts_region_loss_window": {"name": name, parameter: value}},
+                {"window": {"name": name, parameter: value}},
                 ValueError,
                 f"needs {parameter} to be",
             )
@@ -786,33 +782,46 @@ _FORMS = "ts_region_loss_window must be one of"
             ]
         ],
         *[
-            ({key: value}, ValueError, f"{key} must be a finite number >= 0")
-            for key in ("ts_region_loss_rtol", "ts_region_loss_atol")
+            (
+                {key: value},
+                ValueError,
+                rf"ts_region_loss\.{key} must be a finite number >= 0",
+            )
+            for key in ("rtol", "atol")
             for value in (-1e-2, math.nan, math.inf, True, "1e-2", None)
         ],
-        ({"ts_region_loss_schedulers": {}}, TypeError, "unexpected keyword"),
-        ({"ts_region_loss_kwargs": {}}, TypeError, "unexpected keyword"),
+        ({"schedulers": {}}, TypeError, "unexpected keyword"),
         ({"ts_range_loss_names": ["E"]}, TypeError, "unexpected keyword"),
     ],
 )
 def test_region_loss_config_errors(mb_path_cpu, keys, error, match):
-    """Test 8. Bad region-loss settings raise when the optimizer is built."""
+    """Test 8. Bad ``ts_region_loss`` settings raise when the optimizer is built."""
+    settings = {**region_loss("fixed")["ts_region_loss"], **keys}
     with pytest.raises(error, match=match):
-        ts_optimizer(mb_path_cpu, **{**region_loss("fixed"), **keys})
+        ts_optimizer(mb_path_cpu, ts_region_loss=settings)
+
+
+def test_region_loss_must_be_a_dict(mb_path_cpu):
+    """Test 8. A ``ts_region_loss`` that is not a dict raises, naming the key."""
+    with pytest.raises(TypeError, match="ts_region_loss must be a dict"):
+        ts_optimizer(mb_path_cpu, ts_region_loss="fixed")
 
 
 @pytest.mark.parametrize(
-    "keys",
+    ("settings", "missing"),
     [
-        {"ts_region_loss_scales": [1.0]},
-        {"ts_region_loss_window": WINDOWS["fixed"]},
+        ({"scales": [1.0], "window": WINDOWS["fixed"]}, "names"),
+        ({"names": ["F_mag"]}, "window"),
     ],
-    ids=["scales", "window"],
+    ids=["names", "window"],
 )
-def test_region_settings_without_names_raise(mb_path_cpu, keys):
-    """Test 8. Region scales or a window without region names raise."""
-    with pytest.raises(ValueError, match="without ts_region_loss_names"):
-        ts_optimizer(mb_path_cpu, **keys)
+def test_region_settings_missing_a_required_key_raise(mb_path_cpu, settings, missing):
+    """Test 8. A ``ts_region_loss`` without its names or its window raises,
+    naming the missing key."""
+    with pytest.raises(
+        TypeError, match=f"missing 1 required positional argument: '{missing}'"
+    ):
+        ts_optimizer(mb_path_cpu, ts_region_loss=settings)
 
 
 def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
@@ -851,7 +860,7 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         mb_path_cpu, **region_loss("fixed", ["E", "F_mag"], [0.5, 2.0])
     )
     optimizer.optimization_step(mb_path_cpu, main, update_path=False)
-    region = optimizer._ts_region_integrator
+    region = optimizer.ts_region_loss.integrator
     for setting in (
         "method",
         "integrate_gradient",
@@ -874,21 +883,7 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
     assert [(t.name, t.scale) for t in region._terms] == [("E", 0.5), ("F_mag", 2.0)]
     assert (region.rtol, region.atol, region.track_ts) == (1e-2, 0.0, False)
     optimizer.optimization_step(mb_path_cpu, main, update_path=False)
-    assert optimizer._ts_region_integrator is region
-
-
-@pytest.mark.parametrize(
-    "keys", [{"dtype": None}, {"dtype": torch.float32}, {"device": None}]
-)
-def test_region_loss_refuses_another_device_or_dtype(mb_path_cpu, keys):
-    """Test 8. The region integrator is built with the optimizer's device and
-    dtype; when they are not the main integrator's, the first step with a TS
-    raises, naming both, instead of failing inside the path's forward."""
-    optimizer = ts_optimizer(mb_path_cpu, **region_loss("fixed"), **keys)
-    with pytest.raises(ValueError, match=r"device and dtype .* to be those of"):
-        optimizer.optimization_step(
-            mb_path_cpu, ts_integrator(CPU, True), update_path=False
-        )
+    assert optimizer.ts_region_loss.integrator is region
 
 
 @pytest.mark.parametrize("track_loss", [True, False])

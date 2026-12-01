@@ -35,6 +35,26 @@ class _StageLogger:
     file.
     """
 
+    # The progress table's columns: (metrics key, header, width, format).
+    # The header and every row are built from this list; an empty value
+    # prints as "—".
+    COLUMNS = (
+        ("iter", "iter", 6, "d"),
+        ("step_s", "step_s", 8, ".4f"),
+        ("loss", "loss", 12, ".4e"),
+        ("grad_norm", "grad", 12, ".4e"),
+        ("ts_loss", "ts_loss", 12, ".4e"),
+        ("ts_grad_norm", "ts_grad", 12, ".4e"),
+        ("tsr_loss", "tsr_loss", 12, ".4e"),
+        ("tsr_grad_norm", "tsr_grad", 12, ".4e"),
+        ("tsr_t_i", "tsr_t_i", 8, ".4f"),
+        ("tsr_t_f", "tsr_t_f", 8, ".4f"),
+        ("barrier", "barrier", 8, ".4f"),
+        ("ts_force_norm", "force", 8, ".4f"),
+        ("ts_time", "ts_time", 8, ".2f"),
+        ("n_peaks", "peaks", 8, "d"),
+    )
+
     def __init__(
         self, stage_idx, integrand_terms, lr, threshold, n_iter, n_params, log_path=None
     ):
@@ -49,16 +69,7 @@ class _StageLogger:
             f"lr={lr:.1e}   threshold={thr}   "
             f"n_iter={n_iter}   n_params={n_params}"
         )
-        header = (
-            f"  {'iter':>6s}    {'step_s':>8s}  "
-            f"  {'loss':>12s}    {'grad':>12s}  "
-            f"  {'ts_loss':>12s}    {'ts_grad':>12s}  "
-            f"  {'tsr_loss':>12s}    {'tsr_grad':>12s}  "
-            f"  {'tsr_t_i':>8s}    {'tsr_t_f':>8s}  "
-            f"  {'barrier':>8s}    {'force':>8s}  "
-            f"  {'ts_time':>8s}    {'peaks':>8s}  "
-        )
-        logger.info(header)
+        logger.info(self._line(header for _, header, _, _ in self.COLUMNS))
         self._t_start = time.perf_counter()
 
         self._metrics_fh = None
@@ -66,46 +77,28 @@ class _StageLogger:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
             self._metrics_fh = Path(log_path).open("w")  # noqa: SIM115  (held open for the run; closed by the owner)
 
-    def row(
-        self,
-        it,
-        loss,
-        grad_norm,
-        step_s,
-        ts_loss=None,
-        ts_grad_norm=None,
-        tsr_loss=None,
-        tsr_grad_norm=None,
-        tsr_t_i=None,
-        tsr_t_f=None,
-        barrier=None,
-        ts_force=None,
-        ts_time=None,
-        n_peaks=None,
-    ):
-        loss_str = "—" if loss is None else f"{loss:12.4e}"
-        ts_loss_str = "—" if ts_loss is None else f"{ts_loss:12.4e}"
-        ts_grad_str = "—" if ts_grad_norm is None else f"{ts_grad_norm:12.4e}"
-        tsr_loss_str = "—" if tsr_loss is None else f"{tsr_loss:12.4e}"
-        tsr_grad_str = "—" if tsr_grad_norm is None else f"{tsr_grad_norm:12.4e}"
-        tsr_t_i_str = "—" if tsr_t_i is None else f"{tsr_t_i:8.4f}"
-        tsr_t_f_str = "—" if tsr_t_f is None else f"{tsr_t_f:8.4f}"
-        barrier_str = "—" if barrier is None else f"{barrier:8.4f}"
-        force_str = "—" if ts_force is None else f"{float(ts_force.norm().item()):8.4f}"
-        ts_time_str = "—" if ts_time is None else f"{ts_time:8.2f}"
-        peaks_str = "—" if n_peaks is None else f"{n_peaks:>8d}"
-        line = (
-            f"  {it:>6d}    {step_s:8.4f}  "
-            f"  {loss_str:>12s}    {grad_norm:12.4e}  "
-            f"  {ts_loss_str:>12s}    {ts_grad_str:>12s}  "
-            f"  {tsr_loss_str:>12s}    {tsr_grad_str:>12s}  "
-            f"  {tsr_t_i_str:>8s}    {tsr_t_f_str:>8s}  "
-            f"  {barrier_str:>8s}    {force_str:>8s}  "
-            f"  {ts_time_str:>8s}    {peaks_str:>8s}  "
+    def _line(self, cells):
+        """One table line: the cells right-aligned to their column widths."""
+        widths = (width for _, _, width, _ in self.COLUMNS)
+        return (
+            "  "
+            + "    ".join(
+                f"{cell:>{width}s}" for cell, width in zip(cells, widths, strict=True)
+            )
+            + "  "
         )
-        logger.info(line)
 
-    def metrics(self, **fields):
+    def row(self, fields):
+        """Log one table row from an iteration's metrics dict (the dict that
+        ``metrics`` writes), reading the keys of ``COLUMNS``."""
+        logger.info(
+            self._line(
+                "—" if fields[key] is None else format(fields[key], fmt)
+                for key, _, _, fmt in self.COLUMNS
+            )
+        )
+
+    def metrics(self, fields):
         """Append one JSONL row with scalar metrics. No-op when no
         ``log_path`` was configured."""
         if self._metrics_fh is None:
@@ -123,22 +116,24 @@ class _StageLogger:
             f"for patience={patience})"
         )
 
-    def end(self, it, barrier, ts_force):
+    def end(self, it, ts_metrics):
         """Log the stage-end summary line.
 
         Reports per-stage wall, per-iter wall, the post-convergence
         barrier (``E_TS - E_reactant``), and ``|F| = ‖ts_force‖`` at the
-        predicted TS. The caller (``Popcornn._optimize``) runs one final
+        predicted TS, both from ``ts_metrics`` (``BasePath.ts_metrics()``).
+        The caller (``Popcornn._optimize``) runs one final
         ``integrator.integrate_path`` and ``ts_search`` right before this
         call when the stage's ``track_ts`` is on; ``barrier`` and
-        ``ts_force`` are ``None`` when the path has no TS or ``track_ts``
+        ``ts_force_norm`` are ``None`` when the path has no TS or ``track_ts``
         is off, and print as "—".
         """
         wall = self.wall_s()
         # it = -1 after a stage with num_optimizer_iterations=0 (no iteration ran).
         s_iter = wall / (it + 1) if it >= 0 else float("nan")
-        barrier_str = "—" if barrier is None else f"{float(barrier):.4f}"
-        force_str = "—" if ts_force is None else f"{float(ts_force.norm().item()):.4f}"
+        barrier, force = ts_metrics["barrier"], ts_metrics["ts_force_norm"]
+        barrier_str = "—" if barrier is None else f"{barrier:.4f}"
+        force_str = "—" if force is None else f"{force:.4f}"
         line = (
             f"stage {self.stage_idx} done  iters={it + 1}  "
             f"time={wall:.1f}s  time/iter={s_iter:.4f}s  "
@@ -444,8 +439,9 @@ class Popcornn:
         ``num_optimizer_iterations`` is reached. After the loop, with
         ``track_ts`` on, runs one diagnostic ``integrate_path`` and
         ``ts_search`` so the stage-end log line carries barrier and
-        ``|F|`` at the predicted TS; with it off, clears the path's TS
-        fields instead.
+        ``|F|`` at the predicted TS. A stage with ``track_ts`` off clears the
+        path's TS fields at its start instead, so its rows, its stage-end line
+        and ``get_ts`` never show the TS of an earlier stage.
 
         Parameters
         ----------
@@ -488,6 +484,11 @@ class Popcornn:
                 f"({type(track_ts).__name__}) in stage {stage_idx}."
             )
 
+        # A stage with track_ts off runs no TS search, so no TS of an earlier
+        # stage may survive into its rows, its stage-end line or get_ts.
+        if not track_ts:
+            self.path.clear_ts()
+
         # Create output directories
         # if output_dir is not None:
         #     os.makedirs(output_dir, exist_ok=True)
@@ -515,8 +516,6 @@ class Popcornn:
             path=self.path,
             **(optimizer_params or {}),
             track_ts=track_ts,
-            device=self.device,
-            dtype=self.dtype,
         )
 
         # The per-iter big JSON dump (gated on output_dir) reads the quadrature
@@ -558,75 +557,21 @@ class Popcornn:
             losses = optimizer.optimization_step(self.path, integrator)
             step_s = time.perf_counter() - t_step
 
-            loss_v = losses.path.item() if losses.path is not None else None
-            grad_norm = losses.path_grad_norm.item()
-            ts_loss = losses.ts.item() if losses.ts is not None else None
-            ts_grad_norm = (
-                losses.ts_grad_norm.item() if losses.ts_grad_norm is not None else None
-            )
-            tsr_loss = losses.ts_region.item() if losses.ts_region is not None else None
-            tsr_grad_norm = (
-                losses.ts_region_grad_norm.item()
-                if losses.ts_region_grad_norm is not None
-                else None
-            )
-            tsr_t_i, tsr_t_f = (
-                (None, None)
-                if losses.ts_region_bounds is None
-                else (t.item() for t in losses.ts_region_bounds)
-            )
-
-            # Per-iter TS diagnostics (only when track_ts triggered path.ts_search,
-            # which sets path.barrier alongside path.ts_force).
-            barrier = None
-            ts_force = None
-            ts_time = None
-            n_peaks = None
-            if track_ts:
-                b = self.path.barrier
-                barrier = b.item() if b is not None else None
-                ts_force = self.path.ts_force
-                ts_time = self.path.ts_time
-                n_peaks = self.path.n_peaks
-
-            stage_log.row(
-                optim_idx,
-                loss_v,
-                grad_norm,
-                step_s,
-                ts_loss=ts_loss,
-                ts_grad_norm=ts_grad_norm,
-                tsr_loss=tsr_loss,
-                tsr_grad_norm=tsr_grad_norm,
-                tsr_t_i=tsr_t_i,
-                tsr_t_f=tsr_t_f,
-                barrier=barrier,
-                ts_force=ts_force,
-                ts_time=ts_time,
-                n_peaks=n_peaks,
-            )
-
-            stage_log.metrics(
-                iter=optim_idx,
-                loss=loss_v,
-                grad_norm=grad_norm,
-                ts_loss=ts_loss,
-                ts_grad_norm=ts_grad_norm,
-                ts_loss_skips=optimizer.ts_loss_skips,
-                tsr_loss=tsr_loss,
-                tsr_grad_norm=tsr_grad_norm,
-                tsr_t_i=tsr_t_i,
-                tsr_t_f=tsr_t_f,
-                lr=lr,
-                step_s=step_s,
-                wall_s=stage_log.wall_s(),
-                converged=bool(optimizer.converged),
-                barrier=barrier,
-                ts_force_norm=(
-                    float(ts_force.norm().item()) if ts_force is not None else None
-                ),
-                n_peaks=n_peaks,
-            )
+            # One dict for the progress-table row and the metrics file. The
+            # path's TS fields are those of this step's ts_search, or None
+            # (no TS, or track_ts off, whose stage cleared them at its start).
+            fields = {
+                "iter": optim_idx,
+                **losses.metrics(),
+                "ts_loss_skips": optimizer.ts_loss_skips,
+                "lr": lr,
+                "step_s": step_s,
+                "wall_s": stage_log.wall_s(),
+                "converged": bool(optimizer.converged),
+                **self.path.ts_metrics(),
+            }
+            stage_log.row(fields)
+            stage_log.metrics(fields)
 
             # Save the path
             # if output_dir is not None:
@@ -672,7 +617,7 @@ class Popcornn:
             if optimizer.converged:
                 stage_log.converged(
                     optim_idx,
-                    grad_norm,
+                    fields["grad_norm"],
                     optimizer.threshold,
                     optimizer.patience,
                 )
@@ -680,20 +625,14 @@ class Popcornn:
 
         # With track_ts on, one diagnostic integration and TS search so the
         # stage-end line carries the barrier and |F| at the TS (cheap: one
-        # extra integrate call per stage, no opt step). With it off, no
-        # search runs, and no TS of an earlier path may survive.
+        # extra integrate call per stage, no opt step). With it off, the TS
+        # fields stay as the stage's start cleared them.
         if track_ts:
             integrator.track_loss = True
             integral_output = integrator.integrate_path(self.path)
             self.path.ts_search(integral_output.samples)
-        else:
-            self.path.clear_ts()
 
-        stage_log.end(
-            optim_idx,
-            barrier=self.path.barrier,
-            ts_force=self.path.ts_force,
-        )
+        stage_log.end(optim_idx, self.path.ts_metrics())
         stage_log.close()
 
         return bool(optimizer.converged)
