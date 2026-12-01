@@ -53,6 +53,8 @@ class _StageLogger:
             f"  {'iter':>6s}    {'step_s':>8s}  "
             f"  {'loss':>12s}    {'grad':>12s}  "
             f"  {'ts_loss':>12s}    {'ts_grad':>12s}  "
+            f"  {'tsr_loss':>12s}    {'tsr_grad':>12s}  "
+            f"  {'tsr_t_i':>8s}    {'tsr_t_f':>8s}  "
             f"  {'barrier':>8s}    {'force':>8s}  "
             f"  {'ts_time':>8s}    {'peaks':>8s}  "
         )
@@ -72,6 +74,10 @@ class _StageLogger:
         step_s,
         ts_loss=None,
         ts_grad_norm=None,
+        tsr_loss=None,
+        tsr_grad_norm=None,
+        tsr_t_i=None,
+        tsr_t_f=None,
         barrier=None,
         ts_force=None,
         ts_time=None,
@@ -80,6 +86,10 @@ class _StageLogger:
         loss_str = "—" if loss is None else f"{loss:12.4e}"
         ts_loss_str = "—" if ts_loss is None else f"{ts_loss:12.4e}"
         ts_grad_str = "—" if ts_grad_norm is None else f"{ts_grad_norm:12.4e}"
+        tsr_loss_str = "—" if tsr_loss is None else f"{tsr_loss:12.4e}"
+        tsr_grad_str = "—" if tsr_grad_norm is None else f"{tsr_grad_norm:12.4e}"
+        tsr_t_i_str = "—" if tsr_t_i is None else f"{tsr_t_i:8.4f}"
+        tsr_t_f_str = "—" if tsr_t_f is None else f"{tsr_t_f:8.4f}"
         barrier_str = "—" if barrier is None else f"{barrier:8.4f}"
         force_str = "—" if ts_force is None else f"{float(ts_force.norm().item()):8.4f}"
         ts_time_str = "—" if ts_time is None else f"{ts_time:8.2f}"
@@ -88,6 +98,8 @@ class _StageLogger:
             f"  {it:>6d}    {step_s:8.4f}  "
             f"  {loss_str:>12s}    {grad_norm:12.4e}  "
             f"  {ts_loss_str:>12s}    {ts_grad_str:>12s}  "
+            f"  {tsr_loss_str:>12s}    {tsr_grad_str:>12s}  "
+            f"  {tsr_t_i_str:>8s}    {tsr_t_f_str:>8s}  "
             f"  {barrier_str:>8s}    {force_str:>8s}  "
             f"  {ts_time_str:>8s}    {peaks_str:>8s}  "
         )
@@ -552,6 +564,17 @@ class Popcornn:
             ts_grad_norm = (
                 losses.ts_grad_norm.item() if losses.ts_grad_norm is not None else None
             )
+            tsr_loss = losses.ts_region.item() if losses.ts_region is not None else None
+            tsr_grad_norm = (
+                losses.ts_region_grad_norm.item()
+                if losses.ts_region_grad_norm is not None
+                else None
+            )
+            tsr_t_i, tsr_t_f = (
+                (None, None)
+                if losses.ts_region_bounds is None
+                else (t.item() for t in losses.ts_region_bounds)
+            )
 
             # Per-iter TS diagnostics (only when track_ts triggered path.ts_search,
             # which sets path.barrier alongside path.ts_force).
@@ -573,6 +596,10 @@ class Popcornn:
                 step_s,
                 ts_loss=ts_loss,
                 ts_grad_norm=ts_grad_norm,
+                tsr_loss=tsr_loss,
+                tsr_grad_norm=tsr_grad_norm,
+                tsr_t_i=tsr_t_i,
+                tsr_t_f=tsr_t_f,
                 barrier=barrier,
                 ts_force=ts_force,
                 ts_time=ts_time,
@@ -586,6 +613,10 @@ class Popcornn:
                 ts_loss=ts_loss,
                 ts_grad_norm=ts_grad_norm,
                 ts_loss_skips=optimizer.ts_loss_skips,
+                tsr_loss=tsr_loss,
+                tsr_grad_norm=tsr_grad_norm,
+                tsr_t_i=tsr_t_i,
+                tsr_t_f=tsr_t_f,
                 lr=lr,
                 step_s=step_s,
                 wall_s=stage_log.wall_s(),

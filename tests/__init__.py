@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import torch
 
+from popcornn import Popcornn
+from popcornn.optimization.optimizer import PathOptimizer
 from popcornn.paths import get_path
 from popcornn.potentials import get_potential
-from popcornn.tools import process_images
+from popcornn.tools import PathIntegrator, process_images
 
 if TYPE_CHECKING:
+    from popcornn.optimization.optimizer import StepLosses
     from popcornn.paths.base_path import BasePath
 
 # Test data, found relative to this package so tests run from any directory.
@@ -36,12 +40,30 @@ TEST_SEED = 0
 # Angstrom of the origin.
 REFERENCE_TOL = {torch.float64: 1e-10, torch.float32: 2e-5}
 
+# Limit on the difference between param.grad with the TS losses on, and
+# param.grad without them plus the losses' own gradients, in float64, relative
+# to the largest entry of the path gradient (test_ts_time_loss.py) or of all
+# the terms (test_ts_region_loss.py). The two runs compute the path
+# integral identically, so the only error is the rounding of the additions and
+# subtractions. Measured worst over starting_mesh(0..9), both gradient modes,
+# CPU (2026-11-30): 5.4e-17 in test_ts_time_loss.py (the TS loss) and 9.9e-17
+# in test_ts_region_loss.py (the region loss, with and without the TS loss).
+ADDITION_ROUNDING_LIMIT = 1e-15
+
 # Images for the sphere potential from its minimum at the origin: the energy
 # rises all the way along the path, so the path has no TS. Used by
 # test_ts_end_to_end.py and test_ts_time_loss.py.
 NO_TS_IMAGES = [[0.0, 0.0], [1.0, 1.0]]
 # The part of Popcornn.get_ts's message that names a path without a peak.
 NO_TS_MESSAGE = "no peak between its endpoints that is higher than both endpoints"
+# The part of PathOptimizer's warning on the first step of a stage whose path
+# has no TS, when a TS loss is set.
+TS_LOSS_SKIP_WARNING = "the path has no transition state, so the TS losses are skipped"
+
+# Muller-Brown: the 2-image file of make_path's tests, and the endpoints of the
+# 2-image Popcornn runs of mb_popcornn.
+MB_IMAGES = str(IMAGES_DIR / "muller_brown.json")
+MB_ENDPOINTS = [[-0.558, 1.442], [0.623, 0.028]]
 
 
 def make_path(
@@ -126,3 +148,181 @@ def starting_mesh(seed: int) -> torch.Tensor:
         msg = f"starting_mesh({seed}) is not strictly increasing; choose another seed."
         raise ValueError(msg)
     return mesh
+
+
+def progress_table_rows(screen: list[str]) -> list[dict[str, str]]:
+    """The per-iteration rows of ``Popcornn``'s progress table.
+
+    Parameters
+    ----------
+    screen : list of str
+        Captured log lines, for example ``capsys.readouterr().out.splitlines()``.
+
+    Returns
+    -------
+    list of dict
+        One dict per row (a line that starts with an iteration number), from
+        each column's name in the table's header line (the line that starts
+        with ``iter``) to the value printed under it, "—" when empty.
+    """
+    header = next(line.split() for line in screen if line.split()[:1] == ["iter"])
+    return [
+        dict(zip(header, line.split(), strict=True))
+        for line in screen
+        if line.split()[:1] and line.split()[0].isdigit()
+    ]
+
+
+def stage_metrics(log_path: Path, stage_idx: int) -> list[dict]:
+    """The rows of stage ``stage_idx``'s metrics file in ``log_path``, one per iteration."""
+    lines = (log_path / f"stage_{stage_idx}_metrics.jsonl").read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+# ---------------------------------------------------------------------------
+# Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py)
+# ---------------------------------------------------------------------------
+
+
+def ts_integrator(
+    device: torch.device,
+    integrate_gradient: bool,
+    pvre_scale: float = 1.0,
+    mesh_seed: int = TEST_SEED,
+    **kwargs,
+) -> PathIntegrator:
+    """A pvre integrator at the shipped tolerances, with ``track_ts`` on.
+
+    float64, ``max_batch=500``, ``runtime_checks=True`` and the fixed starting
+    mesh ``starting_mesh(mesh_seed)``; ``kwargs`` add or replace settings.
+    """
+    return PathIntegrator(
+        **{
+            "path_integrand_names": ["pvre"],
+            "path_integrand_scales": [pvre_scale],
+            "rtol": 1.0,
+            "atol": 0.0,
+            "max_batch": 500,
+            "runtime_checks": True,
+            "initial_mesh": starting_mesh(mesh_seed),
+            "integrate_gradient": integrate_gradient,
+            "track_ts": True,
+            "device": device,
+            "dtype": torch.float64,
+            **kwargs,
+        }
+    )
+
+
+def ts_optimizer(path: BasePath, **kwargs) -> PathOptimizer:
+    """Adam on ``path`` with ``track_ts`` on; ``kwargs`` add or replace settings."""
+    return PathOptimizer(
+        **{
+            "path": path,
+            "optimizer": {"name": "adam", "lr": 1e-3},
+            "track_ts": True,
+            "device": path.device,
+            "dtype": torch.float64,
+            **kwargs,
+        }
+    )
+
+
+def trainable_params(path: BasePath) -> list[torch.Tensor]:
+    """The parameters the integrators and the TS losses differentiate."""
+    return [p for p in path.parameters() if p.requires_grad]
+
+
+def flat_grad(path: BasePath) -> torch.Tensor:
+    """``param.grad`` of every parameter, flattened into one ``[D]`` vector."""
+    return torch.cat([p.grad.reshape(-1) for p in trainable_params(path)])
+
+
+def step_without_update(
+    path: BasePath, integrator: PathIntegrator, **optimizer_kwargs
+) -> tuple[StepLosses, torch.Tensor]:
+    """One step of a fresh optimizer that leaves the path unchanged.
+
+    Returns the step's losses and the flat ``param.grad`` it left.
+    """
+    losses = ts_optimizer(path, **optimizer_kwargs).optimization_step(
+        path, integrator, update_path=False
+    )
+    return losses, flat_grad(path)
+
+
+def integrand_reference(
+    path: BasePath,
+    names: list[str],
+    scales: list[float],
+    times: torch.Tensor | None = None,
+    weights: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``sum_k weights_k sum_j scales_j l_j(x(times_k))`` and its flat gradient, by hand.
+
+    Independent of the integrand classes, ``evaluate_integrand_sum``, the
+    integrators and the optimizer: ``E`` is the energy and ``F_mag`` the norm
+    of the force, both read from one ``path`` call, and the gradient comes
+    from ``torch.autograd.grad``. Without ``times`` it is the TS loss: the
+    sum at ``path.ts_time`` with weight 1. With quadrature nodes and weights
+    it is a quadrature of the integral of the weighted integrands.
+
+    Parameters
+    ----------
+    path : BasePath
+        The path; its TS fields are read when ``times`` is None.
+    names, scales : list
+        Integrand names (``E`` or ``F_mag``) and their weights.
+    times : torch.Tensor, optional
+        Times, shape ``[K, 1]``; default ``path.ts_time``.
+    weights : torch.Tensor, optional
+        Weights of the times, shape ``[K]``; default ones.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        The detached value (0-d) and the flat ``[D]`` gradient.
+    """
+    if times is None:
+        times = path.ts_time.detach().reshape(1, 1)
+    if weights is None:
+        weights = torch.ones(times.shape[0], dtype=times.dtype, device=times.device)
+    out = path(times, return_energies=True, return_forces=True)
+    per_name = {
+        "E": out.energies[:, 0],
+        "F_mag": torch.linalg.norm(out.forces, dim=-1),
+    }
+    value = sum(
+        w * (weights * per_name[name]).sum()
+        for name, w in zip(names, scales, strict=True)
+    )
+    grads = torch.autograd.grad(value, trainable_params(path))
+    return value.detach(), torch.cat([g.reshape(-1) for g in grads])
+
+
+def mb_stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:
+    """A Muller-Brown pvre stage dict, as a YAML config would give it.
+
+    ``keys`` are extra stage keys (``track_ts``) or, under ``optimizer``,
+    extra ``optimizer_params`` (the TS-loss keys).
+    """
+    optimizer_params = {"optimizer": {"name": "adam", "lr": 1e-3}}
+    optimizer_params.update(keys.pop("optimizer", {}))
+    return {
+        "potential_params": {"name": "muller_brown"},
+        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
+        "optimizer_params": optimizer_params,
+        "num_optimizer_iterations": n_iter,
+        **keys,
+    }
+
+
+def mb_popcornn(images=MB_ENDPOINTS, **kwargs) -> Popcornn:
+    """A small ``Popcornn`` (MLP width 8, depth 2) on CPU in float64."""
+    return Popcornn(
+        images=images,
+        path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
+        device="cpu",
+        dtype="float64",
+        **kwargs,
+    )

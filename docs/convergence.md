@@ -167,8 +167,8 @@ if not converged[-1]:
 ## Monitoring loss and TS
 
 Convergence is driven by the gradient norm of the path integral alone;
-a TS loss (see [Advanced](advanced.md#transition-state-losses)) is
-optimized but never enters this check. To also see the loss
+the TS losses (see [Advanced](advanced.md#transition-state-losses))
+are optimized but never enter this check. To also see the loss
 integral $\int \mathcal{L}\,\mathrm{d}t$ and the transition state
 energy / force per iteration, set on `Popcornn(...)`:
 

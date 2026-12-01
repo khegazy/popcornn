@@ -112,12 +112,12 @@ class BasePath(torch.nn.Module):
         self.clear_ts()
 
     def clear_ts(self) -> None:
-        """Set the six TS fields to ``None``: no TS is known for this path.
+        """Set the seven TS fields to ``None``: no TS is known for this path.
 
         The fields are ``ts_time``, ``ts_energy``, ``ts_force``,
-        ``ts_force_mag``, ``barrier`` and ``n_peaks``. ``ts_search`` sets
-        them; this method is the one place that lists them all, used by
-        ``__init__``, by ``ts_search`` when it finds no TS, and by
+        ``ts_force_mag``, ``barrier``, ``endpoint_energies`` and ``n_peaks``.
+        ``ts_search`` sets them; this method is the one place that lists them
+        all, used by ``__init__``, by ``ts_search`` when it finds no TS, and by
         ``Popcornn`` at the end of a stage with ``track_ts`` off.
         """
         self.ts_time = None
@@ -125,6 +125,7 @@ class BasePath(torch.nn.Module):
         self.ts_force = None
         self.ts_force_mag = None
         self.barrier = None
+        self.endpoint_energies = None
         self.n_peaks = None
 
     def set_potential(
@@ -381,8 +382,10 @@ class BasePath(torch.nn.Module):
         ``self.ts_energy``, ``self.ts_force``, ``self.ts_force_mag``
         (per-atom fmax ``max_i ‖F_i‖_2`` for atomistic systems; vector L2
         norm for toy potentials with no ``n_atoms`` set) and
-        ``self.barrier`` (``E_TS - E_reactant``, positive), all on the CPU
-        except ``ts_time``. Without a TS, these five are ``None``.
+        ``self.barrier`` (``E_TS - E_reactant``, positive) and
+        ``self.endpoint_energies`` (the energies at ``t_init`` and ``t_final``
+        that the TS was compared with, shape ``[2, 1]``, reactant first), all
+        on the CPU except ``ts_time``. Without a TS, these six are ``None``.
 
         The batched ``forward`` has ``2 + n_peaks`` rows: usually 3, but 20
         or more on pathological wiggly paths, and it must fit in GPU memory.
@@ -465,6 +468,7 @@ class BasePath(torch.nn.Module):
         self.ts_force = forces[winner]
         self.ts_force_mag = self._ts_fmax(self.ts_force)
         self.barrier = self.ts_energy - energies[0]
+        self.endpoint_energies = energies[:2]
 
     def _ts_fmax(self, force: torch.Tensor) -> torch.Tensor:
         """Per-atom fmax for atomistic systems; vector L2 norm otherwise.

@@ -123,10 +123,10 @@ path_dict = {
 output reshaping, periodic-boundary wrapping, fixed-atom masking, and
 the `forward` interface popcornn calls. It also exposes
 `ts_search(samples)`, which sets `ts_time`, `ts_energy`, `ts_force`,
-`ts_force_mag`, and `barrier` on the path object (all `None` when the
-path has no TS), and `n_peaks`. The progress log, the TS loss and
-`Popcornn.get_ts()` read these fields. `clear_ts()` sets all six back
-to `None`.
+`ts_force_mag`, `barrier` and `endpoint_energies` on the path object
+(all `None` when the path has no TS), and `n_peaks`. The progress log,
+the TS losses and `Popcornn.get_ts()` read these fields. `clear_ts()`
+sets all seven back to `None`.
 
 ## Why parameterize the path?
 

@@ -140,14 +140,17 @@ configs (`gg3.yaml`, `gg3_uma.yaml`) use it for stage 1.
 $$\ell = \|\mathbf{F}\|_2$$
 
 Force magnitude. Useful as a TS loss, evaluated at the predicted
-transition state (see [Advanced](advanced.md#transition-state-losses)).
+transition state, or as a TS region loss, integrated over a window
+around it (see [Advanced](advanced.md#transition-state-losses)).
 
 ### `E`
 
 $$\ell = E(x(t))$$
 
 Raw energy. Integrating energy along the path gives a (poor) measure
-of "how steep" the path is.
+of "how steep" the path is. As a TS loss or a TS region loss, it lowers
+the energy at or around the predicted transition state (see
+[Advanced](advanced.md#transition-state-losses)).
 
 ### `E_mean`
 

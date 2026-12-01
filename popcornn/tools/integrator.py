@@ -275,6 +275,7 @@ class PathIntegrator:
         self.evaluation_buffer = evaluation_buffer
         self.result_device = result_device
         self.record_evaluations = record_evaluations
+        self.runtime_checks = runtime_checks
         self.device = device
         self.dtype = dtype
         self.initial_mesh = (
@@ -322,7 +323,7 @@ class PathIntegrator:
             rtol=self.rtol,
             max_batch=max_batch,
             max_adaptive_splits=self.max_iter,  # per-panel split-depth cap; bounds refinement
-            runtime_checks=runtime_checks,
+            runtime_checks=self.runtime_checks,
             dtype=solver_dtype,
             device=self.device,
         )
@@ -339,7 +340,7 @@ class PathIntegrator:
                 rtol=self.loss_rtol,
                 max_batch=max_batch,
                 max_adaptive_splits=self.max_iter,
-                runtime_checks=runtime_checks,
+                runtime_checks=self.runtime_checks,
                 dtype=solver_dtype,
                 device=self.device,
             )
@@ -377,11 +378,14 @@ class PathIntegrator:
         the same gradient in ``param.grad``. Also returns the underlying
         padaquad ``IntegrationResult`` enriched with popcornn-level fields:
 
-        - ``.grad_integral``: the flat ``[D]`` path gradient (padaquad's
-          ``.integral`` when ``integrate_gradient=True``; gathered from
-          ``param.grad`` after padaquad's backward when ``False``).
-        - ``.grad_norm``: ``‖∫∇L dt‖`` (L2 or L∞ per ``norm``); the
-          convergence trigger read by ``PathOptimizer``.
+        - ``.grad_integral``: the flat ``[D]`` gradient of this call alone
+          (padaquad's ``.integral`` when ``integrate_gradient=True``; gathered
+          from ``param.grad`` after padaquad's backward when ``False``, with
+          the gradients of earlier calls set aside during the call and put
+          back unchanged if padaquad raises).
+        - ``.grad_norm``: ``‖∫∇L dt‖`` of this call alone (L2 or L∞ per
+          ``norm``); for the main integral, the convergence trigger read by
+          ``PathOptimizer``.
         - ``.loss``: scalar ``∫L(t) dt`` when ``track_loss=True``, else
           ``None``.
         - ``.samples``: ``SamplesCache`` (or ``None``) holding
@@ -489,6 +493,18 @@ class PathIntegrator:
             if self.trade_speed_for_memory:
                 memory_options["evaluation_buffer"] = self.evaluation_buffer
 
+        # With integrate_gradient=False, padaquad's backward adds into
+        # param.grad, which may already hold the gradients of earlier calls
+        # since zero_grad (for example the path integral before the TS region
+        # integral). Set them aside, so that grad_integral and grad_norm below
+        # are this call's own; they are added back after the call, or put back
+        # alone if padaquad raises, so that they are never lost.
+        earlier_grads = None
+        if not self.integrate_gradient:
+            earlier_grads = [p.grad for p in params]
+            for p in params:
+                p.grad = None
+
         # Warm start: start from the previous call's state, its mesh (pruned +
         # refined) and batch size (including any out-of-memory reduction), so
         # the batch size is found only on the first call. The first call
@@ -498,17 +514,24 @@ class PathIntegrator:
         # padaquad restart after an out-of-memory error in a backward pass
         # (take_gradient=True) even if the potential uses a custom autograd
         # function.
-        result, self._state = self._solver.integrate(
-            f,
-            state=self._state,
-            mesh=self.initial_mesh if self._state is None else None,
-            mesh_init=t_init_1d,
-            mesh_final=t_final_1d,
-            parameters=params,
-            error_norm=self.norm,
-            take_gradient=take_gradient,  # see integrate_gradient branch above
-            **memory_options,
-        )
+        try:
+            result, self._state = self._solver.integrate(
+                f,
+                state=self._state,
+                mesh=self.initial_mesh if self._state is None else None,
+                mesh_init=t_init_1d,
+                mesh_final=t_final_1d,
+                parameters=params,
+                error_norm=self.norm,
+                take_gradient=take_gradient,  # see integrate_gradient branch above
+                **memory_options,
+            )
+        except BaseException:
+            # Drop the partial gradient of this call; restore the earlier one.
+            if earlier_grads is not None:
+                for p, earlier in zip(params, earlier_grads, strict=True):
+                    p.grad = earlier
+            raise
 
         integral_output = result
 
@@ -525,9 +548,11 @@ class PathIntegrator:
                 p.grad = chunk if p.grad is None else p.grad + chunk
                 offset += k
         else:
-            # padaquad already called .backward(), accumulating ∫∂L/∂θ dt into
-            # param.grad. Gather it into a flat [D] vector for grad_norm and the
-            # grad_integral alias. (Frozen/untouched params contribute zeros.)
+            # padaquad already called .backward(), accumulating this call's
+            # ∫∂L/∂θ dt into the emptied param.grad. Gather it into a flat [D]
+            # vector for grad_norm and the grad_integral alias. (Frozen/untouched
+            # params contribute zeros.) Then add the earlier gradients back, out
+            # of place, so param.grad holds the same sum autograd would have.
             flat = torch.cat(
                 [
                     p.grad.reshape(-1)
@@ -536,6 +561,9 @@ class PathIntegrator:
                     for p, k in zip(params, sizes, strict=True)
                 ]
             ).detach()
+            for p, earlier in zip(params, earlier_grads, strict=True):
+                if earlier is not None:
+                    p.grad = earlier if p.grad is None else earlier + p.grad
         integral_output.grad_integral = flat
 
         # Surface ‖∫∇L dt‖ as the convergence signal consumed by
