@@ -28,7 +28,9 @@ for their settings.
 An integrand is a subclass of `PathIntegrand` with two parts:
 
 - `requires`: a tuple of the names of the variables it reads (the table
-  below).
+  below). A single name still needs the comma, `("positions",)`;
+  `("positions")` is a string and raises `ValueError`. The constructor may
+  set `self.requires` instead, for example to depend on an argument.
 - `evaluate(self, variables)`: computes the value from `variables`, a
   dict that holds exactly the variables named in `requires`.
 
@@ -173,6 +175,7 @@ optimizer_params:
 | `register_integrand: integrand_class must be a subclass of PathIntegrand` | An instance, or a class that does not subclass `PathIntegrand`, was passed. | Pass the class itself, `register_integrand("name", MyClass)`. |
 | `Unknown integrand 'name'` | The name was never registered, or was registered after the stage was built. | Call `register_integrand` before `optimize_path`. |
 | `Integrand 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see the table above. |
+| `Integrand 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
 | `KeyError: 'x'` inside `evaluate` | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
 | `Integrand 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
 

@@ -296,19 +296,56 @@ def test_register_integrand_again_replaces_with_a_warning(caplog):
     assert any("'mine'" in r.getMessage() for r in caplog.records)
 
 
-def test_unknown_variable_raises_when_terms_are_built():
-    """An integrand that requires a variable that does not exist is refused
-    by ``build_integrand_terms``, before any evaluation."""
+class NeedsHessian(PathIntegrand):
+    """Requires a variable that does not exist."""
 
-    class NeedsHessian(PathIntegrand):
-        requires = ("hessian",)
+    requires = ("hessian",)
 
-        def evaluate(self, variables):
-            return variables["hessian"]
+    def evaluate(self, variables):
+        return variables["hessian"]
 
-    register_integrand("needs_hessian", NeedsHessian)
-    with pytest.raises(ValueError, match="requires 'hessian'"):
-        build_integrand_terms(["needs_hessian"])
+
+class BarrierIfAsked(PathIntegrand):
+    """Sets its ``requires`` in its constructor: with ``barrier=True`` it
+    reads the TS-loss-only ``reactant_energy``."""
+
+    requires = ("energies",)
+
+    def __init__(self, barrier):
+        if barrier:
+            self.requires = ("energies", "reactant_energy")
+
+    def evaluate(self, variables):
+        return variables["energies"] - variables.get("reactant_energy", 0.0)
+
+
+class RequiresAString(PathIntegrand):
+    """``requires = ("positions")`` is the string "positions", not a tuple."""
+
+    requires = "positions"
+
+    def evaluate(self, variables):
+        return variables["positions"][:, :1]
+
+
+@pytest.mark.parametrize(
+    ("integrand_class", "kwargs", "match"),
+    [
+        (NeedsHessian, None, "requires 'hessian'"),
+        (BarrierIfAsked, {"barrier": True}, "requires 'reactant_energy'"),
+        (RequiresAString, None, r"requires must be a tuple .*\('positions',\)"),
+    ],
+    ids=["unknown_variable", "set_by_constructor", "string"],
+)
+def test_bad_requires_raises_when_terms_are_built(integrand_class, kwargs, match):
+    """An integrand that requires a variable that does not exist or is not
+    available here, also when its constructor sets ``requires``, or whose
+    ``requires`` is a string, is refused by ``build_integrand_terms``, before
+    any evaluation."""
+    register_integrand("bad", integrand_class)
+    settings = None if kwargs is None else {"bad": kwargs}
+    with pytest.raises(ValueError, match=match):
+        build_integrand_terms(["bad"], kwargs=settings)
 
 
 @pytest.mark.parametrize(

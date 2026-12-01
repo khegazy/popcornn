@@ -335,8 +335,9 @@ def build_integrand_terms(
     ------
     ValueError
         On unknown names, duplicate names, scale-length mismatch, ``kwargs``
-        keys that don't appear in ``names``, or an integrand that requires a
-        variable outside ``INTEGRAND_VARIABLES`` and ``extra_variables``.
+        keys that don't appear in ``names``, an integrand whose ``requires``
+        is a string instead of a tuple of names, or an integrand that requires
+        a variable outside ``INTEGRAND_VARIABLES`` and ``extra_variables``.
     """
     if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
         raise ValueError("Must supply at least one integrand name.")
@@ -376,7 +377,16 @@ def build_integrand_terms(
         if name in seen:
             raise ValueError(f"Cannot use the same integrand twice: {name!r}.")
         seen.add(name)
-        for variable in PATH_INTEGRANDS[name].requires:
+        integrand = PATH_INTEGRANDS[name](**kwargs.get(name, {}))
+        # Check the instance's requires, which its constructor may set: it is
+        # the one evaluate_integrand_sum reads. A common slip,
+        # requires = ("positions"), is a string, not a tuple.
+        if isinstance(integrand.requires, str):
+            raise ValueError(
+                f"Integrand {name!r}: requires must be a tuple of variable names, "
+                f"such as ({integrand.requires!r},); got a string."
+            )
+        for variable in integrand.requires:
             if variable not in available:
                 raise ValueError(
                     f"Integrand {name!r} requires {variable!r}, which is not "
@@ -384,13 +394,7 @@ def build_integrand_terms(
                     f"{list(available)}; the docs page 'Custom integrands' "
                     "says where each variable is available."
                 )
-        terms.append(
-            IntegrandTerm(
-                name=name,
-                integrand=PATH_INTEGRANDS[name](**kwargs.get(name, {})),
-                scale=float(scale),
-            )
-        )
+        terms.append(IntegrandTerm(name=name, integrand=integrand, scale=float(scale)))
     return terms
 
 
