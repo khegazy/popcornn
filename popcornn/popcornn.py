@@ -440,8 +440,9 @@ class Popcornn:
         ``track_ts`` on, runs one diagnostic ``integrate_path`` and
         ``ts_search`` so the stage-end log line carries barrier and
         ``|F|`` at the predicted TS. A stage with ``track_ts`` off clears the
-        path's TS fields at its start instead, so its rows, its stage-end line
-        and ``get_ts`` never show the TS of an earlier stage.
+        path's TS fields instead, once the stage is built and before its
+        first iteration, so its rows, its stage-end line and ``get_ts`` never
+        show the TS of an earlier stage.
 
         Parameters
         ----------
@@ -484,11 +485,6 @@ class Popcornn:
                 f"({type(track_ts).__name__}) in stage {stage_idx}."
             )
 
-        # A stage with track_ts off runs no TS search, so no TS of an earlier
-        # stage may survive into its rows, its stage-end line or get_ts.
-        if not track_ts:
-            self.path.clear_ts()
-
         # Create output directories
         # if output_dir is not None:
         #     os.makedirs(output_dir, exist_ok=True)
@@ -528,6 +524,13 @@ class Popcornn:
         #     os.makedirs(output_dir, exist_ok=True)
         #     log_dir = os.path.join(output_dir, "logs")
         #     os.makedirs(log_dir, exist_ok=True)
+
+        # A stage with track_ts off runs no TS search, so no TS of an earlier
+        # stage may survive into its rows, its stage-end line or get_ts. It is
+        # cleared once the stage is built, so a stage whose settings raise
+        # leaves the earlier TS in place.
+        if not track_ts:
+            self.path.clear_ts()
 
         # Per-stage progress table: header now, sparse rows during the loop,
         # convergence/stage-end summary on exit. When log_path is set, the same

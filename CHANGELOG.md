@@ -22,7 +22,7 @@ The TS loss and the TS region loss move into their own classes and take their se
 - **Breaking:** `StepLosses.ts` and `StepLosses.ts_region` are now result objects: read `losses.ts.value` and `losses.ts.grad_norm`, and `losses.ts_region.value`, `.grad_norm` and `.bounds`. The fields `ts_grad_norm`, `ts_region_grad_norm` and `ts_region_bounds` are gone. `losses.path` is still a tensor.
 - **Breaking:** `PathOptimizer` no longer takes `device` or `dtype`; the TS region loss's integrator takes them from the step's integrator. `TS_REGION_WINDOWS` moved from `popcornn.optimization.optimizer` to `TSRegionLoss.WINDOWS`.
 - **Breaking:** integrands are checked. An integrand that requires a variable that is not available where it is used, or whose `requires` is a string such as `("positions")` instead of a tuple, raises `ValueError` when the stage is built (the check reads the `requires` of the constructed integrand, so a constructor may set it); an integrand's `evaluate` receives only the variables in its `requires`, so reading another raises `KeyError`; and an output that is not of shape `[N, 1]` raises `ValueError`. Every built-in integrand passes these checks.
-- A stage with `track_ts` off clears an earlier stage's TS at its start instead of its end. Its rows, stage-end line and `get_ts()` behave as before.
+- A stage with `track_ts` off clears an earlier stage's TS once the stage is built, instead of at its end. Its rows, stage-end line and `get_ts()` behave as before; a stage whose settings raise leaves the earlier TS in place.
 
 ### Fixed
 

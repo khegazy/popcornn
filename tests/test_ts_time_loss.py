@@ -366,14 +366,21 @@ def test_track_ts_must_be_a_bool(cheap_integrator_params, where):
 
 
 def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
-    """Test 6, through Popcornn: the stage is refused before it runs."""
+    """Test 6, through Popcornn: the stage is refused before it runs, so the
+    TS an earlier stage found is kept (a stage with track_ts off clears it
+    only once the stage is built)."""
+    mep = mb_popcornn(quiet=True)
+    mep.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
+    ts_time = mep.path.ts_time
+    assert ts_time is not None, "the test needs a first stage with a TS"
     stage = mb_stage(
         cheap_integrator_params,
         track_ts=False,
         optimizer={"ts_time_loss": {"names": ["F_mag"]}},
     )
     with pytest.raises(ValueError, match="track_ts is off"):
-        mb_popcornn(quiet=True).optimize_path(stage)
+        mep.optimize_path(stage)
+    assert mep.path.ts_time is ts_time
 
 
 def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_params):
