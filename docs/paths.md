@@ -122,10 +122,11 @@ path_dict = {
 `BasePath` handles the rest: velocity computation via autograd,
 output reshaping, periodic-boundary wrapping, fixed-atom masking, and
 the `forward` interface popcornn calls. It also exposes
-`ts_search(samples)` which downstream consumers (the logger, the
-convergence trigger) use to populate `ts_time`, `ts_energy`,
-`ts_force`, `ts_force_mag`, and `barrier` on the path object (all
-`None` when the path has no TS), and `n_peaks`.
+`ts_search(samples)`, which sets `ts_time`, `ts_energy`, `ts_force`,
+`ts_force_mag`, and `barrier` on the path object (all `None` when the
+path has no TS), and `n_peaks`. The progress log, the TS loss and
+`Popcornn.get_ts()` read these fields. `clear_ts()` sets all six back
+to `None`.
 
 ## Why parameterize the path?
 

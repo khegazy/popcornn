@@ -139,7 +139,8 @@ configs (`gg3.yaml`, `gg3_uma.yaml`) use it for stage 1.
 
 $$\ell = \|\mathbf{F}\|_2$$
 
-Force magnitude. Useful as a transition-state region loss.
+Force magnitude. Useful as a TS loss, evaluated at the predicted
+transition state (see [Advanced](advanced.md#transition-state-losses)).
 
 ### `E`
 
@@ -153,7 +154,7 @@ of "how steep" the path is.
 $$\ell = \overline{E}$$
 
 Mean energy across whatever batched dimension the integrator hands
-back. Sometimes useful as a TS-time loss.
+back. Sometimes useful as a TS loss.
 
 ## Picking a loss
 
@@ -165,8 +166,8 @@ For a typical reaction:
 | Find the minimum-energy path | **`pvre_pseudo_huber`** (shipped default in all production configs) |
 | Same as above with a hand-tuned cutoff | `pvre_huber` with a per-system `delta` |
 | Find the path *and* keep it short | combine `pvre` + `vre` with scales (see `examples/configs/loss_example.yaml`) |
-| Maximize the TS energy | apply `E_mean` as a TS-region loss (see [Advanced](advanced.md)) |
-| Minimize the TS force magnitude | apply `F_mag` as a TS-time loss |
+| Lower the energy at the TS | apply `E` as a TS loss (see [Advanced](advanced.md#transition-state-losses)) |
+| Minimize the TS force magnitude | apply `F_mag` as a TS loss |
 
 If you're not sure, start with `pvre_pseudo_huber` at the shipped
 $\delta = 0.05$ — that's the production default and the one whose

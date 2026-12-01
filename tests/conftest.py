@@ -115,8 +115,9 @@ def cheap_integrator_params():
       check shapes, flags, finite values, log lines, call arguments and batch
       sizes (plan 00, Task 5a). Far too loose for numerical checks. Users:
       the ``track_ts`` tests (sample alignment), ``test_ts_end_to_end``
-      (``ts_time`` in (0, 1), finite; runs with no TS) and ``test_converged_flag`` (flags with
-      thresholds 1e10 and 1e-12, far from any gradient norm; log lines).
+      (``ts_time`` in (0, 1), finite; runs with no TS), ``test_converged_flag`` (flags with
+      thresholds 1e10 and 1e-12, far from any gradient norm; log lines) and part 2
+      of ``test_ts_time_loss`` (the ``track_ts`` flag, TS-loss columns and warnings).
     - ``max_batch=500``: pinned, so padaquad does not search for a batch size
       (the conftest guard refuses ``None``). It holds every node of these tests'
       integrals, so results are bit-identical to padaquad's own choice; it is

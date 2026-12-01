@@ -1,9 +1,9 @@
 """End-to-end tests for the TS-finding wire-up.
 
 ``test_optimize_path_returns_ts_image`` verifies that ``Popcornn.optimize_path``
-on Muller-Brown runs ``ts_search`` (at the end of the stage, since ``track_ts``
-is off), populates ``path.ts_time``, and that ``get_ts`` then returns a
-non-None ``ts_image``. This
+on Muller-Brown runs ``ts_search`` (each iteration and at the end of the stage,
+since ``track_ts`` is on by default), populates ``path.ts_time``, and that
+``get_ts`` then returns a non-None ``ts_image``. This
 is a small-iteration smoke test — convergence quality is checked manually by
 running ``examples/run.py`` against the config.
 
@@ -26,11 +26,9 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
+from tests import NO_TS_IMAGES, NO_TS_MESSAGE
 
 RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"
-# The sphere from its minimum at the origin: E rises all the way, so no TS.
-NO_TS_IMAGES = [[0.0, 0.0], [1.0, 1.0]]
-NO_TS_MESSAGE = "no peak between its endpoints that is higher than both endpoints"
 
 
 def _no_ts_stage(integrator_params: dict) -> dict:

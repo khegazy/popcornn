@@ -24,6 +24,7 @@ mep.optimize_path(
             "threshold": 0.1,
         },
         "num_optimizer_iterations": 1000,
+        "track_ts": False,  # no TS search while interpolating
     },
     {
         # stage 2: MLIP-driven TS search
@@ -133,10 +134,41 @@ Available scheduler types:
 
 ## Transition-state losses
 
-`ts_time_loss_names` / `ts_time_loss_scales` apply an extra loss at
-the predicted TS time, useful e.g. for minimizing the force magnitude
-at the TS (`F_mag` as a TS-time loss). The scales can be scheduled
-with `ts_time_loss_schedulers`.
+The **TS loss** is an extra loss evaluated at the predicted TS time
+$t_\text{TS}$ (Hegazy et al., arXiv:2611.22272 (2026), Supplementary
+Note B.5, Eq. B47):
+
+$$L_\text{TS} = \sum_j w_j\, \ell_j\big(x(t_\text{TS})\big),$$
+
+where $\ell_j$ are integrands from `PATH_INTEGRANDS` and $w_j$ their
+constant weights. Set them in a stage's `optimizer_params`:
+
+```yaml
+optimizer_params:
+  optimizer: {name: adam, lr: 5.0e-3}
+  ts_time_loss_names: [F_mag]  # or [E], or [E, F_mag]
+  ts_time_loss_scales: [1.0]  # default: all 1.0
+```
+
+`F_mag` lowers the force magnitude at the TS; `E` lowers the energy
+there. Each iteration, $t_\text{TS}$ comes from that iteration's TS
+search and is held fixed, so no gradient flows through the search. The
+gradient of $L_\text{TS}$ is added to the path integral's gradient
+before the Adam step. Details:
+
+- **Convergence ignores it.** The `threshold` check reads only the path
+  integral's gradient norm. At the optimum of the combined loss, that
+  norm equals the norm of the TS loss's gradient, which is generally not
+  zero, so a large TS weight can keep a stage from converging. This is
+  most likely with `F_mag`: $|F|$ has a corner at the saddle, so its
+  gradient need not shrink as the path approaches the saddle.
+- **It needs `track_ts`** on in the stage; otherwise building the stage
+  raises `ValueError`.
+- **No TS, no loss.** On an iteration whose path has no TS, the TS loss
+  is skipped. The first skip of a stage logs a warning; every skip is
+  counted in the metrics field `ts_loss_skips`.
+- Weights are constant; there are no schedulers for them. With every
+  weight 0, the loss is not evaluated.
 
 The TS itself is picked by `BasePath.ts_search`. On the
 per-quadrature-point sample cache the integrator already collects, it
@@ -168,7 +200,7 @@ and `Popcornn.get_ts()` raises `ValueError`. Every call also sets
 
 Every run prints a progress table to the screen (stdout): one header at
 stage start, one row per iteration, plus the convergence and stage-end
-lines. Columns: `iter / step_s / loss / grad / barrier / force / ts_time / peaks`.
+lines. Columns: `iter / step_s / loss / grad / ts_loss / ts_grad / barrier / force / ts_time / peaks`.
 The table is on by default, with no setup needed. It is written through Python's
 standard `logging` module, at INFO, on loggers named `popcornn.*`.
 Two `Popcornn` constructor arguments control where it goes:
@@ -198,25 +230,29 @@ to the `Popcornn` constructor. Each stage `i` writes one JSONL row per
 iteration to `<dir>/stage_<i>_metrics.jsonl` with fields:
 
 ```
-iter, loss, grad_norm, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_peaks
+iter, loss, grad_norm, ts_loss, ts_grad_norm, ts_loss_skips, lr, step_s, wall_s, converged, barrier, ts_force_norm, n_peaks
 ```
 
 Rows are flushed each iteration so a killed run still leaves a valid
 file. The `barrier`, `ts_force_norm` and `n_peaks` fields are non-null
-only when `track_ts=True` was passed to the `Popcornn` constructor, and
-`barrier` and `ts_force_norm` are also null on an iteration whose path
-has no TS; the `loss` field is non-null only when `track_loss=True` was
-passed.
+only in stages with `track_ts` on, and `barrier` and `ts_force_norm`
+are also null on an iteration whose path has no TS; the `loss` field
+is non-null only when `track_loss=True` was passed. `ts_loss` and
+`ts_grad_norm` (the TS loss's value and the norm of its gradient; the
+`ts_loss` and `ts_grad` table columns) are null when the stage has no
+TS loss or the path has no TS, and `ts_loss_skips` counts the
+iterations of the stage so far on which the TS loss was skipped.
 
 After the optimizer-loop trigger fires, popcornn runs **one diagnostic
-integration with `track_loss + track_ts` on** and reports the barrier
-and `|F|` at the predicted TS on the stage-end line:
+integration and TS search** (in stages with `track_ts` on) and reports
+the barrier and `|F|` at the predicted TS on the stage-end line:
 
 ```
 stage 0 done  iters=5  time=0.4s  time/iter=0.0878s  barrier=119.2379  ts_force_norm=86.1377
 ```
 
-When the path has no TS, both values print as `—`.
+When the path has no TS, or the stage has `track_ts` off, both values
+print as `—`.
 
 This is the most reliable single number for "how converged did this
 stage actually get".

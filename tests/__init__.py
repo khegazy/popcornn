@@ -27,12 +27,21 @@ TEST_SEED = 0
 
 # Limit for comparing a computation with an independent closed-form or explicit
 # reference that differs from it only by rounding, relative to the reference's
-# largest value. Used by test_potentials.py (pair potentials against a pair loop)
-# and test_integrator_gradient.py (the sphere's exact pvre loss and gradient).
+# largest value. Used by test_potentials.py (pair potentials against a pair loop),
+# test_integrator_gradient.py (the sphere's exact pvre loss and gradient) and
+# test_ts_time_loss.py (the TS loss's gradient against autograd by hand; measured
+# worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30).
 # Measured worst for the pair potentials, CPU and A100 (2026-11-14): float64
 # 1.7e-15, float32 1.4e-6. The float32 value assumes coordinates within a few
 # Angstrom of the origin.
 REFERENCE_TOL = {torch.float64: 1e-10, torch.float32: 2e-5}
+
+# Images for the sphere potential from its minimum at the origin: the energy
+# rises all the way along the path, so the path has no TS. Used by
+# test_ts_end_to_end.py and test_ts_time_loss.py.
+NO_TS_IMAGES = [[0.0, 0.0], [1.0, 1.0]]
+# The part of Popcornn.get_ts's message that names a path without a peak.
+NO_TS_MESSAGE = "no peak between its endpoints that is higher than both endpoints"
 
 
 def make_path(

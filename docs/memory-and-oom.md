@@ -142,6 +142,8 @@ so the options make no practical difference for the shipped examples.
   warning once per stage. The values are always recorded while
   `track_ts` is on (including the diagnostic integral at the end of
   each stage), because the transition-state samples are read from them.
+  `track_ts` is on by default, so `record_evaluations: false` saves
+  memory only in stages that also set `track_ts: false`.
 
 **`runtime_checks`** (popcornn default `false`; padaquad's is `true`)
 is not a memory option, but it also saves memory: with `true`, padaquad

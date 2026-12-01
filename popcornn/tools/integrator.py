@@ -539,15 +539,8 @@ class PathIntegrator:
         integral_output.grad_integral = flat
 
         # Surface ‖∫∇L dt‖ as the convergence signal consumed by
-        # PathOptimizer's threshold check. L∞ is closer to MLP-size-independent
-        # than L2 — the latter scales with √D and forces the threshold to be
-        # retuned per parameter count.
-        if self.norm == "2":
-            integral_output.grad_norm = flat.norm()
-        elif self.norm == "max":
-            integral_output.grad_norm = flat.abs().max()
-        else:
-            raise ValueError(f"Unsupported norm {self.norm!r} (choose '2' or 'max').")
+        # PathOptimizer's threshold check.
+        integral_output.grad_norm = self.vector_norm(flat)
 
         if self.track_ts:
             integral_output.samples = self._samples_from_result(result)
@@ -588,6 +581,26 @@ class PathIntegrator:
         self.integral_output = integral_output
         self.N_integrals += 1
         return integral_output
+
+    def vector_norm(self, flat: torch.Tensor) -> torch.Tensor:
+        """Reduce a flat ``[D]`` gradient to a scalar with this integrator's ``norm``.
+
+        ``"2"`` is the L2 norm and ``"max"`` the L∞ norm. L∞ is closer to
+        independent of the MLP's size than L2, which grows like √D and so
+        forces the threshold to be retuned per parameter count. Used for
+        ``grad_norm`` here and for the gradient norm of the TS loss in
+        ``PathOptimizer``, so that both are measured the same way.
+
+        Raises
+        ------
+        ValueError
+            If ``norm`` is neither ``"2"`` nor ``"max"``.
+        """
+        if self.norm == "2":
+            return flat.norm()
+        if self.norm == "max":
+            return flat.abs().max()
+        raise ValueError(f"Unsupported norm {self.norm!r} (choose '2' or 'max').")
 
     def _samples_from_result(self, result):
         """Build a ``SamplesCache`` from padaquad's accepted-node output.

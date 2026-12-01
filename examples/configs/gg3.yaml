@@ -23,6 +23,7 @@ optimization_params:
         lr: 0.01
       threshold: 0.1
     num_optimizer_iterations: 1000
+    track_ts: false  # no TS search while interpolating
   - potential_params:
       name: uma
       model_name: uma-s-1p1
