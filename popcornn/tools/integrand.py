@@ -413,11 +413,22 @@ def resolve_variables(
 ):
     """Return the cached path quantities the caller's integrands need.
 
-    Reuses prior values when ``time`` matches ``eval_time``; otherwise
-    re-walks the path once. Quantities not asked for are still threaded
-    through if already available.
+    Reuses prior values when ``time`` matches ``eval_time``; otherwise drops
+    them all and re-walks the path once at ``eval_time``. Quantities not
+    asked for are still threaded through if they are cached at ``eval_time``.
     """
     requires = set(requires)
+
+    time_match = (
+        time is not None
+        and time.shape == eval_time.shape
+        and torch.allclose(time, eval_time, atol=1e-10)
+    )
+    if not time_match:
+        # Values cached at other times are stale: every variable comes from
+        # the path at eval_time.
+        positions = velocities = energies = None
+        energies_decomposed = forces = forces_decomposed = None
 
     needs_positions = "positions" in requires and positions is None
     needs_velocities = "velocities" in requires
@@ -430,12 +441,6 @@ def resolve_variables(
 
     missing_any_energy = needs_energies or needs_energies_dec
     missing_any_force = needs_forces or needs_forces_dec
-
-    time_match = (
-        time is not None
-        and time.shape == eval_time.shape
-        and torch.allclose(time, eval_time, atol=1e-10)
-    )
 
     if not time_match or needs_positions or missing_any_energy or missing_any_force:
         path_output = path(

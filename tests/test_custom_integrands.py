@@ -117,6 +117,22 @@ def test_resolve_variables_returns_every_variable(mb_path_cpu):
     assert set(variables) == set(INTEGRAND_VARIABLES)
 
 
+def test_resolve_variables_drops_a_cache_at_other_times(mb_path_cpu):
+    """A cache resolved at other times is not reused: each variable comes
+    from the path at the new times, or is None when the path did not compute
+    it. (Muller-Brown computes its forces with its energies, so the forces,
+    which were not asked for, are fresh too.)"""
+    t_old = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
+    t_new = torch.tensor([[0.4], [0.7]], dtype=torch.float64)
+    cache = resolve_variables(t_old, mb_path_cpu, {"energies", "forces"})
+    variables = resolve_variables(t_new, mb_path_cpu, {"energies"}, **cache)
+    fresh = mb_path_cpu(t_new, return_energies=True)
+    assert torch.equal(variables["time"], t_new)
+    assert torch.equal(variables["positions"], fresh.positions)
+    assert torch.equal(variables["energies"], fresh.energies)
+    assert torch.equal(variables["forces"], fresh.forces)
+
+
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_positions_reach_a_ts_loss(mb_path_cpu, integrate_gradient):
     """An integrand that reads ``positions`` gets the path's positions. As a

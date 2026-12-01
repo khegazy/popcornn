@@ -27,6 +27,7 @@ The TS loss and the TS region loss move into their own classes and take their se
 ### Fixed
 
 - An integrand that requires `positions` received `None`; it now receives the path's positions.
+- `resolve_variables`, given cached values at other times than the ones asked for, returned those stale values; it now evaluates the path at the new times. No popcornn caller passes such a cache.
 
 ## [0.6.0] - 2026-11-30
 
