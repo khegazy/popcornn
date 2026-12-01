@@ -18,6 +18,7 @@ import logging
 import pytest
 import torch
 
+import popcornn.tools as tools
 import popcornn.tools.integrand as integrand_module
 from popcornn.tools import PathIntegrand, register_integrand
 from popcornn.tools.integrand import (
@@ -43,12 +44,14 @@ REGION = {"window": {"name": "fixed", "half_width": 0.02}, "rtol": 1e-2, "atol":
 
 
 @pytest.fixture(autouse=True)
-def registry(monkeypatch):
-    """Every test registers into its own copy of ``PATH_INTEGRANDS``, so no
-    registration outlives its test."""
-    monkeypatch.setattr(
-        integrand_module, "PATH_INTEGRANDS", dict(integrand_module.PATH_INTEGRANDS)
-    )
+def registry():
+    """Undo every registration of a test, so none outlives it. The dict is
+    restored in place: ``popcornn.tools`` re-exports the same object, so
+    replacing it would leave the two names on different dicts."""
+    saved = dict(integrand_module.PATH_INTEGRANDS)
+    yield
+    integrand_module.PATH_INTEGRANDS.clear()
+    integrand_module.PATH_INTEGRANDS.update(saved)
 
 
 class SquaredPositions(PathIntegrand):
@@ -227,23 +230,40 @@ def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
     assert not torch.equal(unscaled.ts_region.value, losses.ts_region.value)
 
 
-@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
-def test_reactant_energy_in_a_ts_loss(dtype):
-    """The TS loss's ``reactant_energy`` is the reactant energy of the step's
-    TS search: ``E - reactant_energy`` at the TS equals ``path.barrier``, and
-    its gradient equals the gradient of ``E``, since ``reactant_energy`` is a
-    constant. (The two energies at the TS are separate evaluations of the same
-    analytic potential at the same time; the difference measured on
-    2026-11-30 is exactly 0 in float64 and float32.)"""
-    register_integrand("forward_barrier", ForwardBarrier)
-    path = make_path(MB_IMAGES, "muller_brown", CPU, dtype)
-    integrator = ts_integrator(CPU, True, pvre_scale=0.0, dtype=dtype)
+class ReverseBarrier(PathIntegrand):
+    """``E - E_product``: reads the other TS-loss-only variable."""
+
+    requires = ("energies", "product_energy")
+
+    def evaluate(self, variables):
+        return variables["energies"] - variables["product_energy"]
+
+
+@pytest.mark.parametrize(
+    ("integrand_class", "endpoint"),
+    [(ForwardBarrier, 0), (ReverseBarrier, 1)],
+    ids=["reactant_energy", "product_energy"],
+)
+def test_endpoint_energies_in_a_ts_loss(device, dtype, integrand_class, endpoint):
+    """The TS loss's ``reactant_energy`` and ``product_energy`` are the
+    endpoint energies of the step's TS search, on the path's device and in its
+    dtype: ``E - reactant_energy`` at the TS equals ``ts_energy -
+    endpoint_energies[0]`` (``path.barrier``), ``E - product_energy`` equals
+    ``ts_energy - endpoint_energies[1]``, and the gradient of each equals the
+    gradient of ``E``, since the endpoint energies are constants. (The energies
+    at the TS are separate evaluations of the same analytic potential at the
+    same time; the difference measured on 2026-12-01 is exactly 0 in float64
+    and float32, on the CPU and an A100.)"""
+    register_integrand("barrier", integrand_class)
+    path = make_path(MB_IMAGES, "muller_brown", device, dtype)
+    integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
     barrier, grad_barrier = step_without_update(
-        path, integrator, ts_time_loss={"names": ["forward_barrier"]}
+        path, integrator, ts_time_loss={"names": ["barrier"]}
     )
     assert path.ts_time is not None, "the test needs a path with a TS"
-    assert torch.equal(barrier.ts.value, path.barrier.reshape(()))
-    integrator = ts_integrator(CPU, True, pvre_scale=0.0, dtype=dtype)
+    expected = (path.ts_energy - path.endpoint_energies[endpoint]).reshape(())
+    assert torch.equal(barrier.ts.value.cpu(), expected)
+    integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
     _, grad_energy = step_without_update(
         path, integrator, ts_time_loss={"names": ["E"]}
     )
@@ -304,11 +324,13 @@ def test_register_integrand_rejects_bad_input():
 
 def test_register_integrand_again_replaces_with_a_warning(caplog):
     """Registering a user name again (a notebook cell run twice) replaces the
-    class and warns."""
-    register_integrand("mine", MyEnergy)
+    class and warns. The registry that ``popcornn.tools`` re-exports is the
+    one ``build_integrand_terms`` reads."""
+    tools.register_integrand("mine", MyEnergy)
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         register_integrand("mine", ScaledEnergy)
-    assert integrand_module.PATH_INTEGRANDS["mine"] is ScaledEnergy
+    assert tools.PATH_INTEGRANDS is integrand_module.PATH_INTEGRANDS
+    assert tools.PATH_INTEGRANDS["mine"] is ScaledEnergy
     assert any("'mine'" in r.getMessage() for r in caplog.records)
 
 

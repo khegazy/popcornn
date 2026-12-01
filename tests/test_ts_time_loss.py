@@ -15,6 +15,7 @@ it checks wiring, flags and log lines, not values.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from pathlib import Path
@@ -24,6 +25,8 @@ import torch
 import yaml
 
 import popcornn.popcornn
+from popcornn.optimization.optimizer import StepLosses
+from popcornn.optimization.ts_losses import TSLossResult, TSRegionLossResult
 from popcornn.paths.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
@@ -478,3 +481,61 @@ def test_skips_warned_once_per_stage_and_counted(
         rows = stage_metrics(tmp_path, stage_idx)
         assert [row["ts_loss_skips"] for row in rows] == [1, 2]
         assert all(row["ts_loss"] is None for row in rows)
+
+
+def test_metrics_name_each_value(mb_path_cpu):
+    """Test 8. ``StepLosses.metrics()`` and ``BasePath.ts_metrics()`` put each
+    value under its own metrics name, as a Python float or int that JSON
+    accepts, and None where the value is None. The values are distinct and
+    exact in float64, so a swapped or misnamed field fails."""
+
+    def scalar(x):
+        return torch.tensor(x, dtype=torch.float64)
+
+    region = TSRegionLossResult(
+        value=scalar(5.0), grad_norm=scalar(6.0), bounds=(scalar(0.25), scalar(0.75))
+    )
+    losses = StepLosses(
+        path=scalar(1.0),
+        path_grad_norm=scalar(2.0),
+        ts=TSLossResult(value=scalar(3.0), grad_norm=scalar(4.0)),
+        ts_region=region,
+    )
+    assert losses.metrics() == {
+        "loss": 1.0,
+        "grad_norm": 2.0,
+        "ts_loss": 3.0,
+        "ts_grad_norm": 4.0,
+        "tsr_loss": 5.0,
+        "tsr_grad_norm": 6.0,
+        "tsr_t_i": 0.25,
+        "tsr_t_f": 0.75,
+    }
+    # track_loss off: no path or region value; no TS loss.
+    untracked = StepLosses(
+        path=None,
+        path_grad_norm=scalar(2.0),
+        ts_region=TSRegionLossResult(
+            value=None, grad_norm=scalar(6.0), bounds=region.bounds
+        ),
+    )
+    metrics = untracked.metrics()
+    assert [
+        metrics[key] for key in ("loss", "ts_loss", "ts_grad_norm", "tsr_loss")
+    ] == [None] * 4
+    assert metrics["tsr_grad_norm"] == 6.0
+    json.dumps(metrics)
+
+    step_without_update(mb_path_cpu, ts_integrator(mb_path_cpu.device, True))
+    assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
+    ts_metrics = mb_path_cpu.ts_metrics()
+    assert ts_metrics == {
+        "barrier": mb_path_cpu.barrier.item(),
+        "ts_force_norm": mb_path_cpu.ts_force.norm().item(),
+        "ts_time": mb_path_cpu.ts_time.item(),
+        "n_peaks": mb_path_cpu.n_peaks,
+    }
+    assert type(ts_metrics["n_peaks"]) is int
+    json.dumps(ts_metrics)
+    mb_path_cpu.clear_ts()
+    assert mb_path_cpu.ts_metrics() == dict.fromkeys(ts_metrics)
