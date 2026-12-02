@@ -270,6 +270,8 @@ class PathIntegrator:
         self.loss_rtol = loss_rtol
         self.loss_atol = loss_atol
         self.track_ts = track_ts
+        # Read by the solvers at construction only; the TS region loss copies it.
+        self.max_batch = max_batch
         self.max_iter = max_iter
         self.trade_speed_for_memory = trade_speed_for_memory
         self.evaluation_buffer = evaluation_buffer
@@ -297,10 +299,12 @@ class PathIntegrator:
         self._state = None
         self._loss_state = None
 
+        # The weighted integrand terms. Public: the TS region loss gives its
+        # integrator its own terms (see TSRegionLoss.__init__).
         if path_integrand_names is None:
-            self._terms = []
+            self.terms = []
         else:
-            self._terms = build_integrand_terms(
+            self.terms = build_integrand_terms(
                 path_integrand_names,
                 path_integrand_scales,
                 path_integrand_kwargs,
@@ -349,14 +353,14 @@ class PathIntegrator:
         """Replace one or more per-term scales. Used by schedulers to ramp
         terms up/down between iterations."""
         for name, scale in kwargs.items():
-            for term in self._terms:
+            for term in self.terms:
                 if term.name == name:
                     term.scale = float(scale)
                     break
             else:
                 raise KeyError(
                     f"No integrand named {name!r} in this integrator "
-                    f"(have: {[t.name for t in self._terms]})."
+                    f"(have: {[t.name for t in self.terms]})."
                 )
 
     def integrate_path(
@@ -365,6 +369,7 @@ class PathIntegrator:
         integrand_scales=None,
         t_init=0.0,
         t_final=1.0,
+        settings_from=None,
     ):
         """
         Compute the path gradient and write it into ``param.grad``.
@@ -402,6 +407,16 @@ class PathIntegrator:
             ``[1]`` mesh bounds, together with the previous call's state:
             bounds inside its mesh cut it, and a bound outside it extends it
             (padaquad >= 2.0.0).
+        settings_from : PathIntegrator, optional
+            Another integrator whose run-time settings this call adopts: the
+            settings it learned while integrating, as opposed to those it was
+            built with. With padaquad that is the batch size of its last call,
+            after any out-of-memory reduction; it replaces this integrator's
+            own in this call's integral (the ``track_loss`` integral, whose
+            points cost far less memory, keeps its own). A future integration method keeps whatever it
+            learns at run time in its state and adopts it here, so callers
+            need not know what it is. Ignored when ``settings_from`` has not
+            integrated yet. The TS region loss passes the stage's integrator.
         """
         if integrand_scales:
             self.update_integrand_scales(**integrand_scales)
@@ -434,7 +449,7 @@ class PathIntegrator:
             ``[N, 1]`` (already 2-D) — no unsqueeze. ``dE/dt = -(F·v).sum(-1)``
             reuses the forces/velocities already resolved for the loss."""
             loss, variables = evaluate_integrand_sum(
-                self._terms,
+                self.terms,
                 t,
                 path,
                 also_resolve=also_resolve,
@@ -524,6 +539,13 @@ class PathIntegrator:
                 parameters=params,
                 error_norm=self.norm,
                 take_gradient=take_gradient,  # see integrate_gradient branch above
+                # settings_from's batch size, which padaquad uses as given;
+                # after an out-of-memory error it still shrinks it in-call.
+                max_batch=(
+                    None
+                    if settings_from is None or settings_from._state is None
+                    else settings_from._state.max_batch
+                ),
                 **memory_options,
             )
         except BaseException:
@@ -584,7 +606,7 @@ class PathIntegrator:
             # The main pass integrated the gradient, not the loss, so run a
             # separate detached loss integral on its own solver (own tolerances).
             def fval(t):
-                loss, _ = evaluate_integrand_sum(self._terms, t, path)
+                loss, _ = evaluate_integrand_sum(self.terms, t, path)
                 return loss.reshape(t.shape[0], -1).detach()  # [N, 1], bare tensor
 
             # Warm start from this solver's own state. Its first call finds its

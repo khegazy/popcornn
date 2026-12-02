@@ -83,7 +83,8 @@ WEIGHTS = ("zero", "random")
 # (L - grid total variation) / L. Measured at most 3.9e-9 (muller_brown, zero
 # weights); the lower bound allows rounding (LJ13 +2.3e-15). Plan 01, Fact 1.
 GRID_TV_LIMITS = (-1e-12, 1e-8)
-# Pre-0.2.0 values from tests_ongoing/test_integrators.py, zero weights. They carry
+# Pre-0.2.0 values from tests_ongoing/test_integrators.py (removed after 0.6.0;
+# see the git history), zero weights. They carry
 # the old integrator's error, including the edge-gap blind spot (#104): measured
 # 3.8e-8, 1.9e-7 and below 1e-10 for L, and 1.2e-6 for the muller_brown gradient.
 LEGACY_LOSS_RTOL = 1e-6

@@ -34,7 +34,9 @@ TEST_SEED = 0
 # largest value. Used by test_potentials.py (pair potentials against a pair loop),
 # test_integrator_gradient.py (the sphere's exact pvre loss and gradient) and
 # test_ts_time_loss.py (the TS loss's gradient against autograd by hand; measured
-# worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30).
+# worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30)
+# and test_custom_integrands.py (a barrier TS loss against the TS search's barrier;
+# measured 0 in float64 and float32, CPU and A100, 2026-12-01).
 # Measured worst for the pair potentials, CPU and A100 (2026-11-14): float64
 # 1.7e-15, float32 1.4e-6. The float32 value assumes coordinates within a few
 # Angstrom of the origin.
@@ -180,8 +182,39 @@ def stage_metrics(log_path: Path, stage_idx: int) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py)
+# Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py,
+# test_custom_integrands.py)
 # ---------------------------------------------------------------------------
+
+CPU = torch.device("cpu")
+
+# One TS region window of each definition. delta_energy = 5 is about 4% of the
+# fresh Muller-Brown path's barrier and 1% of the converged path's.
+WINDOWS = {
+    "fixed": {"name": "fixed", "half_width": 0.02},
+    "samples": {"name": "samples", "n_samples": 3},
+    "energy": {"name": "energy", "delta_energy": 5.0},
+    "barrier_fraction": {"name": "barrier_fraction", "fraction": 0.5},
+}
+# The region integral's tolerances: popcornn's defaults, explicit.
+REGION_TOLERANCES = {"rtol": 1e-2, "atol": 0.0}
+
+
+def region_loss(
+    window: str = "fixed", names: list[str] | None = None, scales=None, **settings
+) -> dict:
+    """The ``optimizer_params`` key ``ts_region_loss`` for a region loss with
+    one of ``WINDOWS`` (F_mag by default); ``settings`` adds keys such as
+    ``kwargs``."""
+    loss = {
+        "names": names if names is not None else ["F_mag"],
+        "window": WINDOWS[window],
+        **REGION_TOLERANCES,
+        **settings,
+    }
+    if scales is not None:
+        loss["scales"] = scales
+    return {"ts_region_loss": loss}
 
 
 def ts_integrator(
@@ -214,15 +247,22 @@ def ts_integrator(
     )
 
 
-def ts_optimizer(path: BasePath, **kwargs) -> PathOptimizer:
-    """Adam on ``path`` with ``track_ts`` on; ``kwargs`` add or replace settings."""
+def ts_optimizer(
+    path: BasePath, integrator: PathIntegrator | None = None, **kwargs
+) -> PathOptimizer:
+    """Adam on ``path`` with ``track_ts`` on; ``kwargs`` add or replace settings.
+
+    ``integrator`` defaults to ``ts_integrator(path.device, True)``, for tests
+    that only build the optimizer.
+    """
+    if integrator is None:
+        integrator = ts_integrator(path.device, True)
     return PathOptimizer(
         **{
             "path": path,
+            "integrator": integrator,
             "optimizer": {"name": "adam", "lr": 1e-3},
             "track_ts": True,
-            "device": path.device,
-            "dtype": torch.float64,
             **kwargs,
         }
     )
@@ -245,8 +285,8 @@ def step_without_update(
 
     Returns the step's losses and the flat ``param.grad`` it left.
     """
-    losses = ts_optimizer(path, **optimizer_kwargs).optimization_step(
-        path, integrator, update_path=False
+    losses = ts_optimizer(path, integrator, **optimizer_kwargs).optimization_step(
+        path, update_path=False
     )
     return losses, flat_grad(path)
 

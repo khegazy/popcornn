@@ -74,7 +74,7 @@ and `task_name`; NewtonNet needs a `model_path`).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `path_integrand_names` | `str` or list | `None` | Per-point integrand (or list of them). Options: `geodesic`, `pvre`, `pvre_squared`, `pvre_huber`, `pvre_pseudo_huber`, `pvre_mag`, `vre`, `vre_error`, `E`, `E_mean`, `F_mag`. See [Loss functions](loss-functions.md). |
+| `path_integrand_names` | `str` or list | `None` | Per-point integrand (or list of them). Options: `geodesic`, `pvre`, `pvre_squared`, `pvre_huber`, `pvre_pseudo_huber`, `pvre_mag`, `vre`, `vre_error`, `E`, `E_mean`, `F_mag`, or a name added with `register_integrand`. See [Loss functions](loss-functions.md) and [Custom integrands](custom-integrands.md). |
 | `path_integrand_scales` | float or list | `1.0` | Per-term weighting when `path_integrand_names` is a list. |
 | `path_integrand_kwargs` | `dict` | `{}` | Per-term constructor kwargs, e.g. `{pvre_pseudo_huber: {delta: 0.05}}`. |
 | `method` | `str` | `"gk7"` | Adaptive Gauss–Kronrod rule. `gk7` is 7-point, the popcornn default. |
@@ -98,13 +98,8 @@ and `task_name`; NewtonNet needs a `model_path`).
 | `threshold` | `float` or `None` | `None` | `|g|_2` convergence trigger. `None` disables the trigger and runs the full `num_optimizer_iterations`. See [Convergence](convergence.md) for the derivation. |
 | `patience` | `int` | `1` | Number of consecutive iterations the trigger must hold before the stage exits. |
 | `path_integrand_schedulers` | `dict` | `None` | Schedulers on `path_integrand_scales`. Useful for ramping a geodesic term down as a pVRE term ramps up. See [Advanced](advanced.md). |
-| `ts_time_loss_names` | `str` or list | `None` | Integrands evaluated at the predicted transition-state time each iteration, for example `F_mag` or `E`: the TS loss. Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
-| `ts_time_loss_scales` | `float` or list | all `1.0` | Constant weights of `ts_time_loss_names`. |
-| `ts_region_loss_names` | `str` or list | `None` | Integrands integrated over a window around the predicted transition-state time each iteration, for example `E` or `F_mag`: the TS region loss. Needs `ts_region_loss_window`, and `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#ts-region-loss). |
-| `ts_region_loss_scales` | `float` or list | all `1.0` | Constant weights of `ts_region_loss_names`. |
-| `ts_region_loss_window` | `dict` | required with `ts_region_loss_names` | The window: `{name: fixed, half_width: h}`, `{name: samples, n_samples: k}`, `{name: energy, delta_energy: dE}` or `{name: barrier_fraction, fraction: a}`. See [Advanced](advanced.md#ts-region-loss). |
-| `ts_region_loss_rtol` | `float` | `0.01` | `rtol` of the region integral. |
-| `ts_region_loss_atol` | `float` | `0.0` | `atol` of the region integral. |
+| `ts_time_loss` | `dict` or `None` | `None` | The TS loss: integrands evaluated at the predicted transition-state time each iteration. Keys: `names` (required; a name or list, for example `F_mag` or `E`, built-in or [registered](custom-integrands.md)), `scales` (constant weights, default all `1.0`) and `kwargs` (constructor arguments per name). Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
+| `ts_region_loss` | `dict` or `None` | `None` | The TS region loss: integrands integrated over a window around the predicted transition-state time each iteration. Keys: `names` (required, as for `ts_time_loss`), `window` (required: `{name: fixed, half_width: h}`, `{name: samples, n_samples: k}`, `{name: energy, delta_energy: dE}` or `{name: barrier_fraction, fraction: a}`), `scales` (default all `1.0`), `kwargs`, `rtol` (default `0.01`) and `atol` (default `0.0`) of the region integral. Needs `track_ts` on in the stage, else `ValueError`. Never used for the convergence check. See [Advanced](advanced.md#ts-region-loss). |
 
 #### Scheduler dict
 

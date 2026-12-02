@@ -1,28 +1,52 @@
 """Path integrand classes and helpers.
 
-One ``PathIntegrand`` ABC plus nine concrete subclasses that each compute a
-per-time integrand value from a dict of cached path quantities. Free
-functions own variable resolution (``resolve_variables``), term construction
-(``build_integrand_terms``), and the weighted-sum loop
-(``evaluate_integrand_sum``) so that integrand classes themselves stay pure
-and never reach into the path object.
+One ``PathIntegrand`` ABC plus the built-in subclasses that each compute a
+per-time integrand value from a dict of path quantities (the variables of
+``INTEGRAND_VARIABLES``). Free functions own registration of user-defined
+integrands (``register_integrand``), variable resolution
+(``resolve_variables``), term construction (``build_integrand_terms``), and
+the weighted-sum loop (``evaluate_integrand_sum``) so that integrand classes
+themselves stay pure and never reach into the path object. The docs page
+"Custom integrands" explains how to write one.
 """
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 import torch
 
+logger = logging.getLogger(__name__)
+
+# The path quantities an integrand can read, each of shape [N, ...] for N
+# times: time [N, 1], positions, velocities and forces [N, D], energies
+# [N, 1], energies_decomposed [N, K], forces_decomposed [N, K, D].
+# resolve_variables returns exactly these keys. The TS loss adds
+# reactant_energy and product_energy (see popcornn.optimization.ts_losses).
+INTEGRAND_VARIABLES = (
+    "time",
+    "positions",
+    "velocities",
+    "energies",
+    "energies_decomposed",
+    "forces",
+    "forces_decomposed",
+)
+
 
 class PathIntegrand(ABC):
     """One per-point integrand value.
 
-    Subclasses declare the cache keys they consume in ``requires`` and
-    implement ``evaluate(variables)``. Variable resolution is the harness's
-    job (``resolve_variables``); integrands never touch the path.
+    Subclasses declare the variables they read in ``requires`` (names from
+    ``INTEGRAND_VARIABLES``, plus ``reactant_energy`` and ``product_energy``
+    in the TS loss) and implement ``evaluate(variables)``, which receives
+    only those variables and returns shape ``[N, 1]``, each row depending
+    only on its own time. Variable resolution is the harness's job
+    (``resolve_variables``); integrands never touch the path. Constructor
+    arguments come from ``path_integrand_kwargs`` or a TS loss's ``kwargs``.
     """
 
     requires: tuple[str, ...] = ()
@@ -226,6 +250,54 @@ PATH_INTEGRANDS: dict[str, type[PathIntegrand]] = {
     "E_mean": EnergyMean,
     "F_mag": ForceMagnitude,
 }
+# The names above, which register_integrand never replaces.
+BUILTIN_INTEGRANDS = frozenset(PATH_INTEGRANDS)
+
+
+def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
+    """Make a user-defined integrand usable by name.
+
+    After registration, ``name`` works in ``path_integrand_names`` and in the
+    ``names`` of the ``ts_time_loss`` and ``ts_region_loss`` settings. Call
+    it before ``Popcornn.optimize_path``. Registering a user name again
+    replaces the earlier class and logs a warning, so rerunning a notebook
+    cell works.
+
+    Parameters
+    ----------
+    name : str
+        The integrand's name. It cannot be a built-in name.
+    integrand_class : type
+        A subclass of ``PathIntegrand``.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str, or ``integrand_class`` is not a subclass of
+        ``PathIntegrand``.
+    ValueError
+        If ``name`` is a built-in integrand's name.
+    """
+    if not isinstance(name, str):
+        raise TypeError(f"register_integrand: name must be a str; got {name!r}.")
+    if not (
+        isinstance(integrand_class, type) and issubclass(integrand_class, PathIntegrand)
+    ):
+        raise TypeError(
+            "register_integrand: integrand_class must be a subclass of "
+            f"PathIntegrand; got {integrand_class!r}."
+        )
+    if name in BUILTIN_INTEGRANDS:
+        raise ValueError(
+            f"register_integrand: {name!r} is a built-in integrand's name; "
+            "choose another name."
+        )
+    if name in PATH_INTEGRANDS:
+        logger.warning(
+            f"register_integrand: {name!r} named {PATH_INTEGRANDS[name].__name__}; "
+            f"it now names {integrand_class.__name__}."
+        )
+    PATH_INTEGRANDS[name] = integrand_class
 
 
 @dataclass
@@ -237,13 +309,16 @@ class IntegrandTerm:
     scale: float
 
 
-def build_integrand_terms(names, scales=None, kwargs=None) -> list[IntegrandTerm]:
+def build_integrand_terms(
+    names, scales=None, kwargs=None, extra_variables=()
+) -> list[IntegrandTerm]:
     """Look ``names`` up in ``PATH_INTEGRANDS``, instantiate, pair with scales.
 
     Parameters
     ----------
     names : str or list[str]
-        Registry keys.
+        Registry keys: built-in names, or names added with
+        ``register_integrand``.
     scales : float, list[float], torch.Tensor, or None
         Per-term weights; defaults to all ones.
     kwargs : dict[str, dict] or None
@@ -252,12 +327,17 @@ def build_integrand_terms(names, scales=None, kwargs=None) -> list[IntegrandTerm
         unparameterized integrand wants. Only the integrands that take
         ``__init__`` arguments (e.g. ``pvre_huber``'s ``delta``) need an
         entry here; all other names ignore ``kwargs`` even when present.
+    extra_variables : tuple of str, default ()
+        Variables the caller provides beyond ``INTEGRAND_VARIABLES`` (the TS
+        loss's ``reactant_energy`` and ``product_energy``).
 
     Raises
     ------
     ValueError
-        On unknown names, duplicate names, scale-length mismatch, or
-        ``kwargs`` keys that don't appear in ``names``.
+        On unknown names, duplicate names, scale-length mismatch, ``kwargs``
+        keys that don't appear in ``names``, an integrand whose ``requires``
+        is a string instead of a tuple of names, or an integrand that requires
+        a variable outside ``INTEGRAND_VARIABLES`` and ``extra_variables``.
     """
     if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
         raise ValueError("Must supply at least one integrand name.")
@@ -282,10 +362,11 @@ def build_integrand_terms(names, scales=None, kwargs=None) -> list[IntegrandTerm
     stray = set(kwargs) - set(names)
     if stray:
         raise ValueError(
-            f"path_integrand_kwargs has keys not in names: {sorted(stray)}; "
+            f"The integrand kwargs have keys not in names: {sorted(stray)}; "
             f"names = {names}."
         )
 
+    available = (*INTEGRAND_VARIABLES, *extra_variables)
     seen: set[str] = set()
     terms: list[IntegrandTerm] = []
     for name, scale in zip(names, scales, strict=True):
@@ -296,17 +377,27 @@ def build_integrand_terms(names, scales=None, kwargs=None) -> list[IntegrandTerm
         if name in seen:
             raise ValueError(f"Cannot use the same integrand twice: {name!r}.")
         seen.add(name)
-        terms.append(
-            IntegrandTerm(
-                name=name,
-                integrand=PATH_INTEGRANDS[name](**kwargs.get(name, {})),
-                scale=float(scale),
+        integrand = PATH_INTEGRANDS[name](**kwargs.get(name, {}))
+        # Check the instance's requires, which its constructor may set: it is
+        # the one evaluate_integrand_sum reads. A common slip,
+        # requires = ("positions"), is a string, not a tuple.
+        if isinstance(integrand.requires, str):
+            raise ValueError(
+                f"Integrand {name!r}: requires must be a tuple of variable names, "
+                f"such as ({integrand.requires!r},); got a string."
             )
-        )
+        for variable in integrand.requires:
+            if variable not in available:
+                raise ValueError(
+                    f"Integrand {name!r} requires {variable!r}, which is not "
+                    f"available here. The variables available here are "
+                    f"{list(available)}; the docs page 'Custom integrands' "
+                    "says where each variable is available."
+                )
+        terms.append(IntegrandTerm(name=name, integrand=integrand, scale=float(scale)))
     return terms
 
 
-# TODO: Remove this function and move its logic into the integrator class, which is the only caller.
 def resolve_variables(
     eval_time,
     path,
@@ -322,12 +413,24 @@ def resolve_variables(
 ):
     """Return the cached path quantities the caller's integrands need.
 
-    Reuses prior values when ``time`` matches ``eval_time``; otherwise
-    re-walks the path once. Quantities not asked for are still threaded
-    through if already available.
+    Reuses prior values when ``time`` matches ``eval_time``; otherwise drops
+    them all and re-walks the path once at ``eval_time``. Quantities not
+    asked for are still threaded through if they are cached at ``eval_time``.
     """
     requires = set(requires)
 
+    time_match = (
+        time is not None
+        and time.shape == eval_time.shape
+        and torch.allclose(time, eval_time, atol=1e-10)
+    )
+    if not time_match:
+        # Values cached at other times are stale: every variable comes from
+        # the path at eval_time.
+        positions = velocities = energies = None
+        energies_decomposed = forces = forces_decomposed = None
+
+    needs_positions = "positions" in requires and positions is None
     needs_velocities = "velocities" in requires
     needs_energies = "energies" in requires and energies is None
     needs_energies_dec = (
@@ -339,13 +442,7 @@ def resolve_variables(
     missing_any_energy = needs_energies or needs_energies_dec
     missing_any_force = needs_forces or needs_forces_dec
 
-    time_match = (
-        time is not None
-        and time.shape == eval_time.shape
-        and torch.allclose(time, eval_time, atol=1e-10)
-    )
-
-    if not time_match or missing_any_energy or missing_any_force:
+    if not time_match or needs_positions or missing_any_energy or missing_any_force:
         path_output = path(
             eval_time,
             return_velocities=needs_velocities,
@@ -355,6 +452,7 @@ def resolve_variables(
             return_forces_decomposed=needs_forces_dec,
         )
         time = eval_time
+        positions = path_output.positions
         if path_output.velocities is not None:
             velocities = path_output.velocities
         if path_output.energies is not None:
@@ -379,7 +477,8 @@ def resolve_variables(
     }
 
 
-# TODO: Remove this function and move its logic into the integrator class, which is the only caller. A sum of integrands should have its own class that handles this logic internally.
+# TODO: A sum of integrands could have its own class that handles this logic
+# internally. Its callers are PathIntegrator and the TS loss.
 def evaluate_integrand_sum(
     terms,
     eval_time,
@@ -387,8 +486,12 @@ def evaluate_integrand_sum(
     *,
     cache=None,
     also_resolve=(),
+    extra_variables=None,
 ):
     """Resolve variables once, then return ``Σ scale_i · integrand_i(variables)``.
+
+    Each term's ``evaluate`` receives only the variables in its ``requires``,
+    so reading an undeclared variable raises ``KeyError``.
 
     Parameters
     ----------
@@ -397,6 +500,9 @@ def evaluate_integrand_sum(
         by the terms. Used by ``PathIntegrator`` to capture
         ``('energies', 'forces')`` for transition-state finding even when
         the active integrand only requires forces.
+    extra_variables : dict, optional
+        Variables beyond ``INTEGRAND_VARIABLES``, added to the resolved ones
+        (the TS loss's ``reactant_energy`` and ``product_energy``).
 
     Returns
     -------
@@ -404,11 +510,29 @@ def evaluate_integrand_sum(
         ``loss`` is the weighted integrand sum. ``variables`` is the
         resolved cache, suitable for re-passing as ``cache=`` on the next
         call to skip path re-evaluation when ``eval_time`` matches.
+
+    Raises
+    ------
+    ValueError
+        If a term's output is not of shape ``[N, 1]``, with
+        ``N = eval_time.shape[0]``.
     """
     requires = {r for term in terms for r in term.integrand.requires}
     requires |= set(also_resolve)
     variables = resolve_variables(eval_time, path, requires, **(cache or {}))
+    variables.update(extra_variables or {})
 
-    total = sum(term.scale * term.integrand.evaluate(variables) for term in terms)
+    expected = (eval_time.shape[0], 1)
+    total = 0
+    for term in terms:
+        value = term.integrand.evaluate(
+            {name: variables[name] for name in term.integrand.requires}
+        )
+        if tuple(value.shape) != expected:
+            raise ValueError(
+                f"Integrand {term.name!r} returned shape {tuple(value.shape)}; "
+                f"integrands must return shape {expected} here, one value per time."
+            )
+        total = total + term.scale * value
 
     return total, variables
