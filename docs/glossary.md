@@ -220,9 +220,14 @@ weights them with `path_integrand_scales`.
 
 ## Minimum-energy path (MEP) {#mep}
 
-The path between reactant and product on which the force has no component
-perpendicular to the path; it passes over the lowest saddle point that
-connects them. See [Concepts](concepts.md).
+A steepest-descent path: from a first-order [saddle point](#saddle-point),
+it follows the force downhill to a minimum on each side, so the force has
+no component perpendicular to it. The same reactant and product can be
+joined by several MEPs through different saddle points, so an MEP need not
+go over the lowest saddle; the reaction of interest is usually the route
+with the lowest barrier. Popcornn's `pvre` path is not an MEP (see
+[pVRE](#pvre)); an intrinsic reaction coordinate (IRC) calculation from
+the refined TS gives one. See [Concepts](concepts.md).
 
 ## Minimum-image convention {#minimum-image-convention}
 
@@ -316,9 +321,13 @@ structures; first-order saddle points are transition states. See
 The *projected variational reaction energy* integrand, $|v \cdot F|$, where
 $v = dx/dt$ is the path's [velocity](#velocity) and $F$ the force. Since
 $v \cdot F = -dE/dt$, its integral is the sum of all climbs and descents
-in energy along the path, which is smallest for the path over the lowest
-barrier. The *variational reaction energy* (VRE) integrand is
-$\lVert F \rVert \lVert v \rVert$; minimizing its integral gives the
+in energy along the path. For every path that rises steadily to its
+highest point and falls steadily after it, the integral is
+$2E_\text{TS} - E_\text{reactant} - E_\text{product}$, so it is smallest
+for paths over the lowest saddle but does not choose among them: the
+converged path is determined only near the TS and is not an
+[MEP](#mep). The *variational reaction energy* (VRE) integrand is
+$\lVert F \rVert \lVert v \rVert$; minimizing its integral gives an
 [MEP](#mep). VRE is due to Crehuet and Bofill, 2005, *J. Chem. Phys.* 122,
 234105, [doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521), and
 pVRE to Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,

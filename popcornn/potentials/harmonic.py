@@ -20,7 +20,10 @@ class HarmonicPotential(BasePotential):
     $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``, and
     $s(u) = 1 / (1 + e^{-u})$ is the logistic sigmoid, which goes from 1 well
     inside ``r_max`` to 0 well outside it. The spring has no force constant,
-    so the energy is the squared distance in Å², read as eV. Distances are
+    so the energy is the squared distance in Å², read as eV. Every pair
+    within about ``r_max`` gets a spring, bonded or not, so this is a test
+    surface for checking popcornn's machinery, not a model of any
+    chemistry. Distances are
     plain Cartesian distances, with no periodic copies. With periodic
     images, the positions it receives are wrapped into the cell, so the
     energy jumps when an atom crosses a cell face; see

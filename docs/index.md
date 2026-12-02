@@ -26,14 +26,37 @@ The method is described in Hegazy et al., 2026,
   UMA, ...), which are fast enough to evaluate the many structures along a
   path.
 
+Popcornn's default loss, `pvre`, is built from the forces along the path,
+and each iteration differentiates it with respect to the path's
+parameters, so each iteration differentiates the forces themselves: it
+needs second derivatives of the energy, where the nudged elastic band
+(NEB) and the growing string method need only the forces (Hegazy et al.,
+2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, the
+paragraph after Eq. 5). Two consequences:
+
+- The potential must be a PyTorch model whose forces can themselves be
+  differentiated, which is why popcornn runs on machine-learned
+  potentials and not on a quantum-chemistry code.
+- An iteration costs more time and memory than evaluating energies and
+  forces at the same points; see [Memory & OOM](memory-and-oom.md).
+
 ## What popcornn is *not*
 
-Popcornn targets the transition state directly, so the converged path is
-a **good guess** at the minimum-energy path, not a guaranteed one, and the
-reported transition state is not a converged saddle point. For
-quantitative results, refine the popcornn transition state with a
-saddle-point optimizer (for example [Sella](https://github.com/zadorlab/sella))
-and check it with intrinsic reaction coordinate calculations.
+Popcornn targets the transition state directly; the converged path is
+**not a minimum-energy path** (MEP). The `pvre` loss of the examples has
+the same value, $2E_\text{TS} - E_\text{reactant} - E_\text{product}$,
+for every path that rises steadily to its highest point and falls
+steadily after it (Hegazy et al., 2026, Eq. 4), so away from the
+transition state the path's shape is not determined by the loss; the
+paper describes pVRE as "insensitive to structures along the rest of the
+path" (Sec. 2.1). Do not read intermediates or a reaction coordinate off
+the path. The reported transition state is not a converged saddle point
+either. For quantitative results, refine it with a saddle-point optimizer
+(for example [Sella](https://github.com/zadorlab/sella)) and run intrinsic
+reaction coordinate (IRC) calculations from the refined saddle point.
+The IRC gives the MEP through that saddle point (in mass-weighted
+coordinates) and checks that it connects your reactant and product; the
+paper recommends this route to the MEP (Sec. 1).
 
 ## How to read these docs
 
@@ -42,7 +65,9 @@ If you have never used popcornn:
 1. [Getting started](getting-started.md): install it and run your first
    reaction.
 2. [Concepts](concepts.md): reaction paths, transition states and how
-   popcornn finds them. Skip it if you know NEB-type methods.
+   popcornn finds them. If you know NEB-type methods, read at least
+   [What loss?](concepts.md#what-loss), which says what the converged
+   path is.
 3. [Input structures](structures.md): how to prepare the reactant,
    product and intermediate structures, and what popcornn returns.
 4. [Configuration reference](configuration.md): every key of a config.

@@ -280,9 +280,10 @@ path_params:
   depth: 2
 ```
 
-**Changing `width` changes the convergence threshold**, by about
-$\sqrt{W/128}$: `width: 64` needs `threshold: 0.07` instead of 0.1. See
-[Changing the path network](convergence.md#changing-the-path-network).
+**Changing `width` changes the convergence threshold**, as any other
+change to the network does: `width: 64` needs `threshold: 0.07` instead
+of 0.1. See [Changing the path network](convergence.md#changing-the-path-network),
+which shows how to compute it for your settings.
 
 ## 5. CPU offload
 

@@ -17,7 +17,11 @@ class MacePotential(BasePotential):
     neighborhood (higher-order equivariant message passing). This wrapper
     loads a whole MACE model saved with ``torch.save``, builds the neighbor
     graph within the model's cutoff ``r_max`` for every configuration, and
-    computes the forces by autograd through the energy. The cell is passed
+    computes the forces by autograd through the energy. The graph keeps at
+    most 32 neighbors per atom (the default ``max_num_neighbors`` of
+    ``torch_geometric``'s ``radius_graph``), so for an atom with more than
+    32 others within ``r_max`` the energy and forces are not the model's;
+    see [checking the neighbor caps][checking-the-neighbor-caps]. The cell is passed
     to the model, but the neighbor graph, built here, has no periodic
     copies, so the wrapper applies to molecules and clusters only, even with
     a MACE-MP model trained on periodic materials. With periodic images the positions it
@@ -105,7 +109,8 @@ class MacePotential(BasePotential):
     def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into one batched graph of ``N`` structures in MACE's input format.
 
-        Edges join atoms closer than the model's ``r_max``; the periodic
+        Edges join atoms closer than the model's ``r_max``, at most 32 per
+        atom (``radius_graph``'s default ``max_num_neighbors``); the periodic
         shifts are all zero, so periodic images are not considered.
         """
         n_atoms = self.n_atoms

@@ -312,7 +312,8 @@ path_integrand_schedulers:
 
 A built-in name (`anneal`, or a torch class) cannot be registered;
 registering one of your names again replaces it and logs a warning.
-Register before `Popcornn.optimize_path`.
+Register before `Popcornn.optimize_path` (or, if you build a
+`PathIntegrator` or `PathOptimizer` yourself, before building it).
 
 ## Integration envelope
 
@@ -345,6 +346,11 @@ The built-in envelope functions:
 | `poly` | $s^p$ | `order` $p > 0$, default 1 |
 | `gauss` | $\exp(-16 (1 - s)^2/\sigma) - (1 - s)\exp(-16/\sigma)$ | `variance` $\sigma > 0$, required |
 | `sine_gauss` | the product of `sine` and `gauss` | `variance`, required |
+
+Despite its name, `variance` is a width parameter, not the variance of
+the Gaussian: $\exp(-16(1-s)^2/\sigma) = \exp\!\big(-(1-s)^2 / (2 \cdot \sigma/32)\big)$,
+so the Gaussian's variance in $s$ is $\sigma/32$ (standard deviation
+$\sqrt{\sigma/32}$), and $\sigma/128$ in $t$ for an integral from 0 to 1.
 
 `sine` is smooth at $t_m$. `poly` has a corner there (and `gauss` a tiny
 one, of size $e^{-16/\sigma}$), which costs the adaptive quadrature
@@ -678,12 +684,14 @@ has no TS; the `loss` field
 is non-null only when `track_loss=True` was passed. `ts_loss` and
 `ts_grad_norm` (the TS loss's value and the norm of its gradient; the
 `ts_loss` and `ts_grad` table columns) are null when the stage has no
-TS loss or the path has no TS, and `ts_loss_skips` counts the
+TS loss, when all its weights are 0 at that iteration (for example before
+a scheduled weight ramps up), or when the path has no TS, and `ts_loss_skips` counts the
 iterations of the stage so far on which the TS losses were skipped.
 `tsr_loss`, `tsr_grad_norm`, `tsr_t_i` and `tsr_t_f` (the TS region
 loss's value, the norm of its gradient, and its window; the `tsr_*`
-table columns) are null when the stage has no TS region loss or the
-path has no TS, and `tsr_loss` also when `track_loss` is off.
+table columns) are null in the same cases for the TS region loss (none
+set, all its weights 0 at that iteration, or no TS), and `tsr_loss` also
+when `track_loss` is off.
 
 At the end of each stage with `track_ts` on, after the last iteration,
 popcornn integrates the path once more (with the loss, whatever

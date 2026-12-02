@@ -16,14 +16,23 @@ class Schwefel(BasePotential):
     $$E(x) = \sum_{i=1}^{D} E_i, \qquad
     E_i = 418.9829\,D - x_i \sin\sqrt{|x_i|}.$$
 
-    Note that the constant $418.9829\,D$ is added in every one of the $D$
-    terms. The many local minima make it a stress test for path optimization.
-    Coordinates and energies are unitless. It is selected with
+    The usual form adds the constant $418.9829\,D$ once, so that the global
+    minimum is near 0 (Schwefel 26 in A. Gavana's global optimization
+    benchmarks, see References); here it is added in every one of the $D$
+    terms, which shifts every energy by the same constant and changes no
+    force or barrier. The many local minima make it a stress test for path
+    optimization. Coordinates and energies are unitless. It is selected with
     ``name: schwefel`` and takes no arguments besides ``images``, ``device``
     and ``dtype``. Because the energy is a sum of terms, it also returns the
     decomposed energies and forces (``K = D``), so it can be used with
     integrands that need them. Forces come from autograd, so the positions
     passed to ``forward`` must require gradients.
+
+    References
+    ----------
+    A. Gavana, "Global Optimization Benchmarks", N-D test functions S,
+    function Schwefel 26,
+    [infinity77.net](http://infinity77.net/global_optimization/test_functions_nd_S.html).
     """
 
     def __init__(self, **kwargs) -> None:

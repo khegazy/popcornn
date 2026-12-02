@@ -188,9 +188,12 @@ class MLPpath(BasePath):
             with respect to the network's parameters, over the coordinates of
             the free atoms) close to 1 for a newly initialized network,
             whatever the system; the recipe for the
-            convergence threshold assumes this value. Change it only together
-            with the threshold; see
-            [why width=128][sigma_min-calibration-why-width128].
+            convergence threshold assumes this value. The calibration holds
+            only for ``depth=2``, ``activation="gelu"`` and ``kappa=1``:
+            changing any of these four settings changes that singular value
+            (to 0.46 with ``depth=3``, for example), so recompute it and
+            rederive the threshold; see
+            [settings other than the defaults][sigma-min-other-settings].
         depth : int, default 2
             Number of linear layers. The default, 2, is one hidden layer:
             ``Linear(1, width)``, the activation, ``Linear(width, D)``.
@@ -205,7 +208,8 @@ class MLPpath(BasePath):
             other than 1 narrows its transition region by a factor ``1/kappa``. In the developers'
             tests, ``kappa = 10`` with GELU helped on reactions where the
             default stalled, and ``kappa`` of 100 or more made the
-            optimization unstable. For ``"softmax"`` it is the factor
+            optimization unstable. Any value other than 1 changes the
+            calibration of the convergence threshold (see ``width``). For ``"softmax"`` it is the factor
             $\kappa$ in the formula above: 1 gives nearly uniform weights,
             about 10 or more gives each hidden unit its own range of ``t``.
         base : BasePath or None, default None

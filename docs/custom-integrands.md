@@ -149,7 +149,9 @@ variables, because each one is already available:
 ## Registering and using it
 
 Call `register_integrand(name, cls)` before `Popcornn.optimize_path`, in
-the same Python process. The name then works in all three places, with
+the same Python process (or, if you build a `PathIntegrator` or
+`PathOptimizer` yourself, before building it, since names are looked up
+then). The name then works in all three places, with
 constructor arguments under `path_integrand_kwargs` (the path integral) or
 `kwargs` (the TS losses):
 

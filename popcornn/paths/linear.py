@@ -10,11 +10,10 @@ class LinearPath(BasePath):
 
     Here $x_0$ is the reactant, $x_1$ the product and ``t`` the path
     parameter. The path has no trainable parameters, so it cannot be
-    optimized, and it ignores intermediate images; giving it intermediate
-    images, or optimizing it, fails because the optimizer gets an empty
-    parameter list. It serves as the base that the neural-network paths add
-    their learned correction to, and as a reference for evaluating the
-    straight-line path on a potential. It is selected with ``name: linear``.
+    optimized: giving it intermediate images, or optimizing it, fails
+    because the optimizer gets an empty parameter list. It serves as the
+    base that the neural-network paths add their learned correction to, and
+    as a reference for evaluating the straight-line path on a potential. It is selected with ``name: linear``.
     See [linear][linear].
     """
 

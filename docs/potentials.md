@@ -34,13 +34,13 @@ and use Å and eV, except `repel`, whose energy is unitless.
 | `name` | What it is |
 | --- | --- |
 | `muller_brown` | The two-dimensional Müller–Brown surface: three minima connected by two saddle points, with a curved minimum-energy path. The classic benchmark for reaction-path methods (Müller and Brown, 1979, [doi:10.1007/BF00547608](https://doi.org/10.1007/BF00547608)). |
-| `wolfe_schlegel` | A two-dimensional quartic surface of the Wolfe–Quapp type, $E = 10\,(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.2x + 0.1y)$, with three minima and three saddle points, so a path can cross different saddles. |
-| `schwefel` | The Schwefel function, a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. |
+| `wolfe_schlegel` | A two-dimensional quartic surface of the Wolfe–Quapp type, $E = 10\,(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.2x + 0.1y)$, with three minima and three saddle points, so a path can cross different saddles. The term $0.2x$ differs from the published surface, whose coefficient the developers give as 0.3 (Quapp, 2005, [doi:10.1063/1.1885467](https://doi.org/10.1063/1.1885467); not rechecked against the paper); with 0.3 the stationary points move by about 0.03. |
+| `schwefel` | The Schwefel function, a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. Its usual form adds the constant $418.9829\,D$ once (Schwefel 26 in A. Gavana's [global optimization benchmarks](http://infinity77.net/global_optimization/test_functions_nd_S.html)); popcornn adds it in every one of the $D$ terms, which shifts every energy by the same constant and changes no force or barrier. |
 | `sphere` | A quadratic bowl, $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
 | `constant` | Meant to be a flat surface of energy `scale` (default 1.0) with zero force. **It does not work:** its `forward` raises `AttributeError` (see [the `constant` potential](#constant)). |
 | `lennard_jones` | The 12-6 Lennard-Jones pair potential, with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell each pair is counted once, which is exact only with a small enough `cutoff` (see [what the potentials do with the cell](structures.md#potentials-and-the-cell)). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
-| `morse` | A Morse potential between every pair of atoms, with a well depth of 1 eV at the sum of their covalent radii. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
-| `harmonic` | A harmonic spring between every pair of atoms, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
+| `morse` | A test surface for checking the machinery, not a model of any chemistry: a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
+| `harmonic` | A test surface, like `morse`: a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
 | `repel` | A soft repulsion between every pair of atoms, the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see [below](#why-a-separate-repel-pre-step). |
 
 The pair potentials and `schwefel` also return their energy and force split
@@ -150,9 +150,21 @@ The model is converted to the run's `dtype`, `float32` by default; if your
 model was trained or is usually run in `float64`, set `dtype: float64` in
 `initialization_params`. The wrapper passes no total charge or spin to the
 model, so use a model trained for the charge and spin state of your
-system; MACE-OFF, for example, covers neutral organic molecules. The
-neighbor list uses the model's own cutoff, `r_max`. Forces are the
-negative gradient of the energy, computed by [autograd](glossary.md#autograd).
+system; MACE-OFF, for example, covers neutral organic molecules. Forces
+are the negative gradient of the energy, computed by
+[autograd](glossary.md#autograd).
+
+!!! warning "At most 32 neighbors per atom"
+    The neighbor list joins atoms closer than the model's cutoff, `r_max`,
+    but the wrapper calls `torch_geometric`'s `radius_graph` without
+    `max_num_neighbors`, whose default is 32. An atom with more than 32
+    other atoms within `r_max` therefore loses some of its neighbors, and
+    the energy and forces are then not the model's. Which neighbors are
+    dropped is up to `radius_graph`, whose documentation warns that its CPU
+    version "is biased towards certain quadrants". Small molecules are
+    safe: no atom of the 13-atom `gg3.xyz`, or of C₆₀, has more than 32
+    others within 5 Å. Larger or more compact molecules can exceed the cap
+    (see [checking the neighbor caps](#checking-the-neighbor-caps)).
 
 ### `orb`
 
@@ -161,7 +173,39 @@ negative gradient of the energy, computed by [autograd](glossary.md#autograd).
 | `model_path` | required | An Orb model saved whole with `torch.save`. |
 | `use_autograd` | `false` | Leave it `false`. With `true`, the wrapper returns no forces, and every force-based loss fails with `ValueError`. |
 
-Each atom is joined to at most 20 neighbors within 10 Å.
+!!! warning "At most 20 neighbors per atom"
+    The wrapper joins each atom to at most 20 other atoms within 10 Å
+    (`radius_graph` with `max_num_neighbors=20`). An atom with more than 20
+    others within 10 Å loses some of its neighbors, and the energy and
+    forces are then not the model's. Any molecule of more than 21 atoms
+    whose atoms all lie within 10 Å of one another exceeds the cap; in
+    C₆₀, for example, every atom has 59 others within 10 Å. Check your
+    molecule as described [below](#checking-the-neighbor-caps).
+
+The wrapper calls the model's `predict` method and reads its
+`graph_pred` (energies) and `node_pred` (forces) outputs. The current
+orb-models README shows `predict` returning `energy` and `forces`
+instead, so recent Orb models may fail in this wrapper; the developers
+have not tested it with them.
+
+#### Checking the neighbor caps {#checking-the-neighbor-caps}
+
+This prints, for each image, the largest number of other atoms within a
+distance `r` of any one atom. Compare it with 32 for `mace`, with `r` set
+to the model's `r_max` (the attribute `r_max` of the loaded model), and
+with 20 for `orb`, with `r = 10.0`:
+
+```python
+from ase.io import read
+
+r = 10.0
+for atoms in read("my_reaction.xyz", index=":"):
+    d = atoms.get_all_distances()
+    print((d < r).sum(axis=1).max() - 1)  # most atoms within r of one atom
+```
+
+The structures along the path can be more compact than the images, so
+leave a margin.
 
 With `use_autograd: false`, the forces are the model's direct prediction,
 not the negative gradient of its energy, so they need not be exactly
@@ -169,7 +213,18 @@ consistent with the energy. The force-based losses, such as `pvre`, and
 the TS search, which finds energy peaks from the slope
 $dE/dt = -\mathbf{F} \cdot \mathbf{v}$ computed from these forces, use them as
 if they were; the peak they locate can therefore differ slightly from the
-maximum of the predicted energy along the path.
+maximum of the predicted energy along the path. The force-based losses
+also differentiate these forces with respect to the positions (see
+[Adding your own potential](#adding-your-own-potential)); the developers
+have not checked that Orb's predicted forces support this.
+
+**Getting a model file.** Orb's pretrained models are built by functions
+of `orb_models.forcefield.pretrained`, for example
+`pretrained.orb_v3_conservative_inf_omat(...)`, which return the model
+and an ASE adapter (per the orb-models README). Popcornn needs the model
+saved whole with `torch.save(model, path)`; it loads that file with
+`torch.load` and calls its `predict` method as described above. This
+route has not been tested by the developers.
 
 ### `newtonnet`
 
@@ -193,6 +248,19 @@ meaningless for such molecules.
 | Key | Default | Description |
 | --- | --- | --- |
 | `model_path` | required | A TorchANI model saved whole with `torch.save`, which accepts `(atomic_numbers, positions)`. |
+
+TorchANI's pretrained models, such as `torchani.models.ANI2x()`, take
+atomic numbers by default (`periodic_table_index=True` in their
+signature) and return energies in Hartree (TorchANI's API reference).
+Saving one with `torch.save(model, path)` should give a file this
+wrapper accepts; the developers have not tested this. ANI-2x covers H, C,
+N, O, F, S and Cl only.
+
+For `leftnet` there is no published file of the required form: you must
+build the model with the LEFTNet code, load your trained weights, and save
+the whole model with `torch.save(model, path)`. `newtonnet` instead takes
+a checkpoint that NewtonNet's own `MLAseCalculator` reads, so no
+conversion is needed.
 
 !!! warning "Loading saved models runs code"
     `mace`, `orb`, `leftnet` and `ani` load their model with

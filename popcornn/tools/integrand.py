@@ -32,11 +32,7 @@ from popcornn.tools.scheduler import ScheduledValue
 
 logger = logging.getLogger(__name__)
 
-# The path quantities an integrand can read, for N values of t: time [N, 1],
-# positions, velocities and forces [N, D], energies [N, 1],
-# energies_decomposed [N, K] and forces_decomposed [N, K, D].
-# _resolve_variables returns exactly these keys. The TS loss adds
-# reactant_energy and product_energy (see popcornn.optimization.ts_losses).
+# _resolve_variables returns exactly these keys.
 INTEGRAND_VARIABLES = (
     "time",
     "positions",
@@ -46,6 +42,16 @@ INTEGRAND_VARIABLES = (
     "forces",
     "forces_decomposed",
 )
+"""The names of the path quantities an integrand can list in ``requires``.
+
+For ``N`` values of ``t``, their shapes are: ``time`` ``[N, 1]``;
+``positions``, ``velocities`` (``dx/dt``) and ``forces`` ``[N, D]``;
+``energies`` ``[N, 1]``; ``energies_decomposed`` ``[N, K]``; and
+``forces_decomposed`` ``[N, K, D]``. The TS loss also provides
+``reactant_energy`` and ``product_energy``. Units, and where each variable
+is available, are in the variables table of
+[Custom integrands][custom-integrands].
+"""
 
 
 class PathIntegrand(ABC):
@@ -256,9 +262,13 @@ class pVREPseudoHuber(PathIntegrand):
     $\delta \to \infty$ and $\delta |s|$ as $\delta \to 0$. Its derivative
     $s / \sqrt{1 + (s/\delta)^2}$ is smooth and bounded by $\delta$, so the
     adaptive quadrature has no corner to refine around. Not recommended: no
-    convergence threshold for it is validated, and popcornn's own estimate
-    fails at the default $\delta$ on a converged Müller–Brown path. No
-    example configuration uses it; see [Convergence][convergence].
+    convergence ``threshold`` for it is validated, and popcornn's own
+    estimate of one (Eq. 5 of
+    [A smooth alternative][a-smooth-alternative-pvre_pseudo_huber]) does not
+    hold at the default $\delta$: in the developers' test on a converged
+    Müller–Brown path, the gradient was 31 times the size that the estimate
+    assumes, and nearly perpendicular to it. No example configuration uses
+    it.
     """
 
     requires = ("forces", "velocities")
@@ -354,8 +364,6 @@ class ForceMagnitude(PathIntegrand):
         return torch.linalg.norm(variables["forces"], dim=-1, keepdim=True)
 
 
-# Every integrand by its name in a config: the built-in ones and those added
-# with register_integrand.
 PATH_INTEGRANDS: dict[str, type[PathIntegrand]] = {
     "geodesic": Geodesic,
     "pvre": pVRE,
@@ -369,8 +377,9 @@ PATH_INTEGRANDS: dict[str, type[PathIntegrand]] = {
     "E_mean": EnergyMean,
     "F_mag": ForceMagnitude,
 }
-# The names above, which register_integrand never replaces.
+"""Every integrand class by its name in a config: the built-in ones and those added with ``register_integrand``."""
 BUILTIN_INTEGRANDS = frozenset(PATH_INTEGRANDS)
+"""The names of the built-in integrands, which ``register_integrand`` cannot replace."""
 
 
 def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
@@ -379,7 +388,9 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     After registration, ``name`` works in ``path_integrand_names`` and in the
     ``names`` of the ``ts_time_loss`` and ``ts_region_loss`` settings, with
     constructor arguments in ``path_integrand_kwargs`` or ``kwargs``. Call
-    it before ``Popcornn.optimize_path``. Registering a user name again
+    it before building the ``PathIntegrator`` or ``PathOptimizer`` that uses
+    the name, since names are looked up then (with ``Popcornn``, before
+    ``optimize_path``). Registering a user name again
     replaces the earlier class and logs a warning, so that rerunning a
     notebook cell works. See [Custom integrands][custom-integrands].
 
@@ -495,6 +506,9 @@ def build_integrand_terms(
         rejected, an integrand's ``requires`` is a string instead of a tuple,
         or an integrand requires a variable outside ``INTEGRAND_VARIABLES``
         and ``extra_variables``.
+    TypeError
+        If an integrand's constructor does not take an argument given for
+        it in ``kwargs`` (for example ``{"pvre": {"delta": 1.0}}``).
     """
     if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
         raise ValueError("Must supply at least one integrand name.")
@@ -727,7 +741,9 @@ def gauss_envelope(s, variance):
     s : torch.Tensor
         Values in [0, 1].
     variance : float
-        $\sigma > 0$, the width of the Gaussian.
+        $\sigma > 0$, a width parameter, not the Gaussian's variance: the
+        variance in $s$ is $\sigma/32$, since
+        $\exp(-16 (1 - s)^2/\sigma) = \exp\!\big(-(1 - s)^2/(2 \sigma/32)\big)$.
 
     Returns
     -------
@@ -769,18 +785,20 @@ def sine_gauss_envelope(s, variance):
     return sine_envelope(s) * gauss_envelope(s, variance)
 
 
-# The integration envelopes by name: functions e(s, **parameters) of
-# s in [0, 1], with e(0) = 0 and e(1) = 1. Their arguments after s are their
-# parameters, which can be scheduled; an argument without a default is
-# required. register_integration_envelope adds to it.
 INTEGRATION_ENVELOPES = {
     "sine": sine_envelope,
     "poly": poly_envelope,
     "gauss": gauss_envelope,
     "sine_gauss": sine_gauss_envelope,
 }
-# The names above, which register_integration_envelope never replaces.
+"""The integration envelope functions by name, including those added with ``register_integration_envelope``.
+
+Each is a function ``e(s, <parameter>=<default>, ...)`` of ``s`` in [0, 1],
+with ``e(0) = 0`` and ``e(1) = 1``. Its arguments after ``s`` are its
+parameters, which can be scheduled; one without a default is required.
+"""
 BUILTIN_INTEGRATION_ENVELOPES = frozenset(INTEGRATION_ENVELOPES)
+"""The names of the built-in envelopes, which ``register_integration_envelope`` cannot replace."""
 # The names an envelope parameter cannot have: IntegrationEnvelope's own
 # arguments.
 _RESERVED_PARAMETERS = frozenset({"name", "strength", "schedulers"})
@@ -791,7 +809,9 @@ def register_integration_envelope(name: str, envelope) -> None:
 
     After registration, ``name`` works as the ``name`` of
     ``integration_envelope`` in ``integrator_params``. Call it before
-    ``Popcornn.optimize_path``. Registering a user name again replaces the
+    building the ``PathIntegrator`` that uses the name, since names are
+    looked up then (with ``Popcornn``, before ``optimize_path``).
+    Registering a user name again replaces the
     earlier function and logs a warning. See [Custom envelopes][custom-envelopes].
 
     Parameters
@@ -901,7 +921,7 @@ class IntegrationEnvelope:
             The envelope's name in ``INTEGRATION_ENVELOPES``.
         strength : float
             $\lambda \geq 0$, the starting value; schedule it to 0 to end
-            with an even weight.
+            with an even weight. Required.
         schedulers : dict, optional
             Schedulers of ``strength`` or of the envelope's parameters,
             keyed by parameter (see [Schedulers][schedulers]); each starts
@@ -920,6 +940,10 @@ class IntegrationEnvelope:
             are invalid: ``strength`` below 0, or an envelope that rejects its
             parameters, returns a tensor of another shape than ``s``, or is
             not 0 at ``s = 0`` and 1 at ``s = 1``.
+        TypeError
+            If ``strength`` or ``name`` is missing, or a starting value is
+            not a number (see
+            [`ScheduledValue`][popcornn.tools.scheduler.ScheduledValue]).
         """
         if name not in INTEGRATION_ENVELOPES:
             raise ValueError(

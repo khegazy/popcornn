@@ -17,7 +17,10 @@ class MorsePotential(BasePotential):
 
     where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å and
     $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``. Each pair
-    has its minimum, $-1$ eV, at $r_{0,ij}$. Distances are plain Cartesian
+    has its minimum, $-1$ eV, at $r_{0,ij}$, whether or not the two atoms
+    are bonded, so all atoms attract each other toward bonding distance: it
+    is a test surface for checking popcornn's machinery, not a model of any
+    chemistry. Distances are plain Cartesian
     distances, with no periodic copies. With periodic images, the positions
     it receives are wrapped into the cell, so the energy jumps when an atom
     crosses a cell face; see

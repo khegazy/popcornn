@@ -19,11 +19,16 @@ direction and a minimum along all others. That saddle point is the
 the reactant is the **barrier height**, which controls how fast the
 reaction goes.
 
-A **minimum-energy path (MEP)** is a path along which the force has no
-component perpendicular to the path: from a saddle point, it follows the
-steepest descent down to the reactant on one side and to the product on
-the other. Finding the reaction means finding the MEP through the lowest
-saddle point, and finding the barrier means finding that saddle point.
+A **minimum-energy path (MEP)** is a steepest-descent path: from a
+first-order saddle point, it follows the force downhill to a minimum on
+each side, so the force has no component perpendicular to it (Hegazy et
+al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 1).
+The same reactant and product can be joined by several MEPs through
+different saddle points, or by a chain of MEPs through intermediate
+minima; the shipped `wolfe_schlegel` surface, for example, has three
+minima and three saddle points. An MEP therefore need not go over the
+lowest saddle. The reaction of interest is usually the route with the
+lowest barrier, and finding that barrier means finding its saddle point.
 
 ## Why this is hard
 
@@ -65,6 +70,14 @@ Once the path is a differentiable function $x(t; \theta)$ of
    $\theta$ is computed exactly by [autograd](glossary.md#autograd),
    through the path and the potential, and an
    [optimizer](glossary.md#optimizer) such as Adam updates $\theta$.
+   When the integrand contains the forces, as `pvre` does, this gradient
+   differentiates the forces, that is, it uses second derivatives of the
+   energy at every evaluation point of every iteration (Hegazy et al.,
+   2026, Sec. 2.1, the paragraph after Eq. 5). NEB and the string method
+   need only the forces. The potential must therefore be a PyTorch model
+   whose forces can be differentiated again, and an iteration costs more
+   time and memory than a force evaluation at the same points (see
+   [Memory & OOM](memory-and-oom.md)).
 
 Repeating steps 2 and 3 is the whole optimization. The integral is
 computed by [adaptive quadrature](glossary.md#adaptive-quadrature)
@@ -89,8 +102,18 @@ used most are:
   $|\mathbf{v} \cdot \mathbf{F}|$, where $\mathbf{v} = dx/dt$ is the
   path's [velocity](glossary.md#velocity) and $\mathbf{F}$ the force.
   Since $\mathbf{v} \cdot \mathbf{F} = -dE/dt$, its integral is the sum
-  of every climb and descent in energy along the path, which is smallest
-  for the path over the lowest barrier. pVRE is due to Birkholz and
+  of every climb and descent in energy along the path. For a path that
+  rises steadily to its highest point and falls steadily after it, that
+  sum is $2E_\text{TS} - E_\text{reactant} - E_\text{product}$, whatever
+  the path does elsewhere (Hegazy et al., 2026, Eq. 4, and Supplementary
+  Note B). The loss is therefore smallest for paths over the lowest
+  saddle, but it does not pick one of them: the path is pinned down only
+  near the TS, and the converged path is **not an MEP**. The paper
+  describes pVRE as "insensitive to structures along the rest of the
+  path" (Sec. 2.1). To get the MEP, run an IRC from the refined TS (see
+  [below](#what-about-the-transition-state)); the `vre` integrand
+  targets the MEP instead (see [Loss functions](loss-functions.md)).
+  pVRE is due to Birkholz and
   Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
   [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764); popcornn
   uses it as the loss of a neural-network path, in the form of Hegazy et

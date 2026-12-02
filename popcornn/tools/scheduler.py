@@ -105,9 +105,6 @@ class Anneal(lr_scheduler.LRScheduler):
         return [base + (self.end_value - base) * f for base in self.base_lrs]
 
 
-# Every scheduler by its lower-case name: popcornn's Anneal, torch's classes
-# (all subclasses of LRScheduler but ReduceLROnPlateau), and those added with
-# register_scheduler.
 SCHEDULERS = {"anneal": Anneal} | {
     name.lower(): cls
     for name, cls in vars(lr_scheduler).items()
@@ -116,8 +113,14 @@ SCHEDULERS = {"anneal": Anneal} | {
     and issubclass(cls, lr_scheduler.LRScheduler)
     and cls not in (lr_scheduler.LRScheduler, lr_scheduler.ReduceLROnPlateau)
 }
-# The names above, which register_scheduler never replaces.
+"""Every scheduler class by its lower-case name.
+
+popcornn's ``Anneal`` (``"anneal"``), every class of
+``torch.optim.lr_scheduler`` except ``ReduceLROnPlateau`` (for example
+``"cosineannealinglr"``), and the classes added with ``register_scheduler``.
+"""
 BUILTIN_SCHEDULERS = frozenset(SCHEDULERS)
+"""The names of the built-in schedulers, which ``register_scheduler`` cannot replace."""
 
 
 def register_scheduler(name: str, scheduler_class: type) -> None:
@@ -129,7 +132,9 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
     returns one value per parameter group, usually from ``self.last_epoch``
     (the step, from 0) and ``self.base_lrs`` (the configured values); see
     [Custom schedulers][custom-schedulers]. Call it before
-    ``Popcornn.optimize_path``. Registering a user name again replaces the
+    building the ``PathIntegrator`` or ``PathOptimizer`` whose settings use
+    the name, since schedulers are built then (with ``Popcornn``, before
+    ``optimize_path``). Registering a user name again replaces the
     earlier class and logs a warning, so that rerunning a notebook cell
     works. popcornn cannot tell when a registered scheduler stops changing,
     so a stage that schedules a loss weight with it and sets ``threshold``
@@ -218,9 +223,12 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     ------
     TypeError
         If ``settings`` is not a dict with a str ``name``, ``schedulers`` is
-        not a list, or the class rejects its arguments.
+        not a list, or the class does not take one of the arguments or
+        lacks a required one.
     ValueError
-        If the name is not in ``SCHEDULERS``, a ``SequentialLR`` holds a
+        If the class rejects an argument's value (``anneal`` with
+        ``total_iters: 0``, for example), the name is not in
+        ``SCHEDULERS``, a ``SequentialLR`` holds a
         ``SequentialLR`` or ``ChainedScheduler`` after its first scheduler,
         or a ``ChainedScheduler`` holds a scheduler that sets the value
         outright (``Anneal``, ``OneCycleLR``, ``CyclicLR``,
@@ -377,7 +385,8 @@ class ScheduledValue:
         ----------
         value : float
             The starting value, for example a configured scale. It may be
-            negative.
+            negative. It is converted with ``float``, so a numeric string
+            such as ``"10"`` is accepted as 10.0.
         scheduler : dict, optional
             The scheduler's settings (see ``build_scheduler``). None keeps
             the value constant.
@@ -385,11 +394,12 @@ class ScheduledValue:
         Raises
         ------
         ValueError
-            If ``value`` is not a finite number, or ``build_scheduler``
-            rejects ``scheduler``.
-        TypeError
-            If ``value`` is not a number, or ``build_scheduler`` rejects
+            If ``value`` is not finite, is a string that is not a number
+            (such as ``"abc"``), or ``build_scheduler`` rejects
             ``scheduler``.
+        TypeError
+            If ``value`` is neither a number nor a string (None or a list,
+            for example), or ``build_scheduler`` rejects ``scheduler``.
         """
         value = float(value)
         if not math.isfinite(value):

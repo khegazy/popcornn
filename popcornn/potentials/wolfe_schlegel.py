@@ -15,7 +15,11 @@ class WolfeSchlegel(BasePotential):  # TODO: rename to Wolfe-Quapp potential
     With these coefficients the surface has three minima, three saddle points
     and one maximum near the origin, so a path between two minima can pass
     over different saddles; this makes it a test of whether a loss finds the
-    lowest barrier. Coordinates and energies are unitless. It is selected
+    lowest barrier. The linear term $0.2\,x$ is not the published one: the
+    developers give the coefficient of the surface in Quapp (2005) as 0.3,
+    which has not been rechecked against the paper. With 0.3 the surface
+    has the same three minima, three saddle points and one maximum, each
+    moved by about 0.03 (a numerical check by the developers). Coordinates and energies are unitless. It is selected
     with ``name: wolfe_schlegel`` and takes no arguments besides ``images``,
     ``device`` and ``dtype``; the images are two-dimensional points,
     ``D = 2``. Forces come from autograd, so the positions passed to

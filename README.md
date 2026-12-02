@@ -8,9 +8,12 @@ model, popcornn represents the reaction path as one smooth curve, computed
 by a small neural network, and adjusts the network until the path crosses
 the lowest energy barrier it can find. The method is described in
 Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272).
+It targets the transition state, so the converged path is not a
+minimum-energy path, and its transition state is a starting point for a
+saddle-point optimizer (see [`docs/index.md`](docs/index.md)).
 
-The energy model can be an analytic test surface (Müller–Brown,
-Wolfe–Schlegel), a simple pair potential, or a machine-learned
+The energy model can be an analytic test surface (Müller–Brown, a
+Wolfe–Quapp-type quartic), a simple pair potential, or a machine-learned
 interatomic potential (UMA, MACE, Orb, ...). For background on reaction
 paths and transition states, see [`docs/concepts.md`](docs/concepts.md).
 
@@ -47,9 +50,9 @@ python run.py --config configs/<name>.yaml
 
 | Config | What it is | Needs | Runtime* |
 | --- | --- | --- | --- |
-| `wolfe.yaml` | 2D Wolfe–Schlegel analytic surface | nothing beyond the base install | 21 s (opt. 3.5 s, 108 iterations) |
+| `wolfe.yaml` | 2D Wolfe–Quapp-type analytic surface (`wolfe_schlegel`; see [`docs/potentials.md`](docs/potentials.md)) | nothing beyond the base install | 21 s (opt. 3.5 s, 108 iterations) |
 | `muller_brown.yaml` | 2D Müller–Brown analytic surface | nothing beyond the base install | 18 s (opt. 7.2 s, 192 iterations) |
-| `loss_example.yaml` | Wolfe–Schlegel with the `pvre` and `vre` integrands combined | nothing beyond the base install | 26 s (opt. 9.9 s, 186 iterations) |
+| `loss_example.yaml` | The same Wolfe–Quapp-type surface with the `pvre` and `vre` integrands combined | nothing beyond the base install | 26 s (opt. 9.9 s, 186 iterations) |
 | `lj13.yaml` | 13-atom Lennard–Jones cluster rearrangement | nothing beyond the base install | 24 s (opt. 11.2 s, 171 iterations) |
 | `gg3.yaml` | an organic reaction from the Grambow–Green dataset‡: 2-methoxyethanol → methanol + oxirane (C₃H₈O₂, 13 atoms) | GPU + the UMA model installed (see [`docs/potentials.md`](docs/potentials.md)) | 12.6 min† (opt. 3.4 s repel stage, 49 iterations; 12.0 min UMA stage, 142 iterations) |
 

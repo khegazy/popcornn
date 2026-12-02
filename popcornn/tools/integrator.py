@@ -144,7 +144,9 @@ class PathIntegrator:
             ``PATH_INTEGRANDS``: built-in names (see
             [Loss functions][loss-functions]) or names added with
             ``register_integrand``. Required in practice: an integrator
-            built without them cannot integrate.
+            built without them is accepted, but its ``integrate_path``
+            raises ``AttributeError`` (``'int' object has no attribute
+            'shape'``).
         path_integrand_scales : float or list of float, optional
             The starting weight of each integrand; default all 1.
         path_integrand_kwargs : dict, optional
@@ -200,7 +202,10 @@ class PathIntegrator:
             gradient, one entry per parameter of the path, which grows with
             the number of atoms. It does not lower the memory of one call
             (that is ``max_batch``'s role). Ignored with
-            ``integrate_gradient=False``. See [Memory options][memory-options].
+            ``integrate_gradient=False``. On a CPU, where ``result_device``
+            is the integration device, it saves nothing, and padaquad warns
+            so at the first integral of each solver; set it to False there.
+            See [Memory options][memory-options].
         evaluation_buffer : int or None, default 5 * 2**30
             The bytes of integrand values (5 GiB by default) that may wait
             on the device before their quadrature is computed; None computes
@@ -241,19 +246,34 @@ class PathIntegrator:
         loss_rtol, loss_atol : float, default 0.0 and 1e-4
             The tolerances of the ``track_loss`` integral, independent of
             ``rtol`` and ``atol``. They are usually tighter, so this
-            integral can use more points than the gradient integral.
+            integral can use more points than the gradient integral. With
+            the defaults, padaquad often logs "The integral did not
+            converge" for this integral, because ``max_iter`` stops its
+            refinement (5 times in 20 Müller–Brown steps, measured on a CPU
+            in float32). The warning concerns only the reported ``loss``,
+            not the gradient the optimizer uses. A larger ``loss_atol``
+            (1e-2 there) or ``max_iter`` (10 there; it also applies to the
+            gradient integral) removed it.
         track_ts : bool, default False
             Record the energy and ``dE/dt`` at the points of the integral
             for the TS search; ``integrate_path`` then returns them as
             ``samples``. This makes every call compute the energies, forces
             and velocities even if the integrands do not need them.
         device : torch.device or str, optional
-            The device of the integration and its results. None leaves the
-            choice to padaquad, which then uses a GPU when one is available.
+            The device of the integration and its results. It must be the
+            path's device (for example ``mep.device`` for a ``Popcornn``
+            object ``mep``), or ``integrate_path`` raises PyTorch's
+            ``RuntimeError`` "Expected all tensors to be on the same
+            device". None leaves the choice to padaquad, which then uses a
+            GPU when one is available, so on a machine with a GPU a path on
+            the CPU needs ``device="cpu"``.
         dtype : torch.dtype, optional
-            The floating-point type of the integration bounds and mesh.
-            None uses torch's default dtype for the bounds and float64 for
-            the solvers until the first call sets them.
+            The floating-point type of the integration bounds, the mesh and
+            hence the integral. It must be the path's dtype (for example
+            ``mep.dtype``), or ``integrate_path`` raises PyTorch's
+            ``RuntimeError`` "mat1 and mat2 must have the same dtype". None
+            runs the integral in torch's default dtype (float32 unless
+            changed), which suits a path in float32 only.
         initial_mesh : torch.Tensor or sequence, optional
             The starting panel boundaries of each solver's first call:
             increasing values of ``t``, shape ``[M, 1]`` for ``M``
@@ -284,6 +304,11 @@ class PathIntegrator:
             integration envelope, are rejected (see
             [`build_integrand_terms`][popcornn.tools.integrand.build_integrand_terms]),
             or padaquad rejects a setting.
+        TypeError
+            If an integrand does not take an argument given for it in
+            ``path_integrand_kwargs`` (for example ``{"pvre": {"delta":
+            1.0}}``), or ``integration_envelope`` lacks ``name`` or
+            ``strength``.
         """
         self.method = method
         self.integrate_gradient = integrate_gradient
@@ -404,11 +429,15 @@ class PathIntegrator:
         Parameters
         ----------
         path : BasePath
-            The path, with its potential set.
+            The path (a [`BasePath`][popcornn.paths.base_path.BasePath], for
+            example ``Popcornn(...).path``), with its potential set, on this
+            integrator's ``device`` and in its ``dtype``.
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0
-            The bounds of the integral in the path parameter ``t``, in
-            [0, 1]. The previous call's mesh is cut to them, or extended if
-            a bound lies outside it.
+            The bounds of the integral in the path parameter ``t``, with
+            ``t_init < t_final``. They should lie in [0, 1]; this is not
+            checked, and a bound outside it integrates the path beyond the
+            reactant or product. The previous call's mesh is cut to them, or
+            extended if a bound lies outside it.
         settings_from : PathIntegrator, optional
             Another integrator whose run-time settings this call adopts:
             what it learned while integrating, as opposed to what it was
@@ -423,7 +452,14 @@ class PathIntegrator:
         Returns
         -------
         padaquad.IntegrationResult
-            padaquad's result of the main integral, with four fields added:
+            padaquad's result of the main integral; its fields are
+            described in [padaquad's documentation](https://khegazy.github.io/padaquad/).
+            Among them, ``integral`` is the integral and ``integral_error``
+            its estimated error, and ``converged`` is True when every
+            accepted panel meets the quadrature's tolerance: it concerns the
+            numerical integral, not the convergence check of the
+            optimization (``PathOptimizer.converged``). popcornn adds four
+            fields:
 
             - ``grad_integral``: the gradient of this call alone, a
               ``torch.Tensor`` with one entry per trainable parameter of the
@@ -442,10 +478,17 @@ class PathIntegrator:
         Raises
         ------
         ValueError
-            If ``norm`` is not ``"2"`` or ``"max"``, if an integrand returns
-            the wrong shape, or if padaquad rejects the integral (for
-            example a NaN or infinite integrand with ``runtime_checks``
-            on).
+            If ``norm`` is not ``"2"`` or ``"max"`` (the string; the
+            integer 2 is rejected too), if ``t_init`` is not below
+            ``t_final``, if an integrand returns the wrong shape, or if
+            padaquad rejects the integral (for example a NaN or infinite
+            integrand with ``runtime_checks`` on).
+        RuntimeError
+            If the path is not on this integrator's ``device`` or not in its
+            ``dtype`` (PyTorch's message names the mismatch).
+        AttributeError
+            If the integrator was built without ``path_integrand_names``
+            (``'int' object has no attribute 'shape'``).
         """
         # padaquad wants the bounds as 1-D tensors of shape [1], not 0-d. On the
         # first call their dtype sets the solver's working precision; later

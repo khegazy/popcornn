@@ -18,7 +18,9 @@ class OrbPotential(BasePotential):
     ``torch.save``, calls its ``predict`` method on a batched graph, and
     takes the energies from the model's per-structure prediction and the
     forces from its per-atom prediction. The graph joins each atom to at
-    most 20 neighbors within 10 Å. The cell is passed to the model, but the
+    most 20 neighbors within 10 Å, so for an atom with more than 20 others
+    within 10 Å (every atom of C₆₀, for example) the energy and forces are not the model's; see
+    [checking the neighbor caps][checking-the-neighbor-caps]. The cell is passed to the model, but the
     graph, built here, has no periodic copies, so the wrapper applies to
     molecules and clusters only. With periodic images the positions it
     receives are wrapped into the cell, so a molecule that straddles a cell

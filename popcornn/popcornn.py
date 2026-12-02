@@ -225,6 +225,32 @@ class Popcornn:
     The progress table is written through Python's ``logging`` module; see
     [Logging per-iteration state][logging-per-iteration-state].
 
+    Attributes
+    ----------
+    images : Images
+        The processed images: positions as a ``[n_images, D]`` tensor, plus
+        the cell, fixed atoms and other settings read from them.
+    path : BasePath
+        The path being optimized. After a stage with ``track_ts`` on, its
+        TS fields (``path.ts_time``, ``path.ts_energy``, ``path.barrier``,
+        ...) hold the last TS search; see
+        [`BasePath.ts_search`][popcornn.paths.base_path.BasePath.ts_search].
+    converged : list of bool or None
+        None before ``optimize_path`` is called; then one entry per stage,
+        True if that stage met its ``threshold``.
+    device : torch.device
+        The device every tensor of the run is on.
+    dtype : torch.dtype
+        ``torch.float32`` or ``torch.float64``.
+    track_loss, track_ts : bool
+        The run-wide defaults given to the constructor; a stage may override
+        ``track_ts``.
+    num_record_points : int
+        The default number of points ``get_discrete_path`` returns.
+    log_path, log_file, quiet
+        The output settings given to the constructor; ``log_file`` is stored
+        as an absolute path.
+
     Examples
     --------
     A short run on the two-dimensional Müller–Brown potential, on the CPU:
@@ -540,6 +566,10 @@ class Popcornn:
         ValueError
             If a stage's settings are rejected (see the classes above), for
             example a stage without ``optimizer_params.optimizer``.
+        AttributeError
+            ``'int' object has no attribute 'shape'``, at the stage's first
+            iteration, if its ``integrator_params`` has no
+            ``path_integrand_names``.
         """
         self.converged = []
         with self._log_outputs():

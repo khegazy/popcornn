@@ -94,12 +94,14 @@ weights (set by the `seed`) give the path a random bend.
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `width` | `128` | Number of units in each hidden layer. Calibrated so that $\sigma_{\min} \approx 1$ at the middle of the path; see [below](#sigma_min-calibration-why-width128). |
+| `width` | `128` | Number of units in each hidden layer. Calibrated, together with the defaults of `depth`, `activation` and `kappa`, so that $\sigma_{\min} \approx 1$ at the middle of the path; see [below](#sigma_min-calibration-why-width128). |
 | `depth` | `2` | Number of linear layers. `depth: 2` is one hidden layer: `Linear(1, width)`, the activation, `Linear(width, D)`. |
 | `activation` | `"gelu"` | The nonlinear function between the layers: the name of any class in `torch.nn` that can be built without arguments (`gelu`, `tanh`, `silu`, ...), case-insensitive. `"softmax"` is a special case, described with `kappa`. |
 | `kappa` | `1.0` | Sharpness of the activation. A value other than 1 narrows the range of inputs over which the activation bends, by a factor `1/kappa`, so the path can form sharper features. With `activation: softmax` (which needs `depth: 2`), the hidden layer becomes $\mathrm{softmax}(-\kappa z^2)$ over the units, a set of bumps along the path. |
 
-Leave `width` at 128 unless you also rederive the convergence `threshold`.
+The convergence `threshold` of the recipe assumes all four defaults.
+Changing any of them changes $\sigma_{\min}$, so compute it for your
+settings and rederive `threshold` (see [other settings](#sigma-min-other-settings)).
 In the developers' tests, `kappa: 10` with GELU helped on reactions where
 the default stalled, and `kappa` of 100 or more made the optimization
 unstable (this is the developers' experience, not a published result).
@@ -209,6 +211,56 @@ free atoms, not the `force` column, which includes the fixed atoms. See
 [force norm and fmax](glossary.md#force-norm) for the number to compare
 with your target.
 
+### Settings other than the defaults {#sigma-min-other-settings}
+
+Eq. (2) and the values above assume `depth: 2`, `activation: gelu` and
+`kappa: 1`, besides `width: 128`. Changing any of them changes
+$\sigma_{\min}$, in some cases by a factor of 3 or more. For Müller–Brown at $t = 1/2$ (`float32`,
+`seed=0`), the developers measured:
+
+| Settings | $\sigma_{\min}$ at $t = 1/2$ |
+| --- | ---: |
+| defaults | 0.90 |
+| `kappa: 10` | 1.10 |
+| `activation: tanh` | 1.37 |
+| `activation: silu` | 0.86 |
+| `depth: 3` | 0.46 |
+| `activation: softmax`, `kappa: 10` | 0.25 |
+| `width: 16`, `depth: 4` (as in `examples/configs/loss_example.yaml`) | 0.28 |
+
+With `depth: 3`, for example, the recipe's `threshold: 0.1` bounds the TS
+force norm only by about 0.11 instead of 0.05. If you change any of these
+settings, compute $\sigma_{\min}$ for your path and choose `threshold`
+from it as described in
+[Changing the path network](convergence.md#changing-the-path-network).
+This computes it at the start of a run, over the free coordinates:
+
+```python
+import torch
+from torch.func import functional_call, jacrev
+
+from popcornn.paths import get_path
+from popcornn.tools import process_images
+
+cpu, dtype = torch.device("cpu"), torch.float32
+torch.manual_seed(0)  # the run's seed
+images = process_images([[-0.558, 1.442], [0.623, 0.028]], device=cpu, dtype=dtype)
+path = get_path(
+    "mlp", images=images, device=cpu, dtype=dtype, depth=3
+)  # your path_params
+t = torch.tensor([[0.5]], dtype=dtype)
+J = jacrev(lambda p: functional_call(path, p, (t,)).positions[0])(
+    dict(path.named_parameters())
+)
+J = torch.cat([j.reshape(j.shape[0], -1) for j in J.values()], dim=1)
+J = J[~path.fix_positions]  # keep only the free coordinates
+print(torch.linalg.svdvals(J.double()).min().item())  # sigma_min, 0.46 here
+```
+
+Replace the images with yours (for example `read("my_reaction.xyz",
+index=":")` from `ase.io`) and the keyword arguments of `get_path` with
+your `path_params`.
+
 ## Adding your own path representation
 
 A path representation is a subclass of
@@ -304,4 +356,7 @@ popcornn treat the whole path at once:
 
 Chain-of-images methods such as the nudged elastic band (NEB) or the
 string method instead move a fixed number of images and estimate the path
-direction from neighboring images. See [Concepts](concepts.md) for more.
+direction from neighboring images. They need only the forces, whereas the
+gradient of a force-based loss such as `pvre` differentiates the forces
+and so needs second derivatives of the energy. See
+[Concepts](concepts.md#why-use-a-neural-network-for-the-path) for more.

@@ -81,7 +81,8 @@ them, so $\sigma_{\min}$ over all coordinates is 0 and this bound covers
 only the force on the free atoms, while the `force` column
 also includes the fixed atoms (see [force norm](glossary.md#force-norm)).
 
-For the default `mlp` path (`width: 128`, `depth: 2`, GELU activation),
+For the default `mlp` path (`width: 128`, `depth: 2`, GELU activation,
+`kappa: 1.0`),
 $\sigma_{\min}(J) \approx 0.93$ at the midpoint of a newly initialized
 path, whatever the system (Hegazy et al., 2026, Supplementary Note A,
 Eq. A28; [Paths](paths.md#sigma_min-calibration-why-width128) lists
@@ -120,19 +121,79 @@ recipe applies to each.
 
 #### Changing the path network {#changing-the-path-network}
 
-The recipe's $\sigma_{\min} \approx 1$ holds for the default `mlp` path,
-`width: 128`. $\sigma_{\min}$ grows about as the square root of the width
-$W$ (Hegazy et al., 2026, Supplementary Note A, Eq. A25, which gives
-$\sigma_{\min} \approx \tfrac14\sqrt{W\,\mathbb{E}[\phi(b)^2]}$ for the
-activation $\phi$; [Paths](paths.md#sigma_min-calibration-why-width128)
-gives the formula with its small correction). Scale `threshold` with it:
+The recipe's $\sigma_{\min} \approx 1$ holds only for the default `mlp`
+path: `width: 128`, `depth: 2`, `activation: gelu` and `kappa: 1.0`.
+Changing any of these changes $\sigma_{\min}$, and with it the
+`threshold` that Eq. (2) gives. The width enters through Eq. A25 of
+Hegazy et al., 2026 (Supplementary Note A), which gives
+$\sigma_{\min} \approx \tfrac14\sqrt{W\,\mathbb{E}[\phi(b)^2]}$ for width
+$W$ and activation $\phi$
+([Paths](paths.md#sigma_min-calibration-why-width128) derives the
+formula, with its small correction, for one hidden layer). It does not
+cover another `depth`, and the activation and `kappa` change it in ways
+that are easiest to measure. Values measured for this page with
+the snippet below (Müller–Brown images, `float32`, seed 0, $t = 1/2$, a
+newly initialized path):
 
-$$\text{threshold}_W \approx \text{threshold}_{128}\,\sqrt{W / 128} .$$
+| `path_params` (besides `name: mlp`) | $\sigma_{\min}$ | `threshold` from Eq. (2) at $F_2^{\text{target}} = 0.05$ |
+| --- | ---: | ---: |
+| none (the default) | 0.90 | 0.090 |
+| `width: 64` | 0.71 | 0.071 |
+| `kappa: 10` | 1.10 | 0.110 |
+| `activation: tanh` | 1.37 | 0.137 |
+| `activation: silu` | 0.86 | 0.086 |
+| `depth: 3` | 0.46 | 0.046 |
+| `activation: softmax`, `kappa: 10` | 0.25 | 0.025 |
+| `width: 16`, `depth: 4` (as in `loss_example.yaml`) | 0.28 | 0.028 |
 
-For example, `width: 64` gives `threshold: 0.07` instead of 0.1. Another
-`activation` changes $\mathbb{E}[\phi(b)^2]$, and another `depth` is not
-covered by the formula; in those cases choose `threshold` from a run with
-`threshold: null` (see [If a stage does not converge](#if-a-stage-does-not-converge)).
+Over seeds 0 to 4, `depth: 3` gave 0.42 to 0.48. A $\sigma_{\min}$
+below 1 makes the shipped `threshold: 0.1` a looser bound on the TS force
+than its target: with `depth: 3`, `threshold: 0.1` bounds the force norm
+only by $0.1 / (2 \cdot 0.46) \approx 0.11$, about twice the target of
+0.05. A value above 1 makes it stricter than needed.
+
+To set `threshold` for your own path settings:
+
+1. **Measure $\sigma_{\min}$** of a newly built path, at the midpoint
+   $t = 1/2$, with your images and `path_params`:
+
+    ```python
+    import torch
+    from torch.func import functional_call, jacrev
+
+    from popcornn import Popcornn
+
+    mep = Popcornn(
+        images=[[-0.558, 1.442], [0.623, 0.028]],  # your images
+        path_params={"name": "mlp", "depth": 3},  # your path_params
+        device="cpu",
+        quiet=True,
+    )
+    path = mep.path
+    params = {name: p for name, p in path.named_parameters() if p.requires_grad}
+    t = torch.tensor([[0.5]], dtype=mep.dtype, device=mep.device)  # the midpoint
+    jac = jacrev(lambda p: functional_call(path, p, (t,)).positions[0])(params)
+    J = torch.cat([j.reshape(j.shape[0], -1) for j in jac.values()], dim=1)  # [D, P]
+    J = J[J.abs().sum(dim=1) > 0]  # leave out fixed atoms, whose rows are zero
+    sigma_min = torch.linalg.svdvals(J.double()).min().item()
+    print(f"sigma_min = {sigma_min:.2f}, threshold = {2 * sigma_min * 0.05:.3f}")
+    ```
+
+    This prints `sigma_min = 0.46, threshold = 0.046`. `J` is the path
+    Jacobian $\partial x(1/2)/\partial\theta$ of Eq. (1), computed with
+    `torch.func.jacrev` (PyTorch's function that differentiates every
+    output with respect to every parameter); `svdvals` gives its singular
+    values. With the LJ-13 images (`examples/configs/lj13.xyz`) and the
+    default network it gives 0.90, the value of the
+    [Paths](paths.md#sigma_min-calibration-why-width128) table, also with
+    two atoms fixed.
+2. **Set `threshold`** $= 2\,\sigma_{\min}\,F_2^{\text{target}}$, Eq. (2),
+   which the last line prints for $F_2^{\text{target}} = 0.05$.
+3. **Allow for the spread.** The value depends on the seed, and is
+   smaller at a TS away from the midpoint and can change as the network
+   trains (see the caveats under Eq. 3). Use a somewhat smaller
+   $\sigma_{\min}$ for a strict bound, and check the `force` column at the
+   end of the stage.
 
 ### 2. Integrator tolerances {#integrator-tolerances}
 
@@ -219,8 +280,10 @@ path, for which $\sigma_{\min} \approx 1$ holds. The first stage of
 and `rtol`, as an empirical value: Eq. (2) does not apply to it, since
 `geodesic` is not pVRE. `loss_example.yaml` is a demonstration of a
 weighted sum of two integrands (`pvre` and `vre`, with a small `mlp`
-path); its `threshold: 1.0`, `rtol: 1.0e-2` and `atol: 1.0e-2` are not
-derived from the recipe.
+path, whose $\sigma_{\min}$ is 0.28; see
+[Changing the path network](#changing-the-path-network)); its
+`threshold: 1.0`, `rtol: 1.0e-2` and `atol: 1.0e-2` are not derived from
+the recipe.
 
 ## When Eq. (2) does not apply {#when-eq-2-does-not-apply}
 

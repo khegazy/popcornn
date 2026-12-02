@@ -214,7 +214,7 @@ The neural-network paths (`mlp` and the experimental `softmax`,
 `soft_one_hot` and `planted_softmax`) add no learned correction to the
 coordinates of fixed atoms, so a fixed atom moves on the straight line
 between its reactant and product positions. If, as usual, it has the same
-position in both, it does not move at all. Two consequences:
+position in both, it does not move at all. Three consequences:
 
 - The potential still sees the fixed atoms and computes forces on them.
   Those forces are included in the TS force that popcornn reports: the
@@ -292,6 +292,22 @@ computed: the returned `ase.Atoms` carry no energy or forces, and
 `atoms.get_potential_energy()` raises `PropertyNotImplementedError`. For
 bare-coordinate images it returns a list of `num_record_points` lists of
 `D` numbers.
+
+To get the energy profile along the path, evaluate the path itself with
+`return_energies=True`. It uses the potential of the last stage that ran,
+so run this after `optimize_path`:
+
+```python
+import torch
+
+t = torch.linspace(0, 1, 101, device=mep.device, dtype=mep.dtype)
+out = mep.path(t, return_energies=True)  # the last stage's potential
+energies = out.energies.detach().cpu().numpy().ravel()  # one energy per t
+```
+
+These are the same 101 values of `t` as `get_discrete_path()`. All the
+points go to the potential in one call; on an MLIP, use fewer points if
+that call runs out of memory.
 
 **`get_ts()`** returns the [transition state](glossary.md#transition-state)
 found at the end of the last stage, evaluated on the last stage's

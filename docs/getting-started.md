@@ -36,7 +36,13 @@ These two use two-dimensional analytic surfaces and finish in seconds.
 Every shipped config except `loss_example.yaml` sets `device: cuda`; on a
 machine without an NVIDIA GPU, change it to `device: cpu` first.
 (`loss_example.yaml` sets no device, so it uses the GPU when one is
-available and the CPU otherwise.)
+available and the CPU otherwise.) On a CPU, for anything larger than the
+two-dimensional surfaces, such as `lj13.yaml`, also add `max_batch: 1000`
+to the `integrator_params` of every stage. It caps the number of points
+passed to the potential in one call. Without it, popcornn searches for the
+largest call that fits in memory, and on a CPU a call that does not fit
+can get the process killed by the operating system instead of raising an
+error (see [`max_batch`](memory-and-oom.md#2-max_batch)).
 
 `run.py` passes the config's `initialization_params` to `Popcornn` and its
 list of `optimization_params` to `Popcornn.optimize_path`, then writes the
@@ -196,7 +202,12 @@ Every other setting keeps its default: among them, the `mlp` path's
 `method: gk7` (the 7-point Gauss–Kronrod
 [quadrature](glossary.md#quadrature) rule applied to each piece of the
 integral; see [adaptive quadrature](glossary.md#adaptive-quadrature)) and `norm: '2'` (the gradient norm is the Euclidean norm), and
-`patience: 1`. The `device` defaults to the GPU when one is available. To
+`patience: 1`. The `device` defaults to the GPU when one is available. On
+a CPU, add `max_batch` to `integrator_params`, as in
+[step 2](#2-run-a-built-in-example); an MLIP on a large molecule may
+need a smaller value than 1000, since each point also needs the second
+derivatives described in
+[Concepts](concepts.md#why-use-a-neural-network-for-the-path). To
 aim for another target force, see [Convergence](convergence.md), which
 derives `threshold`, `rtol` and `atol` from it, and explains why, at
 `rtol: 1.0`, the stopping rule is noisy. Every key is listed in the
