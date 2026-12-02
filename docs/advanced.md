@@ -113,7 +113,17 @@ Details:
   factors in (0, 1], so it cannot ramp a weight up from 0, and
   `cosineannealinglr` rises again after `T_max`.
 - **`sequentiallr` and `chainedscheduler`** take `schedulers` as a list
-  of scheduler dicts.
+  of scheduler dicts. In `sequentiallr`, each scheduler after the first
+  starts again from the configured value at its milestone (torch's
+  behavior), and a nested `sequentiallr` or `chainedscheduler` can only
+  come first: torch cannot hand over to one. `chainedscheduler` applies
+  every scheduler to the value of the previous step, so it cannot hold
+  `anneal`, which sets the value outright. Building the stage raises
+  `ValueError` for either.
+- **`cycliclr` and `onecyclelr`** set the value from their own
+  `base_lr` and `max_lr` and ignore the configured one. `onecyclelr`
+  raises once it has stepped more than `total_steps` times, so give it
+  at least `num_optimizer_iterations`.
 - **Not supported:** `reducelronplateau`, which steps on a measured
   loss rather than once per step. `lambdalr` and `multiplicativelr` need
   a Python function, so they work only from Python, not from YAML.
@@ -123,8 +133,9 @@ Details:
 - **Convergence does not wait for the schedules.** The `threshold` check
   can end a stage before its schedules finish; while a schedule is still
   shrinking part of the loss, the gradient norm is smaller than it will
-  be. Use `threshold: null`, or a `num_optimizer_iterations` that ends
-  with the schedule, when the schedule must run to its end.
+  be. Use `threshold: null` when the schedule must run to its end, or
+  put the scheduled part in its own stage and the converging part,
+  with a `threshold`, in the next.
 
 ### Examples
 

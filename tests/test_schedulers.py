@@ -37,6 +37,7 @@ from tests import (
     mb_popcornn,
     mb_stage,
     region_loss,
+    stage_metrics,
     ts_integrator,
     ts_optimizer,
 )
@@ -80,10 +81,12 @@ BASE_VALUE = 0.7
 # to the reference's largest entry, and the loss's relative difference.
 # Keyed by envelope and integrate_gradient; (gradient, loss). Each is the
 # smallest {1, 2, 5} x 10^k at least 10 times the worst over
-# starting_mesh(0..9), CPU, float64, rtol=1e-6 (2026-12-01; the worst is in the
-# comment). "poly" with order 2 has a corner at the midpoint (s^2 with s =
-# 1 - |2t - 1|), which the per-panel split cap (max_iter=5) keeps the
-# quadrature from resolving, so its limits are far looser.
+# starting_mesh(0..9), float64, rtol=1e-6, measured on two Perlmutter CPUs (a
+# login node and a GPU node, 2026-12-01), whose worst differ by up to 4x; the
+# larger worst is in the comment. "poly" with order 2 has a corner at the
+# midpoint (s^2 with s = 1 - |2t - 1|), which the per-panel split cap
+# (max_iter=5) keeps the quadrature from resolving, so its limits are far
+# looser.
 GROWING_STRING_CASES = {
     "sine": {"envelope": "sine", "strength": 10.0},
     "poly": {"envelope": "poly", "strength": 10.0, "order": 2.0},
@@ -94,16 +97,16 @@ GROWING_STRING_LIMIT = {
     "sine": {
         True: (1e-10, 1e-13),
         False: (2e-10, 2e-10),
-    },  # 6.3e-12 7.5e-15, 2.0e-11 1.9e-11
-    "poly": {True: (5e-6, 1e-7), False: (2e-4, 2e-5)},  # 4.1e-7 1.0e-8, 1.6e-5 1.1e-6
+    },  # 8.5e-12 8.4e-15, 2.0e-11 1.9e-11
+    "poly": {True: (5e-6, 2e-7), False: (5e-4, 2e-5)},  # 4.2e-7 1.2e-8, 2.0e-5 1.1e-6
     "gauss": {
         True: (5e-10, 5e-14),
         False: (5e-9, 1e-9),
-    },  # 2.1e-11 3.1e-15, 3.0e-10 6.0e-11
+    },  # 2.3e-11 3.1e-15, 3.1e-10 6.0e-11
     "sine_gauss": {
         True: (2e-10, 5e-14),
         False: (5e-8, 1e-8),
-    },  # 1.5e-11 2.9e-15, 3.2e-9 6.1e-10
+    },  # 1.8e-11 4.6e-15, 3.2e-9 7.7e-10
 }
 # The path integrator's tolerances in test 3: tight, so the quadrature error
 # is far below the effects the tests look for.
@@ -247,10 +250,44 @@ def test_constant_scheduled_value():
             ValueError,
             "Unknown scheduler 'x'",
         ),
+        (
+            {"name": "chainedscheduler", "schedulers": {"name": "steplr"}},
+            TypeError,
+            "schedulers must be a list",
+        ),
+        *(
+            (
+                {
+                    "name": "sequentiallr",
+                    "milestones": [1],
+                    "schedulers": [
+                        {"name": "exponentiallr", "gamma": 0.5},
+                        {"name": inner, **TORCH_CASES[inner]},
+                    ],
+                },
+                ValueError,
+                f"cannot hold {inner} at position 1",
+            )
+            for inner in ("SequentialLR", "ChainedScheduler")
+        ),
+        (
+            {
+                "name": "chainedscheduler",
+                "schedulers": [
+                    {"name": "steplr", "step_size": 1},
+                    {"name": "anneal", "end_value": 0.0, "total_iters": 2},
+                ],
+            },
+            ValueError,
+            "cannot hold Anneal at position 1",
+        ),
     ],
 )
 def test_bad_scheduler_settings_raise(settings, error, match):
-    """Test 2."""
+    """Test 2. Each raises when it is built. Without the checks in
+    ``build_scheduler``, a later ``SequentialLR`` or ``ChainedScheduler`` in
+    a ``SequentialLR`` raised ``TypeError`` only at its milestone, mid-stage,
+    and ``Anneal`` in a ``ChainedScheduler`` undid the other schedulers."""
     with pytest.raises(error, match=match):
         ScheduledValue(1.0, settings)
 
@@ -449,6 +486,8 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
         losses = optimizer.optimization_step(path, update_path=False)
         weights = gl * sine_weight(times[:, 0], strength)
         reference, _ = integrand_reference(path, ["E"], [scale], times, weights)
+        # The same quadrature of a sine-weighted E as test 3's; measured worst
+        # here 1.4e-11 over starting_mesh(0..9) (GPU-node CPU, 2026-12-01).
         limit = GROWING_STRING_LIMIT["sine"][False][1]
         assert abs(losses.path.item() - reference.item()) <= limit * abs(
             reference.item()
@@ -526,7 +565,9 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
     }
     for k in range(3):
         for name, value in values.items():
-            assert value() == pytest.approx(starts[name] * (1 - k / 4)), (name, k)
+            assert value() == pytest.approx(
+                starts[name] * (1 - k / 4), rel=REFERENCE_TOL[torch.float64]
+            ), (name, k)
         optimizer.optimization_step(mb_path_cpu, update_path=False)
     assert len(optimizer.scheduled_values) == 4
 
@@ -536,9 +577,10 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
 # ---------------------------------------------------------------------------
 
 
-def test_schedules_from_a_config(cheap_integrator_params):
+def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     """Test 5. A config with every kind of schedule runs, and one stage dict
-    used twice restarts its schedules (the dict is not changed)."""
+    used twice restarts its schedules (the dict is not changed): the second
+    stage's learning rates are the first's."""
     anneal = {"name": "anneal", "end_value": 0.0, "total_iters": 2}
     stage = mb_stage(
         {
@@ -564,5 +606,9 @@ def test_schedules_from_a_config(cheap_integrator_params):
         "ts_time_loss",
     )
     before = {key: copy.deepcopy(d[key]) for d in schedules for key in keys if key in d}
-    mb_popcornn(quiet=True).optimize_path(stage, stage)
+    mb_popcornn(quiet=True, log_path=str(tmp_path)).optimize_path(stage, stage)
     assert {key: d[key] for d in schedules for key in keys if key in d} == before
+    # CosineAnnealingLR with T_max 2 from 1e-3: 1e-3, then 5e-4, in each stage.
+    for stage_idx in (0, 1):
+        lrs = [row["lr"] for row in stage_metrics(tmp_path, stage_idx)]
+        assert lrs == pytest.approx([1e-3, 5e-4], rel=REFERENCE_TOL[torch.float64])

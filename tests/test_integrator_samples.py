@@ -384,7 +384,7 @@ def test_device_and_runtime_checks_reach_padaquad(monkeypatch, runtime_checks):
 
 
 def test_init_arguments_keep_their_0_4_0_positions():
-    """``initial_mesh`` (added after 0.4.0) comes last, so code that passes
+    """The arguments added after 0.4.0 come after 0.4.0's, so code that passes
     0.4.0's arguments by position still binds them to the same parameters."""
     released_0_4_0 = [
         "method",
@@ -410,7 +410,12 @@ def test_init_arguments_keep_their_0_4_0_positions():
         "dtype",
     ]
     names = list(inspect.signature(PathIntegrator).parameters)
-    assert names == [*released_0_4_0, "initial_mesh"]
+    assert names == [
+        *released_0_4_0,
+        "initial_mesh",
+        "path_integrand_schedulers",
+        "growing_string",
+    ]
 
 
 @pytest.mark.parametrize(

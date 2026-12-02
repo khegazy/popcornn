@@ -79,8 +79,6 @@ class PathIntegrator:
         path_integrand_names=None,
         path_integrand_scales=None,
         path_integrand_kwargs=None,
-        path_integrand_schedulers=None,
-        growing_string=None,
         rtol=1.0,
         atol=0.0,
         norm="2",
@@ -98,6 +96,8 @@ class PathIntegrator:
         device=None,
         dtype=None,
         initial_mesh=None,
+        path_integrand_schedulers=None,
+        growing_string=None,
     ):
         """
         Parameters
@@ -142,17 +142,6 @@ class PathIntegrator:
             parameterized integrands (e.g. ``pvre_huber``'s ``delta``)
             need an entry; unparameterized terms ignore ``kwargs`` even
             when present.
-        path_integrand_schedulers : dict[str, dict], optional
-            Per-term schedulers of the scales, keyed by integrand name, for
-            example ``{"vre": {"name": "anneal", "end_value": 1.0,
-            "total_iters": 100}}``; each starts from the term's scale. See
-            ``popcornn.tools.scheduler`` and ``docs/advanced.md``.
-        growing_string : dict, optional
-            The growing-string weight ``w(t)`` of the path integral: the
-            arguments of ``GrowingStringWeight``, for example
-            ``{"envelope": "sine", "strength": 1000.0, "schedulers":
-            {"strength": {"name": "anneal", "end_value": 0.0, "total_iters":
-            100}}}``. ``None`` (default) weights every time by 1.
         rtol, atol : float
             Adaptive-quadrature tolerances on the gradient integral.
         norm : str, default='2'
@@ -277,6 +266,17 @@ class PathIntegrator:
             mesh and raises ``ValueError`` for a malformed one. It is copied,
             in ``dtype`` (torch's default dtype when ``dtype`` is None, the
             dtype the bounds then get).
+        path_integrand_schedulers : dict[str, dict], optional
+            Per-term schedulers of the scales, keyed by integrand name, for
+            example ``{"vre": {"name": "anneal", "end_value": 1.0,
+            "total_iters": 100}}``; each starts from the term's scale. See
+            ``popcornn.tools.scheduler`` and ``docs/advanced.md``.
+        growing_string : dict, optional
+            The growing-string weight ``w(t)`` of the path integral: the
+            arguments of ``GrowingStringWeight``, for example
+            ``{"envelope": "sine", "strength": 1000.0, "schedulers":
+            {"strength": {"name": "anneal", "end_value": 0.0, "total_iters":
+            100}}}``. ``None`` (default) weights every time by 1.
         """
         self.method = method
         self.integrate_gradient = integrate_gradient

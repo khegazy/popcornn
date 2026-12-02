@@ -40,6 +40,11 @@ class Anneal(lr_scheduler.LRScheduler):
     scales by factors in (0, 1], so it cannot ramp a weight up from 0, and
     ``CosineAnnealingLR`` rises again after ``T_max`` instead of holding.
 
+    It sets the value from this closed form, not from the value of the
+    previous step, so inside ``SequentialLR`` it starts again from
+    :math:`v_0` at its milestone, and ``build_scheduler`` keeps it out of
+    ``ChainedScheduler``, where it would undo the other schedulers.
+
     Parameters
     ----------
     optimizer : torch.optim.Optimizer
@@ -118,10 +123,12 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     Raises
     ------
     TypeError
-        If ``settings`` is not a dict with a str ``name``, or the class
-        rejects its arguments.
+        If ``settings`` is not a dict with a str ``name``, ``schedulers`` is
+        not a list, or the class rejects its arguments.
     ValueError
-        If the name is not in ``SCHEDULERS``.
+        If the name is not in ``SCHEDULERS``, a ``SequentialLR`` holds a
+        ``SequentialLR`` or ``ChainedScheduler`` after its first scheduler,
+        or a ``ChainedScheduler`` holds an ``Anneal``.
     """
     if not isinstance(settings, dict) or not isinstance(settings.get("name"), str):
         raise TypeError(
@@ -136,9 +143,35 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
             "(ReduceLROnPlateau is not supported: it steps on a measured loss)."
         )
     if "schedulers" in arguments:
+        if not isinstance(arguments["schedulers"], list):
+            raise TypeError(
+                f"{settings['name']}: schedulers must be a list of scheduler "
+                f"dicts; got {arguments['schedulers']!r}."
+            )
         arguments["schedulers"] = [
             build_scheduler(optimizer, inner) for inner in arguments["schedulers"]
         ]
+        # Two combinations torch builds but cannot run as meant. SequentialLR
+        # restarts each later scheduler with step(0), which SequentialLR and
+        # ChainedScheduler do not take: TypeError at the milestone, mid-stage.
+        # ChainedScheduler composes schedulers that each change the value of
+        # the previous step; Anneal sets the value from its closed form, which
+        # undoes the others.
+        for position, inner in enumerate(arguments["schedulers"]):
+            if (
+                name == "sequentiallr"
+                and position > 0
+                and isinstance(
+                    inner, lr_scheduler.SequentialLR | lr_scheduler.ChainedScheduler
+                )
+            ) or (name == "chainedscheduler" and isinstance(inner, Anneal)):
+                raise ValueError(
+                    f"{settings['name']} cannot hold {type(inner).__name__} at "
+                    f"position {position} of its schedulers: sequentiallr can hold "
+                    "sequentiallr or chainedscheduler only first, and "
+                    "chainedscheduler cannot hold anneal (put anneal in "
+                    "sequentiallr instead)."
+                )
     return SCHEDULERS[name](optimizer=optimizer, **arguments)
 
 
