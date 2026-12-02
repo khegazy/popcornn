@@ -121,7 +121,7 @@ GROWING_STRING_LIMIT = {
         True: (1e-10, 1e-13),
         False: (2e-10, 2e-10),
     },  # 8.5e-12 8.4e-15, 2.0e-11 1.9e-11
-    "poly": {True: (5e-6, 2e-7), False: (5e-4, 2e-5)},  # 4.2e-7 1.2e-8, 2.0e-5 1.1e-6
+    "poly": {True: (5e-6, 2e-7), False: (5e-4, 2e-5)},  # 4.2e-7 1.2e-8, 2.01e-5 1.1e-6
     "gauss": {
         True: (5e-10, 5e-14),
         False: (5e-9, 1e-9),
