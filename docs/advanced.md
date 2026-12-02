@@ -189,7 +189,9 @@ Details:
   be given with finish steps known, and then wins. The learning-rate
   scheduler does not count: it changes the step size, not the loss. The
   stage-start line shows the check's start, for example
-  `threshold=1.0e-01 from iter 100`.
+  `threshold=1.0e-01 from iter 100`. When the check would start at or
+  after `num_optimizer_iterations`, it can never end the stage early,
+  and building the stage logs a warning.
 
 ### Examples
 

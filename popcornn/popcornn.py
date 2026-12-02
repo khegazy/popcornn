@@ -525,6 +525,21 @@ class Popcornn:
             **(optimizer_params or {}),
             track_ts=track_ts,
         )
+        # A convergence check that starts after the stage's last iteration can
+        # never end it early: say so, since the start may come from schedules.
+        if (
+            optimizer.threshold is not None
+            and optimizer.start_threshold_after >= num_optimizer_iterations
+        ):
+            logger.warning(
+                f"Stage {stage_idx}: the convergence check starts at iteration "
+                f"{optimizer.start_threshold_after} (start_threshold_after, or the "
+                "step at which the schedules stop changing), but the stage runs "
+                f"only {num_optimizer_iterations} iterations, so threshold="
+                f"{optimizer.threshold:g} can never end it early. Lower "
+                "start_threshold_after, shorten the schedules, or raise "
+                "num_optimizer_iterations."
+            )
 
         # The per-iter big JSON dump (gated on output_dir) reads the quadrature
         # nodes/values off the returned result (padaquad: .nodes / .y).

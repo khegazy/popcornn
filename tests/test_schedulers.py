@@ -1109,6 +1109,39 @@ def test_open_schedule_needs_start_threshold_after(mb_path_cpu, schedule):
     assert optimizer.start_threshold_after == 50
 
 
+# The part of Popcornn's warning that names a threshold that can never fire.
+NEVER_FIRES_WARNING = "can never end it early"
+
+
+@pytest.mark.parametrize(
+    ("keys", "warns"),
+    [
+        ({"threshold": 1.0, "start_threshold_after": 3}, True),
+        ({"threshold": 1.0, "start_threshold_after": 5}, True),
+        ({"threshold": 1.0, "start_threshold_after": 2}, False),
+        ({"threshold": None, "start_threshold_after": 5}, False),
+        ({"threshold": 1.0}, True),  # the pvre schedule settles at step 3
+    ],
+    ids=["at-n_iter", "after", "last-iteration", "no-threshold", "from-schedule"],
+)
+def test_threshold_that_can_never_fire_warns(
+    caplog, cheap_integrator_params, keys, warns
+):
+    """Test 4. A stage of 3 iterations (0 to 2) warns when its convergence
+    check starts at iteration 3 or later, given or from the schedules, and
+    only when a threshold is set."""
+    integrator_params = {**cheap_integrator_params, "integrate_gradient": False}
+    if "start_threshold_after" not in keys:
+        integrator_params["path_integrand_schedulers"] = {
+            "pvre": {"name": "anneal", "end_value": 0.5, "total_iters": 3}
+        }
+    stage = mb_stage(integrator_params, n_iter=3, track_ts=False, optimizer=keys)
+    with caplog.at_level(logging.WARNING, logger="popcornn"):
+        mb_popcornn(quiet=True).optimize_path(stage)
+    found = [r for r in caplog.records if NEVER_FIRES_WARNING in r.getMessage()]
+    assert len(found) == (1 if warns else 0)
+
+
 def test_learning_rate_schedule_does_not_delay_the_threshold(mb_path_cpu):
     """Test 4. The learning-rate scheduler changes the step size, not the
     gradient norm the threshold reads: it neither needs
