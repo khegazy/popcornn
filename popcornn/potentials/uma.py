@@ -58,8 +58,8 @@ class UMAPotential(BasePotential):
         """
         super().__init__(**kwargs)
         self.task_name = task_name
-        self.predictor = self.load_model(model_name, task_name)
-        self.n_eval = 0
+        self.predictor = self._load_model(model_name, task_name)
+        self._n_eval = 0
 
     def _cuda_device_context(self):
         """Make ``self.device`` the current CUDA device inside a ``with`` block.
@@ -94,10 +94,10 @@ class UMAPotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` in eV and ``forces`` ``[N, D]`` in eV/Å.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         with self._cuda_device_context():
             pred = self.predictor.predict(data)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = (
             pred["energy"]
             .unsqueeze(-1)
@@ -108,7 +108,7 @@ class UMAPotential(BasePotential):
         forces = pred["forces"].view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_name, task_name):
+    def _load_model(self, model_name, task_name):
         """Build fairchem's predictor for the named checkpoint and task, in ``self.dtype`` on ``self.device``."""
         # Pass self.dtype to fairchem's model through InferenceSettings.
         # fairchem's default is float32; without this, a float64 run would
@@ -132,7 +132,7 @@ class UMAPotential(BasePotential):
         ].head.training = True
         return calc.predictor
 
-    def data_formatter(self, positions):
+    def _data_formatter(self, positions):
         """Turn ``[N, D]`` positions into a fairchem batch of ``N`` ``AtomicData`` structures.
 
         Each structure carries the images' cell, periodic boundary conditions,

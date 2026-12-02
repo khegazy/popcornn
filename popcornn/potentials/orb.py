@@ -51,9 +51,9 @@ class OrbPotential(BasePotential):
             [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
-        self.model = self.load_model(model_path)
+        self.model = self._load_model(model_path)
         self.use_autograd = use_autograd
-        self.n_eval = 0
+        self._n_eval = 0
         self.atomic_numbers_embedding = one_hot(
             self.atomic_numbers, num_classes=118
         ).to(self.dtype)
@@ -72,10 +72,10 @@ class OrbPotential(BasePotential):
             ``energies`` ``[N, 1]`` and, with ``use_autograd=False``,
             ``forces`` ``[N, D]``.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         pred = self.model.predict(data)
         # pred = self.model(data.to_dict(), training=True)
-        self.n_eval += 1
+        self._n_eval += 1
         if self.use_autograd:
             # Forces are not computed on this branch.
             energies = pred["graph_pred"].view(*positions.shape[:-1], 1)
@@ -86,7 +86,7 @@ class OrbPotential(BasePotential):
             forces = forces.view(*positions.shape)
             return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_path):
+    def _load_model(self, model_path):
         """Load the pickled model onto the device in ``self.dtype`` and freeze its weights."""
         model = torch.load(model_path, weights_only=False, map_location=self.device)
         model.to(self.device).to(self.dtype)
@@ -94,7 +94,7 @@ class OrbPotential(BasePotential):
         model.requires_grad_(False)
         return model
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into Orb's ``AtomGraphs`` input for ``N`` structures.
 
         Edges join atoms within 10 Å, at most 20 per atom, without periodic

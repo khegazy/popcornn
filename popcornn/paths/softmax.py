@@ -9,12 +9,12 @@ from .base_path import BasePath
 from .linear import LinearPath
 
 
-class SquaredSoftmax(nn.Module):
+class _SquaredSoftmax(nn.Module):
     r"""Softmax of the negative squared, scaled inputs over the hidden units, $h = \mathrm{softmax}(-(s z)^2)$.
 
     It is the activation of [`SoftMaxPath`][popcornn.paths.softmax.SoftMaxPath]
-    and equals [`popcornn.paths.mlp.SquaredSoftmax`][popcornn.paths.mlp.SquaredSoftmax]
-    with ``tau = sharpening**2``.
+    and equals ``popcornn.paths.mlp._SquaredSoftmax`` with
+    ``tau = sharpening**2``.
     """
 
     def __init__(self, sharpening=1):
@@ -84,7 +84,7 @@ class SoftMaxPath(BasePath):
 
         self.mlp = nn.Sequential(
             nn.Linear(1, width, dtype=self.dtype, bias=True),
-            SquaredSoftmax(sharpening=sharpening),
+            _SquaredSoftmax(sharpening=sharpening),
             nn.Linear(
                 width, self.final_position.shape[-1], dtype=self.dtype, bias=True
             ),
@@ -92,7 +92,7 @@ class SoftMaxPath(BasePath):
         # with torch.no_grad():
         #     self.mlp[0].bias.mul_(self.mlp[0].weight.squeeze(-1))
         self.mlp.to(self.device)
-        self.neval = 0
+        self._neval = 0
 
         self.base = base if base is not None else LinearPath(**kwargs)
 

@@ -48,8 +48,8 @@ class MacePotential(BasePotential):
             [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
-        self.model = self.load_model(model_path)
-        self.n_eval = 0
+        self.model = self._load_model(model_path)
+        self._n_eval = 0
         # One-hot element encoding over the elements the model was trained on,
         # in the model's order.
         self.node_attrs = one_hot(self.atomic_numbers, num_classes=118)[
@@ -70,10 +70,10 @@ class MacePotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         pred = self.model(data.to_dict(), compute_force=False)
         # pred = self.model(data.to_dict(), training=True)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = pred["energy"].view(*positions.shape[:-1], 1)
         # forces = pred['forces'].view(*positions.shape)
         forces = self.calculate_conservative_forces(energies, positions)
@@ -81,7 +81,7 @@ class MacePotential(BasePotential):
         forces = forces.view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_path):
+    def _load_model(self, model_path):
         """Load the pickled model onto the device in ``self.dtype`` and freeze its weights."""
         # model = mace_off(device=self.device).models[0]
         # state_dict = torch.load(model_path, map_location=self.device)
@@ -94,7 +94,7 @@ class MacePotential(BasePotential):
         model.requires_grad_(False)
         return model
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into one batched graph of ``N`` structures in MACE's input format.
 
         Edges join atoms closer than the model's ``r_max``; the periodic

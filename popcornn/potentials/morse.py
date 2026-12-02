@@ -45,7 +45,7 @@ class MorsePotential(BasePotential):
         """
         super().__init__(**kwargs)
         self.alpha = alpha
-        # Filled on the first forward call by set_r0.
+        # Filled on the first forward call by _set_r0.
         self.r0 = None
 
     def forward(self, positions):
@@ -65,7 +65,7 @@ class MorsePotential(BasePotential):
             ``[N, K, D]``.
         """
         if self.r0 is None:
-            self.set_r0(self.atomic_numbers)
+            self._set_r0(self.atomic_numbers)
         positions_3d = positions.view(-1, self.n_atoms, 3)
         r = torch.norm(
             positions_3d[:, self.ind[0]] - positions_3d[:, self.ind[1]], dim=-1
@@ -84,7 +84,7 @@ class MorsePotential(BasePotential):
             forces_decomposed=forces_decomposed,
         )
 
-    def set_r0(self, atomic_numbers):
+    def _set_r0(self, atomic_numbers):
         """Compute the pair list and each pair's equilibrium distance.
 
         Sets ``self.ind``, the ``[2, K]`` indices of the atom pairs ``i < j``,

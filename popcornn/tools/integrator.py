@@ -311,7 +311,7 @@ class PathIntegrator:
             ).clone()
         )
         # The number of integrate_path calls so far.
-        self.N_integrals = 0
+        self._n_integrals = 0
         # The last result of integrate_path, and the IntegrationState (mesh and
         # batch size) that the main and loss solvers returned last. Each call
         # starts from its solver's state, since padaquad keeps nothing between
@@ -621,7 +621,7 @@ class PathIntegrator:
 
         # The norm of this call's gradient, which PathOptimizer's convergence
         # check reads.
-        integral_output.grad_norm = self.vector_norm(flat)
+        integral_output.grad_norm = self._vector_norm(flat)
 
         if self.track_ts:
             integral_output.samples = self._samples_from_result(result)
@@ -661,10 +661,10 @@ class PathIntegrator:
             integral_output.loss = result.integral.detach()  # [1]
 
         self.integral_output = integral_output
-        self.N_integrals += 1
+        self._n_integrals += 1
         return integral_output
 
-    def vector_norm(self, flat: torch.Tensor) -> torch.Tensor:
+    def _vector_norm(self, flat: torch.Tensor) -> torch.Tensor:
         """Reduce a flat gradient to one number with this integrator's ``norm``.
 
         ``"2"`` is the Euclidean (L2) norm and ``"max"`` the largest

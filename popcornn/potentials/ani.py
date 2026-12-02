@@ -49,8 +49,8 @@ class AniPotential(BasePotential):
             [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
-        self.model = self.load_model(model_path)
-        self.n_eval = 0
+        self.model = self._load_model(model_path)
+        self._n_eval = 0
 
     def forward(self, positions):
         """Evaluate the energies and forces.
@@ -66,14 +66,14 @@ class AniPotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` in eV and ``forces`` ``[N, D]`` in eV/Å.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         pred = self.model(data)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = pred.energies.view(*positions.shape[:-1], 1) * HARTREE_TO_EV
         forces = self.calculate_conservative_forces(energies, positions)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_path):
+    def _load_model(self, model_path):
         """Load the pickled model onto the device and freeze its weights."""
         # calc = ANICalculator(model_path)
         # model = calc.model
@@ -82,7 +82,7 @@ class AniPotential(BasePotential):
         model.requires_grad_(False)
         return model
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into TorchANI's ``(species, coordinates)`` input.
 
         Returns the atomic numbers repeated to ``[N, n_atoms]`` and the

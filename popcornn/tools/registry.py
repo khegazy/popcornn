@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import logging
 
 
-def register(
+def _register(
     registry: dict,
     builtins: frozenset,
     name: str,

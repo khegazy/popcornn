@@ -10,7 +10,7 @@ a user's own (see [Custom integrands][custom-integrands]).
 
 The module also holds the functions that turn names into weighted terms
 (``build_integrand_terms``), compute the path quantities
-(``resolve_variables``) and sum the weighted terms
+the integrands read, and sum the weighted terms
 (``evaluate_integrand_sum``), and the integration envelope, a weight on the
 path integral that depends on ``t`` (``IntegrationEnvelope``; see
 [Integration envelope][integration-envelope]).
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import torch
 
-from popcornn.tools.registry import register
+from popcornn.tools.registry import _register
 from popcornn.tools.scheduler import ScheduledValue
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 # The path quantities an integrand can read, for N values of t: time [N, 1],
 # positions, velocities and forces [N, D], energies [N, 1],
 # energies_decomposed [N, K] and forces_decomposed [N, K, D].
-# resolve_variables returns exactly these keys. The TS loss adds
+# _resolve_variables returns exactly these keys. The TS loss adds
 # reactant_energy and product_energy (see popcornn.optimization.ts_losses).
 INTEGRAND_VARIABLES = (
     "time",
@@ -54,8 +54,7 @@ class PathIntegrand(ABC):
     A subclass names the variables it reads in ``requires``, a tuple of
     names from ``INTEGRAND_VARIABLES`` (plus ``reactant_energy`` and
     ``product_energy`` in the TS loss), and implements ``evaluate``.
-    popcornn computes those variables from the path (``resolve_variables``)
-    and passes only them; an integrand never reads the path itself. The
+    popcornn computes those variables from the path and passes only them; an integrand never reads the path itself. The
     constructor's arguments come from ``path_integrand_kwargs``, or from a
     TS loss's ``kwargs``. See [Custom integrands][custom-integrands] for how
     to write one, and the variables' shapes and units.
@@ -410,7 +409,7 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     >>> [term.name for term in integrator.terms]
     ['pvre', 'speed']
     """
-    register(
+    _register(
         PATH_INTEGRANDS,
         BUILTIN_INTEGRANDS,
         name,
@@ -554,7 +553,7 @@ def build_integrand_terms(
     return terms
 
 
-def resolve_variables(
+def _resolve_variables(
     eval_time,
     path,
     requires,
@@ -836,7 +835,7 @@ def register_integration_envelope(name: str, envelope) -> None:
     # s is passed by position and the parameters by name, so *args and
     # **kwargs could never be set.
     named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    register(
+    _register(
         INTEGRATION_ENVELOPES,
         BUILTIN_INTEGRATION_ENVELOPES,
         name,
@@ -908,8 +907,10 @@ class IntegrationEnvelope:
         ValueError
             If ``name`` is unknown, a parameter is given to an envelope that
             does not use it or a required one is missing, a scheduler names
-            a parameter the envelope does not use, or ``check_settings``
-            fails.
+            a parameter the envelope does not use, or the starting values
+            are invalid: ``strength`` below 0, or an envelope that rejects its
+            parameters, returns a tensor of another shape than ``s``, or is
+            not 0 at ``s = 0`` and 1 at ``s = 1``.
         """
         if name not in INTEGRATION_ENVELOPES:
             raise ValueError(
@@ -951,9 +952,9 @@ class IntegrationEnvelope:
                 f"integration_envelope.schedulers has keys {sorted(stray)}, which "
                 f"are not parameters of the {name!r} envelope: {list(self.settings)}."
             )
-        self.check_settings()
+        self._check_settings()
 
-    def check_settings(self) -> tuple[float, dict[str, float]]:
+    def _check_settings(self) -> tuple[float, dict[str, float]]:
         """Check the current, possibly scheduled, values and return them.
 
         Returns
@@ -1010,9 +1011,11 @@ class IntegrationEnvelope:
         Raises
         ------
         ValueError
-            If the current values fail ``check_settings``.
+            If ``strength`` is below 0, or the envelope rejects its
+            parameters, does not return a tensor of the shape of ``s``, or is
+            not 0 at ``s = 0`` and 1 at ``s = 1`` (to 1e-10).
         """
-        strength, parameters = self.check_settings()
+        strength, parameters = self._check_settings()
         s = 1 - (time - (t_init + t_final) / 2).abs() / ((t_final - t_init) / 2)
         # Rounding can put s slightly below 0 at a bound (the Clenshaw-Curtis
         # and Runge-Kutta methods evaluate panel ends), where s ** order is
@@ -1037,7 +1040,7 @@ def evaluate_integrand_sum(
 
     The sum is $w(t) \sum_i c_i\, \ell_i(t)$, with $c_i$ the current weight
     of term $i$ and $w$ the optional ``weight``. The path quantities are
-    computed once for all terms (``resolve_variables``), and each term's
+    computed once for all terms, and each term's
     ``evaluate`` receives only the variables in its ``requires``, so
     reading an undeclared variable raises ``KeyError``.
 
@@ -1051,7 +1054,7 @@ def evaluate_integrand_sum(
         The path, with its potential set.
     cache : dict, optional
         Path quantities from an earlier call, reused if they were computed
-        at the same ``t`` (see ``resolve_variables``).
+        at the same ``t``.
     also_resolve : iterable of str, optional
         Variables to compute even if no term requires them.
         ``PathIntegrator`` asks for the energies, forces and velocities for
@@ -1079,7 +1082,7 @@ def evaluate_integrand_sum(
     """
     requires = {r for term in terms for r in term.integrand.requires}
     requires |= set(also_resolve)
-    variables = resolve_variables(eval_time, path, requires, **(cache or {}))
+    variables = _resolve_variables(eval_time, path, requires, **(cache or {}))
     variables.update(extra_variables or {})
 
     expected = (eval_time.shape[0], 1)

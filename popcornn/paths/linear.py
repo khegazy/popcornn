@@ -28,7 +28,7 @@ class LinearPath(BasePath):
             [`BasePath`][popcornn.paths.base_path.BasePath].
         """
         super().__init__(**kwargs)
-        self.vec = self.final_position - self.initial_position
+        self._vec = self.final_position - self.initial_position
 
     def get_positions(self, time: float):
         """Compute the configuration on the straight line at each value of the path parameter.
@@ -44,4 +44,4 @@ class LinearPath(BasePath):
         torch.Tensor
             Configurations of shape ``[N, D]``.
         """
-        return self.initial_position + time * self.vec
+        return self.initial_position + time * self._vec

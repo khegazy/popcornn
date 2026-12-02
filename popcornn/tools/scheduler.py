@@ -24,7 +24,7 @@ import math
 import torch
 from torch.optim import SGD, lr_scheduler
 
-from popcornn.tools.registry import register
+from popcornn.tools.registry import _register
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,7 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
     >>> values
     [1.0, 0.5, 0.25]
     """
-    register(
+    _register(
         SCHEDULERS,
         BUILTIN_SCHEDULERS,
         name,
@@ -284,7 +284,7 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     return SCHEDULERS[name](optimizer=optimizer, **arguments)
 
 
-def finish_step(settings) -> int | None:
+def _finish_step(settings) -> int | None:
     """Return the step from which a scheduler's value never changes again.
 
     It is the first such step, except for settings that change nothing over
@@ -343,11 +343,11 @@ def finish_step(settings) -> int | None:
     if cls is lr_scheduler.SequentialLR:
         # The last scheduler starts at the last milestone; a single scheduler
         # (no milestones) starts at step 0.
-        last = finish_step(settings["schedulers"][-1])
+        last = _finish_step(settings["schedulers"][-1])
         start = settings["milestones"][-1] if settings["milestones"] else 0
         return None if last is None else start + last
     if cls is lr_scheduler.ChainedScheduler:
-        steps = [finish_step(inner) for inner in settings["schedulers"]]
+        steps = [_finish_step(inner) for inner in settings["schedulers"]]
         return None if None in steps else max(steps)
     return None
 
@@ -401,7 +401,7 @@ class ScheduledValue:
         self.scheduler = (
             None if scheduler is None else build_scheduler(self._optimizer, scheduler)
         )
-        self.finish_step = 0 if scheduler is None else finish_step(scheduler)
+        self.finish_step = 0 if scheduler is None else _finish_step(scheduler)
         self._steps = 0
 
     @property

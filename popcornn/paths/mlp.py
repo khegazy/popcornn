@@ -8,7 +8,7 @@ from torch import nn
 from .base_path import BasePath
 from .linear import LinearPath
 
-# SharpActivation needs to know whether an activation saturates. A bounded
+# _SharpActivation needs to know whether an activation saturates. A bounded
 # activation (one that levels off at a constant for large |z|) is sharpened
 # as σ(κz), which keeps its plateau values. An unbounded one that grows like
 # z for large z is sharpened as σ(κz)/κ, which keeps that slope of 1.
@@ -22,14 +22,13 @@ _BOUNDED_ACTIVATION_TYPES = (
 )
 
 
-class TemperedSoftmax(nn.Module):
+class _TemperedSoftmax(nn.Module):
     r"""Softmax over the hidden units with a temperature factor, $h = \mathrm{softmax}(\tau z)$.
 
     The outputs at each point sum to 1. The larger ``tau``, the more the
     unit with the largest input dominates, so that each unit is active only
     on its own range of the path parameter. No path in popcornn uses this
-    class: ``MLPpath(activation="softmax")`` uses
-    [`SquaredSoftmax`][popcornn.paths.mlp.SquaredSoftmax].
+    class: ``MLPpath(activation="softmax")`` uses ``_SquaredSoftmax``.
     """
 
     def __init__(self, tau: float = 1.0):
@@ -54,7 +53,7 @@ class TemperedSoftmax(nn.Module):
         return f"tau={self.tau}"
 
 
-class SquaredSoftmax(nn.Module):
+class _SquaredSoftmax(nn.Module):
     r"""Softmax of the negative squared inputs over the hidden units, $h = \mathrm{softmax}(-\tau z^2)$.
 
     This is the activation of ``MLPpath(activation="softmax")``. The outputs
@@ -88,7 +87,7 @@ class SquaredSoftmax(nn.Module):
         return f"tau={self.tau}"
 
 
-class SharpActivation(nn.Module):
+class _SharpActivation(nn.Module):
     r"""A sharpened version of an activation function $\sigma$, with the same behavior far from zero.
 
     The sharpening factor $\kappa$ narrows the range of inputs over which the
@@ -198,18 +197,15 @@ class MLPpath(BasePath):
             The activation between the linear layers: the name of any class in
             ``torch.nn`` that can be built without arguments (``"gelu"``,
             ``"tanh"``, ``"silu"``, ...), case-insensitive. The special value
-            ``"softmax"`` uses
-            [`SquaredSoftmax`][popcornn.paths.mlp.SquaredSoftmax] and needs
-            ``depth=2``.
+            ``"softmax"`` uses a softmax over the hidden units,
+            $h = \mathrm{softmax}(-\kappa z^2)$, and needs ``depth=2``.
         kappa : float, default 1.0
             Sharpness of the activation. For an ordinary activation, a value
-            other than 1 wraps it in
-            [`SharpActivation`][popcornn.paths.mlp.SharpActivation], which
-            narrows its transition region by ``1/kappa``. In the developers'
+            other than 1 narrows its transition region by a factor ``1/kappa``. In the developers'
             tests, ``kappa = 10`` with GELU helped on reactions where the
             default stalled, and ``kappa`` of 100 or more made the
             optimization unstable. For ``"softmax"`` it is the factor
-            ``tau`` of ``SquaredSoftmax``: 1 gives nearly uniform weights,
+            $\kappa$ in the formula above: 1 gives nearly uniform weights,
             about 10 or more gives each hidden unit its own range of ``t``.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
@@ -230,13 +226,13 @@ class MLPpath(BasePath):
 
         if activation.lower() == "softmax":
             # Special case: a normalized basis of bumps along the path, with
-            # kappa used as the softmax's sharpness. See SquaredSoftmax.
+            # kappa used as the softmax's sharpness. See _SquaredSoftmax.
             if depth != 2:
                 raise ValueError(
                     f"activation='softmax' requires depth=2 (softmax in interior "
                     f"layers loses the partition-of-unity geometry); got depth={depth}"
                 )
-            self.activation = SquaredSoftmax(tau=kappa)
+            self.activation = _SquaredSoftmax(tau=kappa)
         else:
             activation_dict = {
                 key.lower(): key for key in dir(nn) if not key.startswith("_")
@@ -245,7 +241,7 @@ class MLPpath(BasePath):
             activation_class = getattr(nn, name)
             base_activation = activation_class()
             if kappa != 1.0:
-                self.activation = SharpActivation(base_activation, kappa)
+                self.activation = _SharpActivation(base_activation, kappa)
             else:
                 self.activation = base_activation
         self.kappa = float(kappa)
@@ -256,7 +252,7 @@ class MLPpath(BasePath):
         output_sizes = [*input_sizes[1:], self.final_position.shape[-1]]
         # Linear layers at even positions, the (shared) activation module
         # between them.
-        self.layers = [
+        self._layers = [
             nn.Linear(
                 input_sizes[i // 2], output_sizes[i // 2], dtype=self.dtype, bias=True
             )
@@ -265,7 +261,7 @@ class MLPpath(BasePath):
             for i in range(depth * 2 - 1)
         ]
 
-        self.mlp = nn.Sequential(*self.layers)
+        self.mlp = nn.Sequential(*self._layers)
         self.mlp.to(self.device)
 
         # self.embed = nn.Sequential(
@@ -275,7 +271,7 @@ class MLPpath(BasePath):
         # )
         # self.out = nn.Linear(width, self.final_position.shape[-1], bias=False, dtype=self.dtype, device=self.device)
 
-        self.neval = 0
+        self._neval = 0
 
         self.base = base if base is not None else LinearPath(**kwargs)
 

@@ -46,11 +46,11 @@ class NewtonNetPotential(BasePotential):
             [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
-        self.model = self.load_model(model_path)
+        self.model = self._load_model(model_path)
         # Neighbor-graph builder with the cutoff radius the model was built
         # with.
         self.transform = RadiusGraph(self.model.embedding_layer.norm.r)
-        self.n_eval = 0
+        self._n_eval = 0
 
     def forward(self, positions):
         """Evaluate the energies and forces.
@@ -65,9 +65,9 @@ class NewtonNetPotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         pred = self.model(data.z, data.disp, data.edge_index, data.batch)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = pred.energy.unsqueeze(-1)
         forces = pred.gradient_force
         # energies_decomposed = energies_decomposed.view(-1, self.n_atoms)
@@ -75,7 +75,7 @@ class NewtonNetPotential(BasePotential):
         forces = forces.view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_path):
+    def _load_model(self, model_path):
         """Load the first model of a NewtonNet ASE calculator and prepare it for popcornn.
 
         The model is put in evaluation mode, converted to ``self.dtype`` and
@@ -95,7 +95,7 @@ class NewtonNetPotential(BasePotential):
         model.embedding_layer.requires_dr = False
         return model
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into a batched graph with NewtonNet's neighbor list.
 
         The cell of every structure is zero, so no periodic images are used.

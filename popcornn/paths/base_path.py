@@ -124,7 +124,7 @@ class BasePath(torch.nn.Module):
             [`Popcornn`][popcornn.popcornn.Popcornn]).
         """
         super().__init__()
-        self.neval = 0
+        self._neval = 0
         self.find_ts = find_ts
         self.potential = None
         self.initial_position = images.positions[0]
@@ -342,7 +342,7 @@ class BasePath(torch.nn.Module):
         """
         time = self._reshape_in(time)
 
-        self.neval += time.numel()
+        self._neval += time.numel()
 
         positions = self.get_positions(time)
         if self.transform is not None:

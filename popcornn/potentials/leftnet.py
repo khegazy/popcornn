@@ -52,9 +52,9 @@ class LeftNetPotential(BasePotential):
             [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
-        self.model = self.load_model(model_path)
+        self.model = self._load_model(model_path)
         self.use_autograd = use_autograd
-        self.n_eval = 0
+        self._n_eval = 0
         # Keep the one-hot columns of H, C, N, O and atomic number 0, in this
         # order; every other element maps to a row of zeros.
         self.one_hots = one_hot(self.atomic_numbers, num_classes=118)[
@@ -74,12 +74,12 @@ class LeftNetPotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         if self.use_autograd:
             pred = self.model.forward_autograd(data)
         else:
             pred = self.model.forward(data)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = pred[0]
         forces = pred[1]
         energies = energies.view(*positions.shape[:-1], 1)
@@ -87,7 +87,7 @@ class LeftNetPotential(BasePotential):
         forces = forces.view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_path):
+    def _load_model(self, model_path):
         """Load the pickled model onto the device in ``self.dtype`` and freeze its weights."""
         model = torch.load(model_path, weights_only=False, map_location=self.device).to(
             self.dtype
@@ -96,7 +96,7 @@ class LeftNetPotential(BasePotential):
         model.requires_grad_(False)
         return model
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into one batched ``torch_geometric`` graph of ``N`` molecules."""
         n_atoms = torch.tensor(self.n_atoms, device=self.device)
         n_data = pos.numel() // (n_atoms * 3)

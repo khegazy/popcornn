@@ -51,8 +51,8 @@ from popcornn.tools.integrand import IntegrationEnvelope, register_integration_e
 from popcornn.tools.scheduler import (
     BUILTIN_SCHEDULERS,
     ScheduledValue,
+    _finish_step,
     build_scheduler,
-    finish_step,
     register_scheduler,
 )
 from tests import (
@@ -368,7 +368,7 @@ def test_finish_step(settings, expected):
     stepping there, so ``onecyclelr`` holds its last value instead of raising
     past ``total_steps``. None for schedules that never settle (periodic or
     unbounded) or that popcornn cannot read (a Python function)."""
-    assert finish_step(settings) == expected
+    assert _finish_step(settings) == expected
     value = ScheduledValue(1.0, settings)
     assert value.finish_step == expected
     if expected is None:

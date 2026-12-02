@@ -46,24 +46,24 @@ class CHGNetPotential(BasePotential):
         # The code below is unreachable; it is a draft adapted from the MACE
         # wrapper.
         super().__init__(**kwargs)
-        self.model = self.load_model(model_path)
-        self.n_eval = 0
+        self.model = self._load_model(model_path)
+        self._n_eval = 0
         self.node_attrs = one_hot(self.atomic_numbers, num_classes=118)[
             :, self.model.atomic_numbers
         ].double()
 
     def forward(self, positions):
         """Draft evaluation that returns energies only; unreachable while the constructor raises."""
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         pred = self.model(data.to_dict(), compute_force=False)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = pred["energy"].view(*positions.shape[:-1], 1)
         # forces = pred['forces'].view(*positions.shape)
         return PotentialOutput(energies=energies)
         # forces = forces.view(*positions.shape)
         # return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_path):
+    def _load_model(self, model_path):
         """Draft model loader; it would fail because no model class is imported yet."""
         # DEBUG: mace_off is not yet imported, import it and fix the line below
         model = None  # mace_off(device=self.device).models[0]
@@ -73,7 +73,7 @@ class CHGNetPotential(BasePotential):
         model.requires_grad_(False)
         return model
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Draft conversion of ``[N, D]`` positions into a batched graph, copied from the MACE wrapper."""
         n_atoms = self.n_atoms
         n_data = pos.numel() // (n_atoms * 3)

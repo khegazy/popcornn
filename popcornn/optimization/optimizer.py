@@ -318,7 +318,7 @@ class PathOptimizer:
         #####  Initialize optimizer  #####
         self.path = path
         if optimizer is not None:
-            self.set_optimizer(**optimizer)
+            self._set_optimizer(**optimizer)
         else:
             raise ValueError(
                 "Must specify optimizer parameters (dict) with key 'optimizer'"
@@ -332,7 +332,7 @@ class PathOptimizer:
         )
         self.converged = False
 
-    def set_optimizer(self, name, **config):
+    def _set_optimizer(self, name, **config):
         """Build the ``torch.optim`` optimizer of the path's parameters by class name.
 
         ``name`` is matched case-insensitively against the names in

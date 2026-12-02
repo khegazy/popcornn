@@ -53,7 +53,7 @@ class TSLossResult:
     bounds: tuple[torch.Tensor, torch.Tensor] | None = None
 
 
-class TSLoss:
+class _TSLoss:
     """The part the two TS losses share: a weighted sum of integrands.
 
     Not used directly: ``PathOptimizer`` builds a ``TSTimeLoss`` or a
@@ -132,7 +132,7 @@ class TSLoss:
         raise NotImplementedError
 
 
-class TSTimeLoss(TSLoss):
+class TSTimeLoss(_TSLoss):
     r"""The TS loss: weighted integrands evaluated at the TS.
 
     The loss is
@@ -203,11 +203,13 @@ class TSTimeLoss(TSLoss):
             p.grad = g if p.grad is None else p.grad + g
         return TSLossResult(
             value=value.detach().reshape(()),
-            grad_norm=integrator.vector_norm(torch.cat([g.reshape(-1) for g in grads])),
+            grad_norm=integrator._vector_norm(
+                torch.cat([g.reshape(-1) for g in grads])
+            ),
         )
 
 
-class TSRegionLoss(TSLoss):
+class TSRegionLoss(_TSLoss):
     r"""The TS region loss: weighted integrands integrated over a window around the TS.
 
     The loss is
@@ -230,7 +232,7 @@ class TSRegionLoss(TSLoss):
 
     # The window definitions: name -> (its one parameter, the values that
     # parameter may take, as the error message words them).
-    WINDOWS: ClassVar[dict[str, tuple[str, str]]] = {
+    _WINDOWS: ClassVar[dict[str, tuple[str, str]]] = {
         "fixed": ("half_width", "a number > 0"),
         "samples": ("n_samples", "an integer >= 1"),
         "energy": ("delta_energy", "a number > 0"),
@@ -313,18 +315,18 @@ class TSRegionLoss(TSLoss):
         super().__init__(names, scales, kwargs, schedulers)
         forms = ", ".join(
             f"{{'name': {name!r}, {parameter!r}: {values}}}"
-            for name, (parameter, values) in self.WINDOWS.items()
+            for name, (parameter, values) in self._WINDOWS.items()
         )
         if (
             not isinstance(window, dict)
             or not isinstance(window.get("name"), str)
-            or window["name"] not in self.WINDOWS
-            or set(window) != {"name", self.WINDOWS[window["name"]][0]}
+            or window["name"] not in self._WINDOWS
+            or set(window) != {"name", self._WINDOWS[window["name"]][0]}
         ):
             raise ValueError(
                 f"ts_region_loss.window must be one of {forms}; got {window!r}."
             )
-        parameter, values = self.WINDOWS[window["name"]]
+        parameter, values = self._WINDOWS[window["name"]]
         value = window[parameter]
         if isinstance(value, bool):  # a bool is an int to Python
             valid = False
@@ -401,7 +403,7 @@ class TSRegionLoss(TSLoss):
         ValueError
             If the window's bounds are not increasing.
         """
-        t_i, t_f = self.bounds(path, samples)
+        t_i, t_f = self._bounds(path, samples)
         if not bool(t_i < t_f):
             raise ValueError(
                 f"The TS region window {self.window!r} gave the bounds "
@@ -418,7 +420,7 @@ class TSRegionLoss(TSLoss):
             bounds=(t_i, t_f),
         )
 
-    def bounds(self, path, samples) -> tuple[torch.Tensor, torch.Tensor]:
+    def _bounds(self, path, samples) -> tuple[torch.Tensor, torch.Tensor]:
         """Return the bounds ``(t_i, t_f)`` of the window around ``path.ts_time``.
 
         Implements the definitions of ``window`` (see ``__init__``). It

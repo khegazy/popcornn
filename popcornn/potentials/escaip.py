@@ -86,7 +86,7 @@ class EScAIPPotential(BasePotential):
             potentials) and ``forces`` of shape ``[N, D]``, in the units of
             the training data.
         """
-        data = self.data_formatter(positions)
+        data = self._data_formatter(positions)
         pred = self.trainer.model(data)
         # Undo the normalization of the targets used in training.
         for key in pred:
@@ -95,7 +95,7 @@ class EScAIPPotential(BasePotential):
         forces = pred["forces"].view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def data_formatter(self, pos):
+    def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into one batched ``torch_geometric`` graph of ``N`` structures."""
         pos: torch.Tensor = pos.float()
         atomic_numbers: torch.Tensor = self.atomic_numbers

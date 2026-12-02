@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# initialize_path stops once loss_init (the mean squared displacement over all
+# initialize_path stops once _loss_init (the mean squared displacement over all
 # coordinates of all target points, in Å^2 for atomic systems) is below this.
 # Tests import it rather than copying the value.
 INIT_LOSS_THRESHOLD = 1e-8
@@ -93,7 +93,7 @@ def randomly_initialize_path(
     return initialize_path(path, times, rnd_dims)
 
 
-def loss_init(
+def _loss_init(
     path: BasePath, times: torch.Tensor, positions: torch.Tensor
 ) -> torch.Tensor:
     """Return the mean squared displacement between the path at ``times`` and ``positions``.
@@ -145,7 +145,7 @@ def initialize_path(
     ``Popcornn`` calls it when it gets more than two images: the images
     become the target points, at evenly spaced values of the path parameter
     ``t``, and the Adam optimizer (a gradient-descent method) minimizes
-    ``loss_init``, the mean squared displacement, until the path passes
+    the mean squared displacement between the path and the images until the path passes
     through them. Progress is logged at INFO (start and end) and DEBUG
     (every 1000 steps) on the ``popcornn.optimization.initialize_path``
     logger.
@@ -188,7 +188,7 @@ def initialize_path(
     optimizer = torch.optim.Adam(path.parameters(), lr=lr)
     for n_steps in range(max_steps + 1):
         optimizer.zero_grad()
-        loss = loss_init(path, times, init_points)
+        loss = _loss_init(path, times, init_points)
         # A NaN loss never passes the threshold check, so without this a NaN
         # target would run every step and return NaN parameters.
         if not torch.isfinite(loss):
