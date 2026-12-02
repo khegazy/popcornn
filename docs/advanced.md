@@ -1,26 +1,28 @@
 # Advanced
 
-Topics beyond the first-time user path.
+Topics beyond a first run: several stages, schedules of the loss weights
+and the learning rate, the integration envelope, the transition-state (TS)
+losses, how the TS is found, and the progress output. Throughout, `t` is
+the path parameter, a number from 0 (reactant) to 1 (product) that labels
+points along the path; it is not physical time.
 
 ## Multi-stage optimization
 
-`Popcornn.optimize_path` accepts an arbitrary number of stage dicts.
-Each stage picks up the path from where the previous one left off, then
-swaps in its own potential, loss, and optimizer settings. The
-canonical pattern is **clash-resolution then MLIP-driven saddle search**:
+`Popcornn.optimize_path` accepts any number of stage dicts. Each stage
+starts from the path the previous one ended with, and builds its own
+potential, integrator and optimizer. The common pattern is a stage that
+removes atom clashes, followed by a stage on a machine-learned interatomic
+potential (MLIP) that finds the TS. This is `examples/configs/gg3.yaml`
+written in Python, with `mep` a `Popcornn` object built from the images:
 
 ```python
 mep.optimize_path(
     {
         # stage 1: cheap repulsive geodesic interpolation
         "potential_params": {"name": "repel"},
-        "integrator_params": {
-            "path_integrand_names": "geodesic",
-            "rtol": 0.5,
-            "atol": 0.05,
-        },
+        "integrator_params": {"path_integrand_names": "geodesic", "rtol": 1.0},
         "optimizer_params": {
-            "optimizer": {"name": "adam", "lr": 5.0e-3},
+            "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
         },
         "num_optimizer_iterations": 1000,
@@ -33,51 +35,46 @@ mep.optimize_path(
             "model_name": "uma-s-1p1",
             "task_name": "omol",
         },
-        "integrator_params": {
-            "path_integrand_names": "pvre_pseudo_huber",
-            "path_integrand_kwargs": {
-                "pvre_pseudo_huber": {"delta": 0.05},
-            },
-        },
+        "integrator_params": {"path_integrand_names": "pvre", "rtol": 1.0},
         "optimizer_params": {
-            "optimizer": {"name": "adam", "lr": 5.0e-3},
-            "threshold": 5.0e-3,
+            "optimizer": {"name": "adam", "lr": 0.01},
+            "threshold": 0.1,
         },
         "num_optimizer_iterations": 1000,
     },
 )
 ```
 
-You can chain more stages — switch loss functions mid-optimization,
-step the learning rate down across stages, swap potentials. The path's
-network parameters are persistent state on the `Popcornn` instance.
+You can chain more stages, for example to switch integrands, lower the
+learning rate, or change potentials. The path's network parameters carry
+over from stage to stage; everything else, including the schedules and the
+batch size the integrator found, starts again in each stage.
 
 ### Choice of stage-2 loss
 
-The shipped recipe uses `pvre_pseudo_huber` at the
-$\delta = 0.05$ derived from $F_2^{\text{target}}$
-(see [Convergence](convergence.md)). The pseudo-Huber form is smooth
-at the saddle so adaptive Gauss–Kronrod doesn't have to refine across
-the kink that plain `pvre` has there. For most reactions, no further
-multi-stage loss-schedule is needed.
+The example configurations use `pvre` in the stage that finds the TS, with
+the `threshold` of [Convergence](convergence.md). Two alternatives, in a
+stage of their own or in place of `pvre`:
 
-When you might want a separate warm-up:
+- **`pvre_pseudo_huber`** has no corner where $\mathrm{d}E/\mathrm{d}t$
+  changes sign, so the adaptive quadrature (numerical integration that
+  places more points where the integrand changes quickly) does not refine
+  around the peaks and dips of the energy. Its gradient is about $\delta$
+  times smaller, so its `threshold` is too (see
+  [Convergence](convergence.md#a-smooth-alternative-pvre_pseudo_huber)).
+- **`pvre_squared`** is smooth too, but its gradient shrinks as the path
+  approaches its optimum, so progress slows near the end. It can serve as
+  a first stage before `pvre`.
 
-- **`pvre_squared`** has a $C^\infty$-smooth integrand and a
-  gradient $\propto 2(v\!\cdot\!F)$ that drives the path quickly toward
-  the MEP but plateaus near the saddle. Sometimes useful as a stage-1
-  warm-up before `pvre_pseudo_huber` — but in practice the
-  pseudo-Huber's small-$|s|$ quadratic regime already covers what
-  `pvre_squared` was for, so this combination is rarely shipped.
-- **`pvre`** (the sharp $L_1$ form) keeps pushing once warm-started
-  but pays for adaptive-quadrature refinement around its sign-kink.
-  Prefer `pvre_pseudo_huber` unless you specifically want the
-  sign-driven behavior.
+See [Loss functions](loss-functions.md) for all integrands.
 
 ## Schedulers
 
-A scheduler changes a value once per optimizer step. One mechanism
-schedules every value popcornn can change during a stage:
+A *scheduler* is a rule that changes a value once per iteration
+(optimizer step), for example a learning rate that decays, or a loss
+weight that ramps up. The *learning rate* is the size of each optimizer
+step in the path's parameters. One mechanism schedules every value
+popcornn can change during a stage:
 
 | Value | Where its schedulers go |
 | --- | --- |
@@ -212,8 +209,8 @@ integrator_params:
         - {name: anneal, end_value: 0.1, total_iters: 100}
 ```
 
-Leave the TS loss off for the first 3/4 of the stage, to avoid steering
-toward an inferior path, then turn it on (same note):
+Leave the TS loss off for the first 3/4 of a 1000-iteration stage, to
+avoid steering toward an inferior path, then turn it on (same note):
 
 ```yaml
 optimizer_params:
@@ -303,8 +300,8 @@ Register before `Popcornn.optimize_path`.
 
 ## Integration envelope
 
-An **integration envelope** weights the path integral in time. With one
-set, the path integral becomes
+An **integration envelope** is a weight on the path integral that
+depends on `t`. With one set, the path integral becomes
 
 $$
 \mathcal{L} = \int_{t_0}^{t_1} w(t)\, L(t)\, dt, \qquad
@@ -319,9 +316,12 @@ $\lambda$ the `strength`, and $s$ runs from 0 at the bounds to 1 at
 $t_m$. The envelope function $e$ is 0 at $s = 0$ and 1 at $s = 1$, so
 $w$ is 1 at the bounds and $1/(1 + \lambda)$ at $t_m$: the ends of the
 path are weighted more than its middle. Scheduling `strength` to 0 ends
-with every time weighted evenly, which makes the envelope a curriculum
-(Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D). The
-built-in envelope functions:
+with every `t` weighted evenly. This makes the envelope a *curriculum*, a
+schedule that changes what the loss emphasizes during optimization: the
+growing-string-like curriculum of Hegazy et al., 2026,
+[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
+Note D, which describes it in words. The formula (2) is popcornn's own.
+The built-in envelope functions:
 
 | `name` | $e(s)$ | Parameters |
 | --- | --- | --- |
@@ -357,8 +357,8 @@ weighted integral (2), and the convergence check reads the gradient of
 ### Example: an envelope that grows from the endpoints
 
 The config above is a curriculum analogous to the growing string method
-(GSM; Peters, Heyden, Bell & Chakraborty, 2004, *J. Chem. Phys.* 120,
-7877). GSM starts from two short strings at the reactant and the
+(GSM; Peters, Heyden, Bell and Chakraborty, 2004, *J. Chem. Phys.* 120,
+7877, [doi:10.1063/1.1691018](https://doi.org/10.1063/1.1691018)). GSM starts from two short strings at the reactant and the
 product, adds images at their free ends and relaxes them, and so grows
 the two strings toward each other until they join. Here, while
 `strength` is large, the weight is near 1 only close to the endpoints
@@ -433,9 +433,11 @@ envelopes are the functions `sine_envelope`, `poly_envelope`,
 
 ## Transition-state losses
 
-The **TS loss** is an extra loss evaluated at the predicted TS time
-$t_\text{TS}$ (Hegazy et al., arXiv:2611.22272 (2026), Supplementary
-Note B.5, Eq. B47):
+The **TS loss** is an extra loss evaluated at the path parameter
+$t_\text{TS}$ of the TS that each iteration's TS search finds (Hegazy et
+al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+Supplementary Note B.5, Eq. B47, with one integrand; popcornn allows a
+weighted sum):
 
 $$L_\text{TS} = \sum_j w_j\, \ell_j\big(x(t_\text{TS})\big),$$
 
@@ -463,7 +465,11 @@ so a loss on the barrier is possible; see
 there. Each iteration, $t_\text{TS}$ comes from that iteration's TS
 search and is held fixed, so no gradient flows through the search. The
 gradient of $L_\text{TS}$ is added to the path integral's gradient
-before the Adam step. Details:
+before the optimizer step. The paper reports that in its tests the TS
+losses made the path converge faster but to worse paths, often of
+multi-step reactions, so it did not use them, and suggests turning them on
+near the end of the optimization (Supplementary Notes B.5 and D; the
+`sequentiallr` example in [Schedulers](#examples) does this). Details:
 
 - **Convergence ignores it.** The `threshold` check reads only the path
   integral's gradient norm. At the optimum of the combined loss, that
@@ -484,8 +490,8 @@ before the Adam step. Details:
 
 The **TS region loss** integrates the integrands over a window
 $[t_i, t_f]$ around $t_\text{TS}$, instead of evaluating them at one
-time (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note B.5,
-Eq. B48):
+point (Hegazy et al., 2026, Supplementary Note B.5, Eq. B48, with one
+integrand):
 
 $$L_\text{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,dt, \qquad t_i < t_\text{TS} < t_f.$$
 
@@ -524,9 +530,12 @@ Details:
   iteration's TS search, and no gradient flows through it. A second
   integrator, with the stage's integrator settings but the region's own
   integrands and tolerances, integrates the gradient over the window and
-  adds it to the path integral's gradient before the Adam step.
+  adds it to the path integral's gradient before the optimizer step. It
+  uses the batch size the stage's integrator found (see
+  [`max_batch`](memory-and-oom.md#2-max_batch)), and no integration
+  envelope.
 - **Tolerances.** The default `rtol` of 0.01 is tighter than the path
-  integral's 1. On a converged Müller-Brown path, with `F_mag` and a
+  integral's 1. In the developers' tests on a converged Müller–Brown path, with `F_mag` and a
   `fixed` window of half-width 0.02, the region gradient was off by up
   to 19% at `rtol` 1 and by up to 2.3% at 0.01. A smaller `rtol` did not
   help: the corner of $|F|$ at the TS, inside the window, limits the
@@ -548,23 +557,29 @@ Details:
 - Weights can be scheduled with `schedulers`, keyed by name (see
   [Schedulers](#schedulers)); on an iteration where every weight is 0,
   the loss is not evaluated.
-  On Müller-Brown the region integral took 7 to 77 extra quadrature
-  points per iteration, against about 77 for the path integral.
+  In the same tests on Müller–Brown, the region integral took 7 to 77
+  extra quadrature points per iteration, against about 77 for the path
+  integral.
 
 ### How the TS is found
 
-The TS itself is picked by `BasePath.ts_search`. On the
-per-quadrature-point sample cache the integrator already collects, it
-finds every **peak** of the energy strictly between the endpoints (where
-`dE/dt` goes from positive to non-positive between two samples),
-linearly interpolates $t$ to `dE/dt = 0` inside each, evaluates the
-path at every peak and at both endpoints in one batched forward, and
-keeps the peak with the highest model-truth energy. Consequences:
+The TS search (`path.ts_search`, run at every iteration and at the end of
+each stage while `track_ts` is on) follows Hegazy et al., 2026,
+Sec. 4.1.5, with three small differences that the code reference of
+`BasePath.ts_search` lists. It reads the
+energy and its slope `dE/dt` at the points where the integrator already
+evaluated the path (the quadrature points), so it adds only one small
+evaluation of the path. It finds every **peak** of the energy strictly
+between the endpoints (where `dE/dt` goes from positive to zero or
+negative between two neighboring points), interpolates $t$ linearly to
+`dE/dt = 0` inside each, evaluates the path and potential again at every
+peak and at both endpoints in one call, and keeps the peak with the
+highest of these energies. Consequences:
 
-- On wiggly paths (high-capacity MLP, adversarial quadrature,
-  multi-basin landscapes) with several peaks, the model-truth ranking
-  picks the rate-limiting saddle. Dips (energy minima) are never
-  candidates.
+- On a path with several peaks, the peaks are ranked by their energies
+  evaluated again at the interpolated $t$, not by the sampled energies,
+  so the highest barrier is the one reported. Dips (energy minima) are
+  never candidates.
 - An endpoint is never the TS. The TS must be strictly higher in energy
   than both the reactant ($t = 0$) and the product ($t = 1$). A path
   with no peak, or whose highest peak is not higher than both endpoints
@@ -573,18 +588,27 @@ keeps the peak with the highest model-truth energy. Consequences:
   are minima, so `dE/dt` there is zero up to rounding and its sign is
   noise.
 
-With a TS, the call populates `path.ts_time`, `path.ts_energy`,
-`path.ts_force`, `path.ts_force_mag`, `path.barrier`
-($E_\text{TS} - E_R$, positive) and `path.endpoint_energies` (the
+With a TS, the search sets `path.ts_time` (its $t$), `path.ts_energy`
+(eV), `path.ts_force` (eV/Å), `path.ts_force_mag` (for atomic systems the
+largest force on any one atom, often called fmax; for the analytic
+potentials the norm of the whole force), `path.barrier`
+($E_\text{TS} - E_R$, positive, eV) and `path.endpoint_energies` (the
 energies at $t = 0$ and $t = 1$ that the TS was compared with). Without
-one, these six are `None` and `Popcornn.get_ts()` raises `ValueError`. Every call also sets
-`path.n_peaks`, the number of peaks found.
+one, these six are `None` and `Popcornn.get_ts()` raises `ValueError`.
+Every search also sets `path.n_peaks`, the number of peaks found. The
+extra evaluation has $2 + n_\text{peaks}$ points, usually 3.
 
 ## Logging per-iteration state
 
 Every run prints a progress table to the screen (stdout): one header at
 stage start, one row per iteration, plus the convergence and stage-end
 lines. Columns: `iter / step_s / loss / grad / ts_loss / ts_grad / tsr_loss / tsr_grad / tsr_t_i / tsr_t_f / barrier / force / ts_time / peaks`.
+`step_s` is the iteration's wall-clock time in seconds, `grad` the
+gradient norm that the convergence check reads (see
+[Convergence](convergence.md)), `barrier` the energy of the TS above the
+reactant, `force` the Euclidean norm of the force at the TS over all
+coordinates (not the largest force on one atom), and `peaks` the number
+of energy peaks the TS search found. An empty value prints as `—`.
 The table is on by default, with no setup needed. It is written through Python's
 standard `logging` module, at INFO, on loggers named `popcornn.*`.
 Two `Popcornn` constructor arguments control where it goes:
@@ -609,15 +633,18 @@ attaches nothing, and the records follow your configuration. If you
 call `logging.config.dictConfig` after importing popcornn, pass
 `disable_existing_loggers=False`, otherwise it disables popcornn's loggers.
 
-For a programmatic record of the scalar metrics, pass `log_path=<dir>`
-to the `Popcornn` constructor. Each stage `i` writes one JSONL row per
-iteration to `<dir>/stage_<i>_metrics.jsonl` with fields:
+For a record of the numbers that a script can read, pass `log_path=<dir>`
+to the `Popcornn` constructor. Each stage `i` writes one line of JSON per
+iteration (the JSON Lines format) to `<dir>/stage_<i>_metrics.jsonl`,
+overwriting a file of the same name. The fields:
 
 ```
 iter, loss, grad_norm, ts_loss, ts_grad_norm, tsr_loss, tsr_grad_norm, tsr_t_i, tsr_t_f, ts_loss_skips, lr, <scheduled values>, step_s, wall_s, converged, barrier, ts_force_norm, ts_time, n_peaks
 ```
 
-`lr` and the scheduled values are those the iteration used. The
+`step_s` is the iteration's time and `wall_s` the time since the stage
+started, in seconds; `converged` is whether the convergence check has
+fired. `lr` and the scheduled values are those the iteration used. The
 scheduled values are every weight and parameter that a
 [scheduler](#schedulers) can change, scheduled or not:
 `path_scale_<name>` for each path integrand, `ts_scale_<name>` and
@@ -641,19 +668,19 @@ loss's value, the norm of its gradient, and its window; the `tsr_*`
 table columns) are null when the stage has no TS region loss or the
 path has no TS, and `tsr_loss` also when `track_loss` is off.
 
-After the optimizer-loop trigger fires, popcornn runs **one diagnostic
-integration and TS search** (in stages with `track_ts` on) and reports
-the barrier and `|F|` at the predicted TS on the stage-end line:
+At the end of each stage with `track_ts` on, after the last iteration,
+popcornn integrates the path once more (with the loss, whatever
+`track_loss` says) and runs one more TS search, so that the stage-end
+line and `get_ts()` describe the final path. The stage-end line reports
+the barrier (eV) and the Euclidean norm of the force at the TS (eV/Å):
 
 ```
 stage 0 done  iters=5  time=0.4s  time/iter=0.0878s  barrier=119.2379  ts_force_norm=86.1377
 ```
 
 When the path has no TS, or the stage has `track_ts` off, both values
-print as `—`.
-
-This is the most reliable single number for "how converged did this
-stage actually get".
+print as `—`. Compare `ts_force_norm` with the force you aimed for (see
+[Convergence](convergence.md)).
 
 ## Custom path integrands
 
@@ -662,4 +689,5 @@ region loss, see [Custom integrands](custom-integrands.md).
 
 ## Custom path / potential classes
 
-See [Paths](paths.md) and [Potentials](potentials.md).
+See [Adding your own path representation](paths.md#adding-your-own-path-representation)
+and [Adding your own potential](potentials.md#adding-your-own-potential).

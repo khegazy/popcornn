@@ -247,9 +247,9 @@ class pVREPseudoHuber(PathIntegrand):
     A smooth form of ``pvre_huber``, with the same limits: $s^2/2$ as
     $\delta \to \infty$ and $\delta |s|$ as $\delta \to 0$. Its derivative
     $s / \sqrt{1 + (s/\delta)^2}$ is smooth and bounded by $\delta$, so the
-    adaptive quadrature has no corner to refine around. It is the integrand
-    of the shipped configurations for molecules; see
-    [Convergence][convergence] for how to choose $\delta$.
+    adaptive quadrature has no corner to refine around. No example
+    configuration uses it; see [Convergence][convergence] for how to choose
+    $\delta$.
     """
 
     requires = ("forces", "velocities")

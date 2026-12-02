@@ -1,19 +1,18 @@
 # Popcornn
 
-**Pop**cornn is a tool for finding how a chemical reaction gets from a
-starting structure (the **reactant**) to an ending structure (the
-**product**). Given those two structures, popcornn fits a smooth path
-between them and then bends that path until it crosses the lowest-energy
-barrier the chosen energy model can find.
+**Pop**cornn (*Path Optimization with a Continuous Representation Neural
+Network*) finds how a chemical reaction gets from a starting structure
+(the **reactant**) to an ending structure (the **product**), and the
+transition state on the way. Given those two structures and an energy
+model, popcornn represents the reaction path as one smooth curve, computed
+by a small neural network, and adjusts the network until the path crosses
+the lowest energy barrier it can find. The method is described in
+Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272).
 
-The energy model can be a simple analytic toy (Wolfe, Müller–Brown), a
-classical force field, or a modern machine-learned interatomic potential
-(MACE, Orb, UMA, …). The path itself is represented by a small neural
-network, so the whole thing is differentiable and trains by gradient
-descent.
-
-If "lowest-energy barrier" sounds unfamiliar, that's fine — see
-[`docs/concepts.md`](docs/concepts.md) for a one-page background.
+The energy model can be an analytic test surface (Müller–Brown,
+Wolfe–Schlegel), a simple pair potential, or a machine-learned
+interatomic potential (UMA, MACE, Orb, ...). For background on reaction
+paths and transition states, see [`docs/concepts.md`](docs/concepts.md).
 
 ## Installation
 
@@ -31,15 +30,16 @@ environment with pip's cache off. It downloads 137 packages, mostly
 PyTorch with its CUDA libraries and `fairchem-core`, and the
 environment then takes 6.1 GB. On a slower network it takes longer.
 
-That gets you everything you need for the analytic potentials. Each
-machine-learned potential (MACE, Orb, UMA, …) has its own install steps —
-see [`docs/potentials.md`](docs/potentials.md).
+That installs everything the analytic potentials, the pair potentials
+and UMA need (UMA's weights also need a Hugging Face login). Every other
+machine-learned potential (MACE, Orb, ...) needs its own package; see
+[`docs/potentials.md`](docs/potentials.md).
 
 ## Examples
 
-The shipped configs in `examples/configs/` go from analytic 2D toys
-to a published organic-chemistry benchmark. Run any of them from the
-`examples/` directory with
+The configs in `examples/configs/` go from two-dimensional analytic
+surfaces to a reaction from a published organic-chemistry benchmark. Run
+any of them from the `examples/` folder with
 
 ```bash
 python run.py --config configs/<name>.yaml
@@ -66,35 +66,43 @@ Müller–Brown took 48 to 504 iterations to the same barrier (see
 "Known issues" under 0.4.0 in the [CHANGELOG](CHANGELOG.md)). †Timed without imports or writing
 the output (the `Popcornn` constructor and `optimize_path` only).
 
-Each run writes the optimized path and predicted transition state to
-`popcornn_path.xyz` / `popcornn_ts.xyz`; the second is not written when the
-path has no transition state. To swap in your own reaction,
-point `images:` in the config at an `xyz` or `traj` file with at least
-the reactant and product structures. The
-[Getting Started guide](docs/getting-started.md) walks through this
-from scratch.
+The configs set `device: cuda`; on a machine without an NVIDIA GPU,
+change it to `cpu`. A run on atoms writes the optimized path to
+`popcornn_path.xyz` and the predicted transition state to
+`popcornn_ts.xyz` (not written when the path has no transition state); a
+run on a two-dimensional surface draws the path in `popcornn_path.pdf`.
+To run your own reaction, point `images:` in the config at an `xyz` or
+`traj` file with the reactant first and the product last; the
+[Getting started guide](docs/getting-started.md) walks through this, and
+[`docs/structures.md`](docs/structures.md) explains how to prepare the
+structures.
 
 ## Where to go next
 
-- [Getting Started](docs/getting-started.md) — install through first
-  custom run.
-- [Concepts](docs/concepts.md) — what a reaction path is, what the
-  transition state is, why a neural network represents the path.
-- [Configuration reference](docs/configuration.md) — every key in the
-  YAML config.
-- [Potentials](docs/potentials.md) — what's built in and how to install
-  the MLIPs.
-- [Convergence](docs/convergence.md) — picking `threshold` and
+- [Getting started](docs/getting-started.md): from installation to a
+  run on your own reaction.
+- [Concepts](docs/concepts.md): what a reaction path and a transition
+  state are, and why a neural network represents the path.
+- [Input structures](docs/structures.md): preparing the reactant, product
+  and intermediate structures, and reading the output.
+- [Configuration reference](docs/configuration.md): every key of a
+  config.
+- [Potentials](docs/potentials.md): what is built in, and how to install
+  the machine-learned potentials.
+- [Convergence](docs/convergence.md): choosing `threshold` and
   `patience` for your system.
-- [Memory & OOM](docs/memory-and-oom.md) — what to do if you run out of
-  GPU memory.
-- [Advanced](docs/advanced.md) — multi-stage optimization, schedulers,
+- [Memory & OOM](docs/memory-and-oom.md): what to do if the GPU runs out
+  of memory.
+- [Advanced](docs/advanced.md): multi-stage optimization, schedulers,
   transition-state losses.
+- [Glossary](docs/glossary.md): the terms the documentation uses.
 
 ## Citing
 
-If you use popcornn in your research, please cite this repository. A
-citable release is on the way; until then, link to the GitHub repo.
+If you use popcornn in your research, please cite this repository. The
+method is described in Hegazy et al., 2026, "Neural Network Path
+Optimization for Finding Transition States on a Machine Learned
+Potential", [arXiv:2611.22272](https://arxiv.org/abs/2611.22272).
 
 ## Support and contributing
 

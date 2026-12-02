@@ -1,135 +1,273 @@
 # Potentials
 
-A *potential* in popcornn is an energy model: given atomic positions
-it returns an energy (and ideally a force). Popcornn ships with a mix
-of analytic toy potentials and wrappers around external machine-learned
-interatomic potentials (MLIPs).
+A *potential* in popcornn is the energy model: given a batch of
+[configurations](glossary.md#configuration) it returns their energies and,
+usually, the forces on the atoms. Popcornn ships analytic test surfaces,
+simple pair potentials, and wrappers around external machine-learned
+interatomic potentials ([MLIPs](glossary.md#mlip)).
 
-You select one with `potential_params.name` in your YAML config:
+Each [stage](glossary.md#stage) of a run picks its own potential with
+`potential_params`: a `name` (case-insensitive) plus that potential's own
+keys, listed [below](#per-potential-keys).
 
 ```yaml
 optimization_params:
   - potential_params:
-      name: uma            # <--
+      name: uma
       model_name: uma-s-1p1
       task_name: omol
     ...
 ```
 
+In Python, [`get_potential`][popcornn.potentials.get_potential] builds a
+potential by the same name. An unknown name raises `ValueError`.
+
 ## Built-in analytic potentials
 
-These work out of the box, no extra installs needed. Useful for
-sanity-checking the optimization machinery on cheap 2D / few-atom
-systems.
+These need no extra package. The first four take bare coordinates as
+[images](structures.md#accepted-inputs) and are unitless; they are useful
+for checking a setup in seconds on a CPU. The pair potentials need
+`ase.Atoms` images and use Å and eV.
 
 | `name` | What it is |
 | --- | --- |
-| `wolfe_schlegel` | 2D Wolfe–Quapp surface. Two minima, two saddles. |
-| `muller_brown` | 2D Müller–Brown. Three minima, two saddles. Classic NEB benchmark. |
-| `schwefel` | 2D Schwefel surface. |
-| `sphere` | 2D quadratic bowl. |
-| `constant` | Returns zero energy. Useful for testing. |
-| `harmonic` | All-atom pairwise harmonic potential around the sum of covalent radii, switched off beyond `r_max` by a sigmoid. |
-| `lennard_jones` | All-atom Lennard-Jones. |
-| `morse` | All-atom Morse pair potential. |
-| `repel` | All-atom soft-repulsive potential. **Use this with `path_integrand_names: geodesic` as a pre-step to fix atom clashes.** |
+| `muller_brown` | The two-dimensional Müller–Brown surface: three minima connected by two saddle points, with a curved minimum-energy path. The classic benchmark for reaction-path methods (Müller and Brown, 1979, [doi:10.1007/BF00547608](https://doi.org/10.1007/BF00547608)). |
+| `wolfe_schlegel` | A two-dimensional quartic surface of the Wolfe–Quapp type, $E = 10\,(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.2x + 0.1y)$, with three minima and three saddle points, so a path can cross different saddles. |
+| `schwefel` | The Schwefel function, a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. |
+| `sphere` | A quadratic bowl, $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
+| `constant` | Meant to be a flat surface of energy `scale` (default 1.0) with zero force. **It does not work:** its `forward` raises `AttributeError` (see [the `constant` potential](#constant)). |
+| `lennard_jones` | The 12-6 Lennard-Jones pair potential, with the same $\varepsilon$ and $\sigma$ for every pair; minimum-image distances in periodic cells. Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
+| `morse` | A Morse potential between every pair of atoms, with a well depth of 1 eV at the sum of their covalent radii. Uses plain distances, not the cell. |
+| `harmonic` | A harmonic spring between every pair of atoms, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, not the cell. |
+| `repel` | A soft repulsion between every pair of atoms, the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); minimum-image distances in periodic cells. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see [below](#why-a-separate-repel-pre-step). |
+
+The pair potentials and `schwefel` also return their energy and force split
+into terms (one per atom pair, or per coordinate), which the `geodesic`
+integrand needs.
 
 ## Machine-learned interatomic potentials
 
-Each MLIP wraps an external package. The popcornn package itself
-**does not install them** — you have to install the relevant package
-separately into your `popcornn` conda environment.
+Each MLIP wrapper calls an external package. Popcornn installs only
+`fairchem-core` (for UMA); install the package of any other MLIP into the
+same environment yourself. A wrapper's module is imported only when its
+potential is requested, so a missing package raises `ImportError` only for
+the potential that needs it. All of them need `ase.Atoms` images.
 
-| `name` | Package | Install pointer |
-| --- | --- | --- |
-| `uma` | `fairchem-core` ≥ 2.4.0 | Already pinned in `pyproject.toml`. For the UMA model weights you need a HuggingFace token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). |
-| `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`. Pass a path to a `.pt` checkpoint as `model_path`. |
-| `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`. |
-| `leftnet` | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | Install per upstream README. |
-| `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | `pip install newtonnet`. |
-| `chgnet` | [CHGNet](https://github.com/CederGroupHub/chgnet) | `pip install chgnet`. |
-| `escaip` | [EScAIP](https://github.com/atomistic-machine-learning/escaip) | Install per upstream README. |
-| `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. |
+| `name` | Model | Install | Systems |
+| --- | --- | --- | --- |
+| `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems. |
+| `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `torch-cluster` (see the note below). | Molecules only. |
+| `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `torch-cluster`. | Molecules only. |
+| `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only. |
+| `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
+| `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
+| `escaip` | [EScAIP](https://arxiv.org/abs/2410.24169) | **Does not work** with the fairchem-core that popcornn installs; see [`escaip`](#escaip). | — |
 
-If a potential isn't on this list, you'd need to add it — see "Adding
-your own" below.
+"Molecules only" means that the wrapper builds the list of neighboring
+atoms without periodic copies (or passes no cell to the model), so atoms
+near a cell face do not see the atoms across it. Only `uma` passes the
+cell and the periodic boundary conditions to its model. For a periodic
+system, use `uma`, or one of the pair potentials that use the cell.
+
+The `mace` and `orb` wrappers build their neighbor lists with
+`torch_geometric`'s `radius_graph`, which needs the `torch-cluster`
+package. It is not installed with popcornn, and without it these
+potentials fail on their first evaluation. Install the `torch-cluster`
+wheel that matches your PyTorch and CUDA versions, as described on the
+[PyTorch Geometric installation page](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html).
+
+UMA returns energies in eV and forces in eV/Å; `ani` converts TorchANI's
+Hartree to eV. The `mace`, `orb`, `newtonnet` and `leftnet` wrappers
+return the energy and forces in the units of the model's training data,
+which you need to know to choose a
+[convergence threshold](convergence.md).
+
+A [CHGNet](https://github.com/CederGroupHub/chgnet) wrapper exists in the
+source (`popcornn/potentials/chgnet.py`) but is unfinished and not
+registered: `name: chgnet` raises `ValueError`.
 
 ## Per-potential keys
 
-`potential_params` always takes `name` as required. The rest are
-potential-specific:
+`potential_params` always needs `name`. The other keys are passed to the
+potential's constructor; the [code reference](reference/popcornn.md) lists
+them with their docstrings.
 
 ### `uma`
 
-| Key | Description |
-| --- | --- |
-| `model_name` | UMA checkpoint name, e.g. `uma-s-1p1`. |
-| `task_name` | UMA task, e.g. `omol`. |
+| Key | Default | Description |
+| --- | --- | --- |
+| `model_name` | required | UMA checkpoint name, for example `uma-s-1p1`. |
+| `task_name` | required | The chemical domain whose output the model uses: `omol` (molecules), `omat` (inorganic materials), `oc20` (catalysis on surfaces), `odac` (metal-organic frameworks) or `omc` (molecular crystals). |
+
+UMA also reads the total charge, the spin and the tags from the images;
+for `omol`, set the spin multiplicity explicitly (see
+[tags, charge and spin](structures.md#tags-charge-and-spin)). The model
+runs in the run's `dtype`.
 
 ### `mace`
 
-| Key | Description |
-| --- | --- |
-| `model_path` | Path to a `.pt` checkpoint. |
+| Key | Default | Description |
+| --- | --- | --- |
+| `model_path` | required | A MACE model saved whole with `torch.save` (not a state dictionary). |
 
-### Toy potentials
+The neighbor list uses the model's own cutoff, `r_max`. Forces are the
+negative gradient of the energy, computed by [autograd](glossary.md#autograd).
 
-The 2D analytic potentials (`wolfe_schlegel`, `muller_brown`,
-`schwefel`, `sphere`, `constant`) take no extra keys.
+### `orb`
 
-### Force-field-style potentials
+| Key | Default | Description |
+| --- | --- | --- |
+| `model_path` | required | An Orb model saved whole with `torch.save`. |
+| `use_autograd` | `false` | Leave it `false`. With `true`, the wrapper returns no forces, and every force-based loss fails with `ValueError`. |
 
-`repel`, `morse`, `harmonic`, `lennard_jones` accept their respective
-parameters; see the source under `popcornn/potentials/` or the
-auto-generated [Code reference](reference/popcornn.md).
+Each atom is joined to at most 20 neighbors within 10 Å.
+
+### `newtonnet`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `model_path` | required | A NewtonNet checkpoint, as accepted by NewtonNet's `MLAseCalculator`. |
+
+### `leftnet`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `model_path` | required | A LEFTNet model saved whole with `torch.save`. It must have `forward` and `forward_autograd` methods that return `(energies, forces)`. |
+| `use_autograd` | `true` | Call the model's `forward_autograd` method (`true`) or its `forward` method (`false`). |
+
+The wrapper encodes each atom's element as one of H, C, N or O; an atom
+of any other element gets an all-zero encoding, so the energies are
+meaningless for such molecules.
+
+### `ani`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `model_path` | required | A TorchANI model saved whole with `torch.save`, which accepts `(atomic_numbers, positions)`. |
+
+!!! warning "Loading saved models runs code"
+    `mace`, `orb`, `leftnet` and `ani` load their model with
+    `torch.load(..., weights_only=False)`, which runs code stored in the
+    file. Load only model files you trust.
+
+### `escaip`
+
+The wrapper takes `config_yml`, `checkpoint_path` and `cpu`, and builds the
+model through fairchem's `OCPCalculator`. It imports that class from
+`fairchem.core.common.relaxation.ase_utils`, a module that the
+fairchem-core 2.x releases popcornn installs do not have, so
+`name: escaip` currently fails with `ModuleNotFoundError`.
+
+### `constant`
+
+`scale` (default 1.0) is meant to be the constant energy. The potential
+currently cannot be used: its `forward` raises `AttributeError`.
+
+### Analytic surfaces
+
+`muller_brown`, `wolfe_schlegel`, `schwefel` and `sphere` take no keys
+besides `name`.
+
+### Pair potentials
+
+All distances are in Å and energies in eV. $r_0$ is the sum of the two
+atoms' covalent radii from `ase.data.covalent_radii`.
+
+| `name` | Key | Default | Description |
+| --- | --- | --- | --- |
+| `lennard_jones` | `epsilon` | 1.0 | Well depth $\varepsilon$, eV. |
+| | `sigma` | 1.0 | Distance $\sigma$ at which the pair energy is zero, Å. |
+| | `cutoff` | `null` | Pairs farther apart are ignored, and each pair energy is shifted to zero at the cutoff. `null` includes every pair. |
+| `morse` | `alpha` | 2.0 | Range parameter $\alpha$ of $\big(1 - e^{-\alpha (r - r_0)}\big)^2 - 1$, in 1/Å. |
+| `harmonic` | `r_max` | 1.5 | Distance at which the switching factor is one half, Å. |
+| | `skin` | 0.1 | Width of the switch, Å. |
+| `repel` | `alpha` | 1.7 | Decay rate of the exponential term (unitless). |
+| | `beta` | 0.01 | Weight of the inverse-distance term. |
+| | `cutoff` | `null` | As for `lennard_jones`. |
+
+The formulas are in each class's docstring in the
+[code reference](reference/popcornn.md). `repel`'s defaults are the values
+of Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+Eq. 6.
 
 ## Adding your own potential
 
-A potential is a `torch.nn.Module` subclass of
-`popcornn.potentials.base_potential.BasePotential`. Two methods to
-implement:
+A potential is a subclass of
+[`BasePotential`][popcornn.potentials.base_potential.BasePotential] (a
+PyTorch `nn.Module`) with a `forward` method. `forward` receives the
+positions of `N` configurations, shape `[N, D]` (in Å, with
+`D = 3 * n_atoms` for atoms), and returns a
+[`PotentialOutput`][popcornn.potentials.base_potential.PotentialOutput]
+with `energies` of shape `[N, 1]` and `forces` of shape `[N, D]`. The base
+class stores the system's data from the images as attributes you can use:
+`atomic_numbers`, `n_atoms`, `cell`, `pbc`, `tags`, `charge` and `spin`
+(each None for bare-coordinate images), and `device` and `dtype`.
+
+This example is a two-dimensional double well with minima at
+$(\pm 1, 0)$ and a saddle point at the origin:
 
 ```python
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
 
 
-class MyPotential(BasePotential):
-    def __init__(self, my_param=1.0, **kwargs):
+class DoubleWell(BasePotential):
+    """E = height * (x**2 - 1)**2 + y**2, unitless."""
+
+    def __init__(self, height=1.0, **kwargs):
+        # kwargs holds images, device and dtype; BasePotential stores them.
         super().__init__(**kwargs)
-        self.my_param = my_param
+        self.height = height
 
     def forward(self, positions):
-        # positions: [N, 3 * n_atoms] (or [N, n_dim] for toy systems)
-        # return PotentialOutput(energies=..., forces=...)
-        energies = ...  # shape [N, 1]
-        forces = self.calculate_conservative_forces(  # autograd
-            energies, positions
-        )
+        x, y = positions[:, 0], positions[:, 1]
+        energies = (self.height * (x**2 - 1) ** 2 + y**2).unsqueeze(-1)  # [N, 1]
+        forces = self.calculate_conservative_forces(energies, positions)  # [N, D]
         return PotentialOutput(energies=energies, forces=forces)
 ```
 
-Then register it in `popcornn/potentials/__init__.py` by adding a new
-branch to `get_potential`:
+`calculate_conservative_forces` computes $F = -\partial E/\partial x$ by
+[autograd](glossary.md#autograd), so a potential that only computes an
+energy gets its forces from it. Two rules keep the loss differentiable:
+
+- Compute the energy from the `positions` tensor you are given, with
+  PyTorch operations; popcornn passes positions that require gradients.
+- The force-based losses (such as `pvre`) are differentiated through the
+  forces, so the forces must themselves be differentiable with respect to
+  the positions. `calculate_conservative_forces` keeps that dependence by
+  default (`create_graph=True`). If you wrap an MLIP that computes its own
+  forces, make sure it does the same, as the `uma` and `newtonnet`
+  wrappers do.
+
+A potential whose energy is a sum of terms can also return
+`energies_decomposed` (`[N, K]`) and `forces_decomposed` (`[N, K, D]`),
+which the `geodesic` integrand needs;
+`calculate_conservative_forces_decomposed` computes the latter.
+
+To use the potential by name, put the class in a module of
+`popcornn/potentials/` (here `double_well.py`) and add a branch to
+`get_potential` in `popcornn/potentials/__init__.py`:
 
 ```python
-elif name == "my_potential":
-    from .my_potential import MyPotential
-    return MyPotential(**kwargs)
+    elif name == "double_well":
+        from .double_well import DoubleWell
+
+        return DoubleWell(**kwargs)
 ```
 
-The base class already exposes `calculate_conservative_forces` (and
-`calculate_conservative_forces_decomposed` for losses that need it),
-so for energy-only models you only need to compute the energy and the
-forces come out of autograd.
+Then `potential_params: {name: double_well, height: 2.0}` selects it.
+There is no registration function for potentials, so this edit of the
+source is needed.
 
 ## Why a separate `repel` pre-step?
 
-MLIPs are trained on physically reasonable geometries. If your
-reactant/product alignment puts two atoms 0.3 Å apart, the MLIP will
-return garbage energies and the optimization will diverge. The
-soft-repulsive `repel` potential, run with
-`path_integrand_names: geodesic`, performs **geodesic interpolation**:
-it warps the path so atoms don't pass through each other, without
-trying to find a transition state. Use it as a first stage, then swap
-in your real MLIP for the second stage. The shipped `gg3.yaml` config
-follows exactly this pattern.
+MLIPs are trained on physically reasonable geometries. When the straight
+line between reactant and product brings two atoms to, say, 0.3 Å of each
+other, an MLIP returns meaningless energies there, and an optimization on
+it can fail. The soft-repulsive `repel` potential, run with
+`path_integrand_names: geodesic`, performs
+[geodesic interpolation](glossary.md#geodesic-interpolation): it bends the
+path so that atoms do not pass through each other, without looking for a
+transition state. Run it as a first stage, with `track_ts: false`, then
+switch to the MLIP in a second stage. The shipped
+`examples/configs/gg3.yaml` follows this pattern; see
+[Multi-stage optimization](advanced.md#multi-stage-optimization).

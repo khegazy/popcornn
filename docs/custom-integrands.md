@@ -1,11 +1,15 @@
 # Custom integrands
 
-An **integrand** is a function $\ell\big(x(t)\big)$ of the path at one
-time $t$: for example the energy $E$, or the force magnitude $|F|$.
-popcornn ships the integrands listed in [Loss functions](loss-functions.md).
-This page shows how to write your own, and where you can use it.
-Schedulers and integration envelopes can be your own too, registered
-the same way: see [Custom schedulers](advanced.md#custom-schedulers) and
+An **integrand** is a quantity $\ell\big(x(t)\big)$ evaluated at one
+point of the path, for example the energy $E$ or the force magnitude
+$|F|$. Here $t$ is the path parameter, a number from 0 (reactant) to 1
+(product) that labels points along the path; it is not physical time.
+The integral of the integrand over $t$ is the loss that popcornn
+minimizes. popcornn ships the integrands listed in
+[Loss functions](loss-functions.md). This page shows how to write your
+own, and where you can use it. Schedulers and integration envelopes can be
+your own too, registered the same way: see
+[Custom schedulers](advanced.md#custom-schedulers) and
 [Custom envelopes](advanced.md#custom-envelopes).
 
 ## Where an integrand is used
@@ -20,19 +24,20 @@ names with weights $w_j$, constant unless
 | The TS loss | `optimizer_params.ts_time_loss.names` | $\displaystyle\sum_j w_j\, \ell_j\big(x(t_\text{TS})\big)$ |
 | The TS region loss | `optimizer_params.ts_region_loss.names` | $\displaystyle\sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,\mathrm{d}t$ |
 
-Here $t_\text{TS}$ is the time of the transition state (TS) that each
-iteration's TS search finds, and $[t_i, t_f]$ is a window around it. The
-TS loss and the TS region loss are Eqs. B47 and B48 of Hegazy et al.,
-[arXiv:2611.22272](https://arxiv.org/abs/2611.22272) (2026),
-Supplementary Note B.5; see [Advanced](advanced.md#transition-state-losses)
-for their settings.
+Here $t_\text{TS}$ is the path parameter of the transition state (TS)
+that each iteration's TS search finds, and $[t_i, t_f]$ is a window around
+it. The TS loss and the TS region loss are Eqs. B47 and B48 of Hegazy et
+al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+Supplementary Note B.5, which write each with a single integrand; see
+[Transition-state losses](advanced.md#transition-state-losses) for their
+settings.
 
 ## The class you write
 
 An integrand is a subclass of `PathIntegrand` with two parts:
 
-- `requires`: a tuple of the names of the variables it reads (the table
-  below). A single name still needs the comma, `("positions",)`;
+- `requires`: a tuple of the names of the variables it reads (see
+  [The variables](#the-variables)). A single name still needs the comma, `("positions",)`;
   `("positions")` is a string and raises `ValueError`. The constructor may
   set `self.requires` instead, for example to depend on an argument.
 - `evaluate(self, variables)`: computes the value from `variables`, a
@@ -67,20 +72,23 @@ register_integrand("bond_length", BondLength)
 
 ## The variables
 
-`N` is the number of times evaluated at once. It varies from call to call
-in the integrals, and it is 1 in the TS loss. `D` is the number of
-coordinates: 3 times the number of atoms for a molecule, 2 for the
-two-dimensional toy potentials such as Müller-Brown. `K` is the number of
-terms of a decomposed potential: one per pair of atoms, $n(n-1)/2$ for $n$
-atoms, for the pair potentials, and `D` for `schwefel`.
+`N` is the number of points of the path evaluated at once. It varies
+from call to call in the integrals, and it is 1 in the TS loss. `D` is the
+number of coordinates: 3 times the number of atoms for a molecule, 2 for
+the two-dimensional analytic potentials such as Müller–Brown. `K` is the
+number of terms of a decomposed potential (a potential that also reports
+its energy split into a sum of terms): one per pair of atoms,
+$n(n-1)/2$ for $n$ atoms, for the pair potentials, and `D` for
+`schwefel`. Units are ASE's for atomic systems (Å, eV, eV/Å); the
+analytic two-dimensional potentials are unitless.
 
 | Variable | Shape | Meaning | Where it is available |
 | --- | --- | --- | --- |
-| `time` | `[N, 1]` | The times $t$ | Everywhere |
-| `positions` | `[N, D]` | The coordinates $x(t)$, including fixed atoms. For a periodic cell they are wrapped into the cell. | Everywhere |
-| `velocities` | `[N, D]` | $\mathrm{d}x/\mathrm{d}t$, of the path before wrapping | Everywhere |
-| `energies` | `[N, 1]` | The potential energy $E\big(x(t)\big)$ | Everywhere |
-| `forces` | `[N, D]` | The potential's forces: $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (`orb` predicts forces directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
+| `time` | `[N, 1]` | The path parameters $t$ of the points | Everywhere |
+| `positions` | `[N, D]` | The coordinates $x(t)$ (Å), including fixed atoms. For a periodic cell they are wrapped into the cell. | Everywhere |
+| `velocities` | `[N, D]` | $\mathrm{d}x/\mathrm{d}t$ (Å per unit $t$), of the path before wrapping | Everywhere |
+| `energies` | `[N, 1]` | The potential energy $E\big(x(t)\big)$ (eV) | Everywhere |
+| `forces` | `[N, D]` | The potential's forces (eV/Å): $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (`orb` predicts forces directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
 | `energies_decomposed` | `[N, K]` | The energy split into the potential's terms | Everywhere, with the `repel`, `morse`, `harmonic`, `lennard_jones` and `schwefel` potentials only |
 | `forces_decomposed` | `[N, K, D]` | The forces split into the same terms | As `energies_decomposed` |
 | `reactant_energy` | `[1, 1]` | $E$ at $t = 0$, from this iteration's TS search | The TS loss only |
@@ -101,12 +109,14 @@ variables, because each one is already available:
 
 ## Rules for `evaluate`
 
-- **Return shape `[N, 1]`**: one value per time.
-- **Each row depends only on its own time.** Do not sum, average or index
-  across the `N` rows. The integrators evaluate arbitrary batches of times,
-  and with `integrate_gradient: true` (the default) they differentiate all
-  rows at once.
-- **Use differentiable PyTorch operations.** `.item()`, `.numpy()`,
+- **Return shape `[N, 1]`**: one value per point.
+- **Each row depends only on its own point.** Do not sum, average or index
+  across the `N` rows. The integrators evaluate arbitrary batches of
+  points, and with `integrate_gradient: true` (the default) they
+  differentiate all rows at once.
+- **Use differentiable PyTorch operations.** popcornn moves the path with
+  the gradient of the loss, which PyTorch's automatic differentiation
+  (autograd) computes through the operations of `evaluate`. `.item()`, `.numpy()`,
   `float(...)` or `.detach()` on part of the computation silently remove
   that part from the gradient, so it no longer moves the path. A fully
   detached output (one with no gradient at all) raises a `RuntimeError`
@@ -116,8 +126,9 @@ variables, because each one is already available:
   silently adds no gradient.
 - **Use operations that support batched gradients.** With
   `integrate_gradient: true`, the gradients of all rows are computed in one
-  vectorized backward pass. Standard PyTorch math supports it; the
-  `BondLength` example above is tested in both gradient modes.
+  vectorized backward pass (`torch.autograd.grad` with
+  `is_grads_batched=True`). Standard PyTorch math supports it; popcornn's
+  tests run the `BondLength` example above in both gradient modes.
 - **Create constants on the variables' device and in their dtype**, for
   example `torch.as_tensor(r0, dtype=x.dtype, device=x.device)`.
   `torch.tensor(r0)` is float32 on the CPU.
@@ -189,11 +200,12 @@ optimizer_params:
 
 ## Checking your integrand
 
-1. Evaluate the path at a few times and compute the value by hand, for
+1. Evaluate the path at a few points and compute the value by hand, for
    example with `out = path(t, return_energies=True, return_forces=True)`
    for `t` of shape `[N, 1]`, and compare with `MyClass(...).evaluate(...)`
    on a dict of the same variables.
 2. Run a few iterations with `log_path` set (see
-   [Advanced](advanced.md#logging-per-iteration-state)) and watch `ts_loss` or `tsr_loss` in
-   the metrics file: it should change from iteration to iteration and, with
-   a positive weight, tend to decrease.
+   [Logging per-iteration state](advanced.md#logging-per-iteration-state))
+   and watch `ts_loss` or `tsr_loss` in the metrics file (`tsr_loss` needs
+   `track_loss: true`): it should change from iteration to iteration and,
+   with a positive weight, tend to decrease.
