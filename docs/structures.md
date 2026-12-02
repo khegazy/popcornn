@@ -15,7 +15,7 @@ reactant, the last is the product, and at least two are needed.
 
 | Input | Example | What popcornn reads |
 | --- | --- | --- |
-| A list of `ase.Atoms` | `ase.io.read("rxn.xyz", index=":")` | Positions (Å), atomic numbers, cell, periodic boundary conditions, `FixAtoms` constraints, tags, and `atoms.info["charge"]` and `atoms.info["spin"]`. |
+| A list of `ase.Atoms` | `ase.io.read("rxn.xyz", index=":")` | Positions (Å), atomic numbers, cell, periodic boundary conditions, `FixAtoms` constraints, tags, and `atoms.info["charge"]` and `atoms.info["spin"]`. Nothing else is read: initial magnetic moments, masses, other `atoms.info` keys and attached calculator results are ignored. |
 | An `.xyz` or `.traj` file name | `"rxn.xyz"` | Every frame, read with `ase.io.read(name, index=":")`, then as for a list of `ase.Atoms`. |
 | A `.json` file name | `"points.json"` | A list of coordinate lists. |
 | A `.npy` file name | `"points.npy"` | A NumPy array of shape `[n_images, D]`. |
@@ -47,7 +47,13 @@ Before you hand atoms to popcornn, check three things.
   or the path will contain that rigid-body motion.
 - **Same settings.** The cell, the periodic boundary conditions, the
   constraints, the tags, the charge and the spin must be the same in all
-  images; otherwise popcornn raises `ValueError`. A reaction in which the
+  images; otherwise popcornn raises `ValueError`. The comparison is exact,
+  with no tolerance: two cells that differ in the last digit are rejected,
+  and constraints are compared by their printed form, so a `FixAtoms`
+  with the same indices in a different order is rejected too. The safest
+  way is to copy the reactant's cell and constraint onto every other
+  image (`atoms.set_cell(reactant.cell)` and
+  `atoms.set_constraint(reactant.constraints)`). A reaction in which the
   cell changes cannot be described.
 
 **Intermediate images** are optional structures between the reactant and
@@ -63,15 +69,27 @@ through all of them, by
 2. **Fit.** The Adam optimizer, with a learning rate of 0.001, changes the
    path's [trainable parameters](glossary.md#trainable-parameters) to
    lower the mean squared displacement between the path at each $t_k$ and
-   image *k*. For periodic systems each displacement is taken to the
-   nearest periodic copy.
+   image *k*. For periodic systems each displacement is first shifted by
+   whole cell vectors into the range from −0.5 to 0.5 cell vectors along
+   each periodic direction, so a path point that matches a periodic copy
+   of image *k* counts as a match. (This is the shortest displacement
+   whenever that is shorter than half the cell's smallest face-to-face
+   width, but not always otherwise in a skewed cell; see
+   [what the potentials do with the cell](#potentials-and-the-cell). For
+   the fit it does not matter, since any periodic copy is an equally good
+   match.)
 3. **Stop.** The fit stops when that mean squared displacement is below
    $10^{-8}$ Å² (per coordinate), or after 10,000 steps, in which case a
    warning is logged and the path is used as it is.
 
 The intermediate images only shape the starting path: the optimization
 stages that follow are free to move the path away from them. The
-reactant and product, in contrast, stay fixed throughout. The fit needs a
+reactant and product, in contrast, stay fixed throughout. (For periodic
+systems the returned reactant and product are wrapped into the cell, so
+they can differ from your input by whole cell vectors: `ase.build.fcc111`,
+for example, puts some atoms just outside the cell, and popcornn returns
+them shifted by one cell vector. Compare structures with
+`ase.geometry.find_mic`, not by subtracting positions.) The fit needs a
 path with trainable parameters, so the `linear` path cannot be given
 intermediate images (it fails with `ValueError: optimizer got an empty
 parameter list`). Without intermediate images, the path starts as the
@@ -124,11 +142,57 @@ output path can therefore show an atom leaving one side of the cell and
 entering at the other; that is the same motion seen through the periodic
 boundary.
 
-Not every potential uses the cell. `uma`, `lennard_jones` and `repel` use
-the periodic boundary conditions; `morse` and `harmonic` measure plain
-Cartesian distances and ignore the cell, and the other MLIP wrappers build their
-neighbor lists without periodic copies, so they apply to molecules only.
-See [Potentials](potentials.md).
+### What the potentials do with the cell {#potentials-and-the-cell}
+
+When the images are periodic along any cell vector, every configuration
+is wrapped into the cell before each call of the potential: along each
+periodic cell vector, each atom is shifted by whole cell vectors so that
+it lies inside the cell. What a potential then does with the cell decides
+whether it is safe for your system:
+
+| Potential | Neighbors across a cell face | Safe for |
+| --- | --- | --- |
+| `uma` | Built by fairchem, with periodic copies. | Molecules (`pbc` False on all three cell vectors) and periodic systems with `pbc` True on all three. Mixed `pbc`, such as `[True, True, False]`, fails (see below). |
+| `lennard_jones`, `repel` | One periodic copy per atom pair (see below). | Exact for any cell if `cutoff` is set to at most half the smallest distance between opposite faces of the cell, along the periodic directions. |
+| `morse`, `harmonic` | None: plain distances between the wrapped positions. | `pbc` False, or a periodic system in which no atom crosses a cell face anywhere along the path. |
+| `mace`, `orb`, `newtonnet`, `ani`, `leftnet` | None: the neighbor list has no periodic copies. | `pbc` False. |
+
+- **`uma` and mixed `pbc`.** `ase.build.fcc111` and other slab builders
+  set `pbc = [True, True, False]`. fairchem's UMA model accepts only
+  `pbc` that is all True or all False, so such images fail at the first
+  evaluation with `AssertionError: We can only accept pbc that is all
+  true or all false`. For a slab with vacuum above it, set
+  `atoms.pbc = True` on every image; the vacuum then separates the slab
+  from its periodic copy above.
+- **`lennard_jones` and `repel`.** For each atom pair, the displacement is
+  shifted by whole cell vectors into the range from −0.5 to 0.5 cell
+  vectors along each periodic direction, and only that one copy of the
+  pair is counted; an atom never interacts with its own periodic copies.
+  This gives the same energy as a full periodic sum (for example ASE's
+  `LennardJones` calculator) when `cutoff` is at most half the smallest
+  face-to-face width of the cell, since then no pair has more than one
+  copy within the cutoff and that copy is the one found. Otherwise the
+  energy is wrong, and on a skewed cell even the nearest copy can be
+  missed: on the 2 × 2 Pt(111) slab of `ase.build.fcc111` (a 60° cell,
+  face-to-face width 4.80 Å), atoms 0 and 3 are 2.77 Å apart, but
+  popcornn puts them at 4.80 Å. With the default `cutoff: null` the
+  energy of a periodic system is therefore not a periodic sum.
+- **`morse` and `harmonic`.** These use plain distances between the
+  wrapped positions. When an atom crosses a cell face along the path, it
+  reappears on the other side of the cell, far from its neighbors, and the
+  energy jumps. For an H₂ molecule in a 10 Å box with `pbc=True`,
+  translated across a cell face, the `morse` energy jumps from −0.954 to
+  0 eV and back.
+- **The other MLIP wrappers** build their neighbor lists from the wrapped
+  positions without periodic copies, so an atom near a cell face does not
+  see the atoms across it, and a molecule that straddles a face is cut in
+  two. This holds even for MLIPs trained on periodic materials, such as
+  MACE-MP and Orb: through these wrappers, use them only on molecules and
+  clusters. For slabs and bulk, use `uma`.
+
+Popcornn does not warn about any of these cases. In particular, DFT codes
+often write `pbc=True` for a molecule in a box; for a molecule, set
+`atoms.pbc = False` on every image.
 
 ## Fixed atoms
 
@@ -156,25 +220,38 @@ position in both, it does not move at all. Two consequences:
   Those forces are included in the TS force that popcornn reports: the
   `force` column of the progress table and the stage-end `ts_force_norm`
   are the Euclidean norm of the force over all coordinates, fixed atoms
-  included. A slab whose bottom layers are fixed away from their
+  included, and `ts_force_mag` is the largest force on any atom, fixed
+  atoms included. A slab whose bottom layers are fixed away from their
   equilibrium positions can therefore show a large TS force that the path
   cannot reduce.
-- The constraint is copied to every structure popcornn returns.
+- The convergence `threshold`, in contrast, sees only the free atoms: it
+  bounds the force on the free atoms (see
+  [force norm and fmax](glossary.md#force-norm) for which number to
+  compare with your target).
+- The constraint is copied to every structure popcornn returns, so
+  `get_ts().get_forces()` returns zero force on the fixed atoms, as ASE
+  does for any structure with `FixAtoms`.
 
 ## Tags, charge and spin
 
 These are read from the first image and must be the same in all images.
 
-- **Tags** (`atoms.get_tags()`, integers, 0 by default in ASE) are passed
-  to `uma`, whose fairchem model accepts them. The other potentials ignore
-  them.
+- **Tags** (`atoms.get_tags()`, integers, 0 by default in ASE) are copied
+  to the output structures and passed to `uma`, but the UMA model code in
+  fairchem-core 2.20.0 does not read them. Of the other potentials, only
+  `escaip`, which does not currently work, passes them on. You do not need to relabel them, for example to the OC20
+  convention.
 - **Charge** (`atoms.info["charge"]`, the total charge, an integer, 0 if
   missing) and **spin** (`atoms.info["spin"]`, an integer, 0 if missing)
-  are passed only to `uma`. For UMA's molecular task (`task_name: omol`),
-  fairchem expects the spin multiplicity $2S + 1$, so a closed-shell
-  singlet has `spin = 1`. Set it explicitly: popcornn passes 0 when it is
-  missing, whereas fairchem's own ASE calculator would assume 1 for
-  `omol`.
+  are passed only to `uma`, and they matter only for its molecular task
+  (`task_name: omol`): fairchem's documentation of its ASE calculator
+  (fairchem-core 2.20.0, `fairchem/core/calculate/ase_calculator.py`)
+  states that charge and spin are used only for the `omol` head. For
+  `omol`, fairchem expects the spin multiplicity $2S + 1$, so a
+  closed-shell singlet has `spin = 1`. Set it explicitly: popcornn passes 0
+  when it is missing, whereas fairchem's own ASE calculator would assume 1
+  for `omol`. For the other tasks (`oc20`, `omat`, ...), leave both unset:
+  popcornn's 0 and 0 are the values fairchem's calculator uses for them.
 
 In an extended XYZ file, write them on each frame's comment line, as in
 the shipped `examples/configs/gg3.xyz`:
@@ -233,8 +310,11 @@ with `track_ts` off, or `optimize_path` has not run.
 
 Every returned `ase.Atoms` carries the images' atomic numbers, cell,
 periodic boundary conditions, `FixAtoms` constraint, tags, and charge and
-spin in `atoms.info`. Positions are wrapped into the cell for periodic
-systems.
+spin in `atoms.info`. When your images had no charge or spin, the
+returned structures carry the defaults, `charge=0` and `spin=0`, and an
+XYZ file written from them says so; before reading such a file into
+UMA's `omol` task, set the spin to the real multiplicity. Positions are
+wrapped into the cell for periodic systems.
 
 The script `examples/run.py` writes these to the current directory:
 

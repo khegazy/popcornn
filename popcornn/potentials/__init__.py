@@ -1,4 +1,4 @@
-"""Potentials: the analytic test surfaces and machine-learned interatomic potentials popcornn can optimize a path on.
+"""Potentials: the analytic test surfaces, pair potentials and machine-learned interatomic potentials popcornn can optimize a path on.
 
 [`get_potential`][popcornn.potentials.get_potential] builds one by name. The
 [potentials page][built-in-analytic-potentials] lists them with their
@@ -24,7 +24,7 @@ def get_potential(name, **kwargs):
         ``"lennard_jones"``, ``"morse"``, ``"harmonic"`` and ``"repel"``.
         MLIPs: ``"uma"``, ``"mace"``, ``"newtonnet"``, ``"leftnet"`` (or
         ``"left"``), ``"orb"``, ``"escaip"`` and ``"ani"``. See
-        [built-in analytic potentials][built-in-analytic-potentials] and
+        [built-in analytic and pair potentials][built-in-analytic-potentials] and
         [machine-learned interatomic potentials][machine-learned-interatomic-potentials].
     **kwargs
         Passed to the potential's constructor. Every potential needs

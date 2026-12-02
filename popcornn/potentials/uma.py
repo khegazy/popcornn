@@ -24,14 +24,22 @@ class UMAPotential(BasePotential):
     UMA models and a login token; see
     [machine-learned interatomic potentials][machine-learned-interatomic-potentials]
     and [the uma keys][uma]. Unlike the other MLIP wrappers here, it passes
-    the cell and periodic boundary conditions to the model, so it applies to
-    periodic systems as well as molecules, and it passes the total charge
-    ``atoms.info["charge"]`` and the spin ``atoms.info["spin"]``, read from
-    the first image (all images must agree; each is 0 when missing). For
-    ``task_name="omol"`` the spin is the multiplicity $2S + 1$ and must be
-    set, 1 for a closed-shell singlet: popcornn passes 0 when it is missing,
-    unlike fairchem's own calculator, which assumes 1 and warns. See
-    [tags, charge and spin][tags-charge-and-spin]. It is selected with ``name: uma`` and
+    the cell and periodic boundary conditions to the model, which builds
+    periodic neighbors, so it applies to periodic systems as well as
+    molecules. fairchem's model accepts only periodic boundary conditions
+    that are all True or all False: images with mixed ones, such as the
+    ``[True, True, False]`` of ``ase.build.fcc111``, fail at the first
+    evaluation with ``AssertionError``, so set ``pbc`` True on all three
+    cell vectors for a slab. The wrapper also passes the tags, the total
+    charge ``atoms.info["charge"]`` and the spin ``atoms.info["spin"]``,
+    read from the first image (all images must agree; charge and spin are 0
+    when missing). The UMA model code in fairchem-core 2.20.0 does not read
+    the tags, and fairchem documents charge and spin as used only by the
+    ``omol`` task. For ``task_name="omol"`` the spin is the multiplicity
+    $2S + 1$ and must be set, 1 for a closed-shell singlet: popcornn passes
+    0 when it is missing, unlike fairchem's own calculator, which assumes 1
+    and warns. For the other tasks, fairchem's calculator also uses 0 and 0.
+    See [tags, charge and spin][tags-charge-and-spin]. It is selected with ``name: uma`` and
     needs images given as ``ase.Atoms``. Energies are in eV and forces in
     eV/Å, and the forces can be differentiated with respect to the positions,
     which popcornn's force-based losses need.

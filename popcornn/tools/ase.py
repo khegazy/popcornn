@@ -89,9 +89,12 @@ def wrap_positions(
     ``[0, 1)``, which puts the atoms inside the cell, as
     ``ase.geometry.wrap_positions`` does by default. With ``center=1.0`` it
     is ``[-0.5, 0.5)``; applied to a displacement between two atoms, this
-    gives the minimum-image displacement (the one to the nearest periodic
-    copy) for cells that are not strongly skewed. Coordinates along
-    non-periodic directions are unchanged.
+    gives the displacement to the nearest periodic copy whenever that copy
+    is closer than half the cell's smallest face-to-face width (the
+    distance between opposite faces), in a cell of any shape. For a
+    farther pair in a skewed cell it can give a farther copy: on the
+    60-degree cell of a 2 x 2 Pt(111) slab, a pair 2.77 Å apart comes out
+    4.80 Å apart. Coordinates along non-periodic directions are unchanged.
 
     Note that ``center`` has the opposite sense to ASE's argument of the same
     name: ASE wraps into ``[center - 0.5, center + 0.5)``, so the two agree
@@ -205,7 +208,10 @@ def radius_graph(
         ``method="fairchem"``; -1 means no limit.
     method : str, default "mic"
         ``"mic"`` lists each pair ``i < j`` of every configuration once,
-        with the minimum-image distance (see ``wrap_positions``).
+        with its displacement wrapped by ``wrap_positions(center=1.0)``:
+        one periodic copy per pair and none of an atom with itself, which
+        is a full periodic neighbor list only when ``cutoff`` is at most
+        half the cell's smallest face-to-face width.
         ``"fairchem"`` uses fairchem's ``generate_graph``.
 
     Returns
@@ -238,7 +244,7 @@ def _radius_graph_mic(
     pbc: torch.Tensor,
     cutoff: float | None = None,
 ) -> torch.Tensor:
-    """List every atom pair ``i < j`` of every configuration, with minimum-image distances, optionally cut off.
+    """List every atom pair ``i < j`` of every configuration once, with its wrapped displacement, optionally cut off.
 
     Used by ``radius_graph(method="mic")``; arguments and returned dictionary
     are described there. All ``n_atoms * (n_atoms - 1) / 2`` pairs per
@@ -261,7 +267,9 @@ def _radius_graph_mic(
     disp = positions_flat[edge_index[0]] - positions_flat[edge_index[1]]
 
     # For periodic systems, wrapping the displacement into [-0.5, 0.5) of the
-    # cell (center=1.0) gives the minimum-image displacement.
+    # cell (center=1.0) gives the nearest periodic copy for every pair closer
+    # than half the cell's smallest face-to-face width, which is all a cutoff
+    # no larger than that half-width needs.
     if pbc.any():
         disp = wrap_positions(disp, cell, pbc, center=1.0)
 

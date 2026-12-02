@@ -171,7 +171,8 @@ class BasePath(torch.nn.Module):
         dict
             ``barrier`` (in the potential's energy units, eV for most
             atomistic potentials), ``ts_force_norm`` (the Euclidean norm of
-            ``ts_force`` over all coordinates, not fmax; see
+            ``ts_force`` over all coordinates, fixed atoms included, not
+            fmax; see
             [force norm and fmax][force-norm]) and
             ``ts_time`` as Python floats, and ``n_peaks`` as an int. Each is
             None when its field is None.
@@ -496,7 +497,8 @@ class BasePath(torch.nn.Module):
         - ``self.ts_energy`` and ``self.ts_force`` (``[D]``), in the
           potential's units (eV and eV/Å for most atomistic potentials);
         - ``self.ts_force_mag``: for atomistic systems the largest force on
-          any one atom, $\max_i \lVert F_i \rVert$ (often called fmax); for
+          any one atom, $\max_i \lVert F_i \rVert$ (often called fmax),
+          fixed atoms included, unlike ASE's fmax; for
           the analytic potentials, which have no atoms, the Euclidean norm of
           the whole force;
         - ``self.barrier``: $E_\text{TS} - E_\text{reactant}$, positive;

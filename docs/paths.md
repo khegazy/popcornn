@@ -8,7 +8,11 @@ is not physical time. A *path representation* is the formula that computes
 $x(t)$ from a set of [trainable parameters](glossary.md#trainable-parameters)
 $\theta$. Every representation in popcornn satisfies $x(0) = $ reactant and
 $x(1) = $ product exactly, whatever the values of $\theta$, so the
-optimization changes only the part of the path between them.
+optimization changes only the part of the path between them. (For
+periodic systems the configurations popcornn returns, the endpoints
+included, are wrapped into the cell, so they can differ from your input
+by whole cell vectors; see
+[Input structures](structures.md#periodic-cells-and-unwrapping).)
 
 You choose a representation with `path_params` in `initialization_params`
 (the `path_params` argument of `Popcornn`). Its `name` is required: there is
@@ -132,13 +136,17 @@ The formulas are in each class's docstring in the
 ## $\sigma_{\min}$ calibration (why `width=128`?) {#sigma_min-calibration-why-width128}
 
 The [convergence recipe](convergence.md) turns a target for the norm of
-the force at the transition state (over all coordinates; see
+the force at the transition state (over all coordinates, or over the free
+atoms when some are fixed; see
 [force norm and fmax](glossary.md#force-norm)) into a `threshold` on the [gradient norm](glossary.md#gradient-norm).
 The conversion goes through $\sigma_{\min}$, the smallest singular value of
 the path's Jacobian $J = \partial x(t)/\partial\theta$ at the middle of the
 path, $t = 1/2$. $J$ is a `D` × `P` matrix, where `P` is the number of
-trainable parameters; $\sigma_{\min}$ measures how little the path can move
-for a unit change of the parameters, in the least responsive direction.
+trainable parameters. The singular values of $J$ are the factors by which
+it stretches a change of the parameters, direction by direction, into a
+change of the configuration; the smallest, $\sigma_{\min}$, measures how
+little the path can move for a unit change of the parameters, in the least
+responsive direction.
 The recipe assumes $\sigma_{\min} \approx 1$ (see [Derivation](derivation.md)).
 
 For the `mlp` path with its defaults, $\sigma_{\min}$ at the start of a
@@ -185,6 +193,21 @@ below 1 makes the recipe's bound on the TS force looser than its target,
 since the bound is `threshold` divided by $2\sigma_{\min}$ (see
 [Convergence](convergence.md)). Changing `width` scales $\sigma_{\min}$ by about
 $\sqrt{W/128}$, and the `threshold` must then be rederived.
+
+**With fixed atoms.** The path gives the coordinates of
+[fixed atoms](structures.md#fixed-atoms) no correction, so their rows of
+$J$ are zero, and $\sigma_{\min}$ over all `D` coordinates is exactly 0.
+What the recipe needs is $J$ restricted to the free coordinates: Eq. (1)
+holds for it with $I_D$ replaced by the identity on the free coordinates,
+so Eq. (2) and the value near 0.9 still apply. On a 2 × 2 × 3 Pt(111)
+slab with an O atom (`D` = 39, `P` = 5,287, bottom layer of 4 atoms
+fixed, `float32`, `seed=0`), $\sigma_{\min}$ at $t = 1/2$ is 0 over all
+coordinates and 0.902 over the free ones. For the same reason the
+gradient that `threshold` tests depends only on the forces on the free
+atoms: with fixed atoms, the `threshold` bounds the force norm over the
+free atoms, not the `force` column, which includes the fixed atoms. See
+[force norm and fmax](glossary.md#force-norm) for the number to compare
+with your target.
 
 ## Adding your own path representation
 

@@ -21,7 +21,11 @@ class HarmonicPotential(BasePotential):
     $s(u) = 1 / (1 + e^{-u})$ is the logistic sigmoid, which goes from 1 well
     inside ``r_max`` to 0 well outside it. The spring has no force constant,
     so the energy is the squared distance in Å², read as eV. Distances are
-    plain Cartesian distances; the cell is not used. It is selected with
+    plain Cartesian distances, with no periodic copies. With periodic
+    images, the positions it receives are wrapped into the cell, so the
+    energy jumps when an atom crosses a cell face; see
+    [what the potentials do with the cell][potentials-and-the-cell]. It is
+    selected with
     ``name: harmonic`` and needs images given as ``ase.Atoms``. Forces come
     from autograd, and the energy and force of each pair are also returned as
     decomposed terms (``K = n_atoms * (n_atoms - 1) / 2``).

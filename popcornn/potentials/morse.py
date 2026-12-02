@@ -18,7 +18,11 @@ class MorsePotential(BasePotential):
     where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å and
     $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``. Each pair
     has its minimum, $-1$ eV, at $r_{0,ij}$. Distances are plain Cartesian
-    distances; the cell is not used. It is selected with ``name: morse`` and
+    distances, with no periodic copies. With periodic images, the positions
+    it receives are wrapped into the cell, so the energy jumps when an atom
+    crosses a cell face; see
+    [what the potentials do with the cell][potentials-and-the-cell]. It is
+    selected with ``name: morse`` and
     needs images given as ``ase.Atoms``. Forces come from autograd, and the
     energy and force of each pair are also returned as decomposed terms
     (``K = n_atoms * (n_atoms - 1) / 2``).

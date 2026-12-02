@@ -2,11 +2,14 @@
 
 Each stage of `optimize_path` ends when the first of two things happens:
 
-1. The *gradient norm*, the length of the gradient of the path integral
-   with respect to the path's parameters $\theta$,
-   $g = \big\| \int_0^1 \nabla_\theta \ell \, \mathrm{d}t \big\|_2$, stays
-   below `threshold` for `patience` consecutive iterations. The norm is the
-   one set by `integrator_params.norm` (the Euclidean norm, L2, by default).
+1. The *gradient norm* $g$ stays below `threshold` for `patience`
+   consecutive iterations. $g$ is the length of the gradient of the path
+   integral with respect to the path's parameters $\theta$, as the
+   quadrature computes it: the norm of its estimate of
+   $\int_0^1 \nabla_\theta \ell \, \mathrm{d}t$, which differs from the
+   exact integral by the integration error (see
+   [Integrator tolerances](#integrator-tolerances)). The norm is the one set
+   by `integrator_params.norm` (the Euclidean norm, L2, by default).
    The check runs only from iteration `start_threshold_after` on (counting
    from 0). By default that is the iteration at which every scheduled loss
    weight and integration-envelope parameter has stopped changing, or 0
@@ -63,21 +66,26 @@ $$\nabla_\theta \mathcal{L}_\text{pVRE} = -2\, J(t^\ast)^\top \mathbf{F}^\ast ,
 where $t^\ast$ is the path parameter of the TS, $\mathbf{F}^\ast$ the force
 there, and $J(t^\ast) = \partial x(t^\ast)/\partial\theta$ the *path
 Jacobian*, which says how much the TS configuration moves when each
-parameter changes. Its smallest singular value
-$\sigma_{\min}(J)$ bounds how small $J^\top \mathbf{F}$ can be for a given
-force, $\|J^\top \mathbf{F}\|_2 \geq \sigma_{\min}(J)\,\|\mathbf{F}\|_2$, so
+parameter changes. Its smallest singular value $\sigma_{\min}(J)$, the
+smallest factor by which $J^\top$ can shorten a vector, bounds how small
+$J^\top \mathbf{F}$ can be for a given force,
+$\|J^\top \mathbf{F}\|_2 \geq \sigma_{\min}(J)\,\|\mathbf{F}\|_2$, so
 a gradient norm below
 
 $$\text{threshold} = 2\, \sigma_{\min}(J) \, F_2^{\text{target}}
 \tag{2}$$
 
 means that the force at the TS is below $F_2^{\text{target}}$.
+With fixed atoms (ASE's `FixAtoms`), the network's parameters do not move
+them, so $\sigma_{\min}$ over all coordinates is 0 and this bound covers
+only the force on the free atoms, while the `force` column
+also includes the fixed atoms (see [force norm](glossary.md#force-norm)).
 
 For the default `mlp` path (`width: 128`, `depth: 2`, GELU activation),
 $\sigma_{\min}(J) \approx 0.93$ at the midpoint of a newly initialized
 path, whatever the system (Hegazy et al., 2026, Supplementary Note A,
-Eq. A28; [Paths](paths.md) lists measured values near 0.90). The paper
-rounds it to 1, so in practice
+Eq. A28; [Paths](paths.md#sigma_min-calibration-why-width128) lists
+measured values near 0.90). The paper rounds it to 1, so in practice
 
 $$\text{threshold} \approx 2\, F_2^{\text{target}} .
 \tag{3}$$
@@ -97,6 +105,34 @@ case, and the force at the stopping iteration is usually lower (see the
 seed test below). Treat Eq. (2) as an estimate, and check the `force`
 column of the progress table, which reports $\|\mathbf{F}^\ast\|_2$
 directly; for a strict bound, use $\sigma_{\min} \approx 0.8$ in Eq. (2).
+
+**More than one barrier.** When the `peaks` column of the progress table
+is above 1, the energy profile has several peaks with dips between them.
+The gradient of pVRE then has a term $\pm 2\,\partial E/\partial\theta$
+from every peak and every dip ([Derivation](derivation.md), Eq. 5), so
+`threshold` bounds a combination of the forces at all these points, not
+the force at the TS. The check can then fire while the force at the TS is
+above $F_2^{\text{target}}$, or never fire (popcornn's own reasoning from
+Eq. 5; not measured). Judge such a path by the `force` and `barrier`
+columns. If the intermediate is real, a run from reactant to intermediate
+and another from intermediate to product each have one barrier, and the
+recipe applies to each.
+
+#### Changing the path network {#changing-the-path-network}
+
+The recipe's $\sigma_{\min} \approx 1$ holds for the default `mlp` path,
+`width: 128`. $\sigma_{\min}$ grows about as the square root of the width
+$W$ (Hegazy et al., 2026, Supplementary Note A, Eq. A25, which gives
+$\sigma_{\min} \approx \tfrac14\sqrt{W\,\mathbb{E}[\phi(b)^2]}$ for the
+activation $\phi$; [Paths](paths.md#sigma_min-calibration-why-width128)
+gives the formula with its small correction). Scale `threshold` with it:
+
+$$\text{threshold}_W \approx \text{threshold}_{128}\,\sqrt{W / 128} .$$
+
+For example, `width: 64` gives `threshold: 0.07` instead of 0.1. Another
+`activation` changes $\mathbb{E}[\phi(b)^2]$, and another `depth` is not
+covered by the formula; in those cases choose `threshold` from a run with
+`threshold: null` (see [If a stage does not converge](#if-a-stage-does-not-converge)).
 
 ### 2. Integrator tolerances {#integrator-tolerances}
 
@@ -121,7 +157,8 @@ treats Eq. (4) as a bound on the error of the whole gradient. padaquad
 applies it to each panel, and the errors of the panels add up, so with
 `rtol: 1.0` the error of the computed gradient can be several times the
 gradient itself near convergence. Since $g$ in Eq. (4) is the computed
-estimate, a large error also loosens its own tolerance. The gradient norm
+estimate (during the integral, the estimate so far), a large error also
+loosens its own tolerance. The gradient norm
 that the stopping rule reads therefore fluctuates from iteration to
 iteration, and the iteration at which it first falls below `threshold`
 changes a lot with the seed, the hardware and the package versions. The
@@ -139,14 +176,15 @@ show the size of the effect:
   0.1.
 
 What this means for you: the iteration at which a stage stops is noisy,
-but the TS is still found (every seed above reached the same barrier). A
-smaller `rtol` gives a more reliable check at the cost of more points per
-iteration. The error goes both ways (some readings above were below the
-accurate 0.070), so a single reading can also fall below `threshold`
-while the accurate gradient norm is above it; check the `force` column at the
-end of a stage when the force bound matters. A larger `patience` makes
-the check ignore a single low reading (see
-[How to pick `patience`](#how-to-pick-patience)).
+but the TS is still found (every seed above reached the same barrier).
+The error goes both ways, but in the second test most readings were
+*above* the accurate 0.070, so a path that is converged can go many
+iterations without a reading below `threshold`, and a single reading can
+also fall below `threshold` while the accurate gradient norm is above it.
+Check the `force` column at the end of a stage when the force bound
+matters. [If a stage does not converge](#if-a-stage-does-not-converge)
+says what to do when the check never fires, and what a smaller `rtol` or
+a larger `patience` costs.
 
 ## Worked example
 
@@ -267,8 +305,84 @@ The default is 1: the stage ends at the first iteration whose gradient
 norm is below `threshold`. Since that norm is noisy near convergence (see
 [Integrator tolerances](#integrator-tolerances)), a single dip can come
 from the integration error alone. A `patience` of a few iterations requires
-the norm to stay below the threshold, at the cost of a few more iterations
-per stage. The example configurations use 1.
+the norm to stay below the threshold. At `rtol: 1.0` most readings near
+convergence are above the accurate value, so several low readings in a row
+are rare, and a larger `patience` makes a stage much more likely to run
+all its iterations: in a test on Müller–Brown, `patience: 3` stopped only
+2 of 5 seeds (see
+[If a stage does not converge](#if-a-stage-does-not-converge)). The
+example configurations use 1.
+
+## If a stage does not converge {#if-a-stage-does-not-converge}
+
+A stage that runs all `num_optimizer_iterations` (its flag in
+`optimize_path`'s return value is `False`; see
+[Checking which stages converged](#checking-which-stages-converged)) has
+not necessarily failed: at `rtol: 1.0` the gradient-norm reading is
+noisy, and most readings near convergence are above the accurate value
+(see [Integrator tolerances](#integrator-tolerances)). Work through these
+steps.
+
+1. **Read the stage-end line.** It gives the `barrier` and the
+   `ts_force_norm` of the path the stage returns. If the force norm is
+   below your $F_2^{\text{target}}$ and `peaks` was 1, the path is
+   converged by the force criterion, whatever the check did.
+2. **Read the metrics file** (`log_path`; see
+   [Logging per-iteration state](advanced.md#logging-per-iteration-state)).
+   Look at `barrier`, `force` (`ts_force_norm`) and `grad_norm` over the
+   whole stage:
+    - *The force fell below the target and then grew again.* The path was
+      converged and the optimizer moved it away. With a constant learning
+      rate this is common; see the test below. Lower the learning rate
+      toward the end of the stage (a decaying `lr_scheduler`, see
+      [Schedulers](advanced.md#schedulers)), or keep the default `patience`
+      and `rtol` so that the stage stops when the check first fires.
+    - *The force is still falling.* Raise `num_optimizer_iterations`.
+    - *The force stays large.* Look at `peaks` (above 1: see
+      [More than one barrier](#1-threshold)), at TS losses with large
+      weights, which can keep the gradient norm above `threshold` (see
+      [Transition-state losses](advanced.md#transition-state-losses)), and
+      at other terms in the path integral or a weight on `pvre` (see
+      [When Eq. (2) does not apply](#when-eq-2-does-not-apply)).
+3. **Change the check only if needed**, knowing each option's cost:
+    - `threshold: null` with a decaying learning rate: no early stop, and
+      you judge the path by its final `force` and `barrier`. The stage
+      always runs all its iterations.
+    - A smaller `rtol`: more points per iteration. In the test below,
+      `rtol: 0.3` and `rtol: 0.1` cost about 1.3 and 1.7 times the points
+      per iteration of `rtol: 1.0`, and did not make the stopping
+      iteration less variable. They are untested on molecules with an
+      MLIP.
+    - A larger `patience`: guards against stopping on one low reading, but
+      makes non-convergence more likely (see
+      [How to pick `patience`](#how-to-pick-patience)).
+
+**Test (measured for this page, Müller–Brown).** The shipped recipe
+(`mlp` path, Adam with `lr: 0.01`, `threshold: 0.1`, at most 1,000
+iterations), on a CPU in float32, seeds 0 to 4. "Accurate" is the
+gradient norm of the returned path integrated at `rtol` 1e-5.
+
+| Setting | Stages stopped by the check | Stopping iteration | Points per iteration | TS force norm at the end | Accurate gradient norm at the end |
+| --- | --- | --- | --- | --- | --- |
+| `rtol: 1.0` (default) | 5 of 5 | 95 to 504 | 51 to 56 | 0.022 to 0.044 | 0.043 to 0.089 |
+| `rtol: 0.3` | 5 of 5 | 51 to 204 | 56 to 75 | 0.003 to 0.046 | 0.006 to 0.069 |
+| `rtol: 0.1` | 5 of 5 | 61 to 606 | 89 to 101 | 0.005 to 0.038 | 0.011 to 0.170 |
+| `rtol: 1.0`, `patience: 3` | 2 of 5 | 272 and 445 | 58 to 63 | 0.023 to 8.6 | 0.042 to 14.9 |
+| `rtol: 0.3`, `patience: 3` | 2 of 5 | 135 and 206 | 72 to 88 | 0.037 to 3.4 | 0.065 to 4.3 |
+
+Every stage that stopped reached the barrier 106.0346. The three that did
+not stop in each `patience: 3` row ended with force norms of 0.63 to 8.6
+and barriers up to 106.098: after 1,000 iterations at a constant
+learning rate, the path had moved away from the converged path it had
+passed through. The same happened with `threshold: null` (seeds 0 to 4,
+`rtol: 1.0`): the force norm first fell below 0.05 at iterations 59 to
+503, but was 1.6 to 8.6 at iteration 1,000. With the learning rate decayed
+by `lr_scheduler: {name: cosineannealinglr, T_max: 1000, eta_min: 1.0e-5}`,
+the force norm at iteration 1,000 was 0.049 to 0.124 and the barrier
+106.0346 or 106.0347. The `force` column also varied from iteration to
+iteration in these decayed runs (between 0.002 and 3.5 within the last
+100 iterations, over the five seeds), so judge the force over several
+iterations, not from one row.
 
 ## Disabling the trigger
 

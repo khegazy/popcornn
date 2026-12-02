@@ -293,8 +293,9 @@ class Popcornn:
             atom in the previous image (the minimum-image convention), so
             that no atom appears to jump across the cell. The positions of
             the given ``Atoms`` objects are changed in place. Turn it off if
-            an atom really moves more than half a cell between images. Not
-            used for other images.
+            an atom really moves more than half a cell between images, and
+            pass images you have unwrapped yourself. Not used for other
+            images.
         path_params : dict
             Settings of the path representation, passed to
             [`get_path`][popcornn.paths.get_path]: its ``name`` (for example

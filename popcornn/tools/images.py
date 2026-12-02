@@ -54,8 +54,10 @@ class Images:
         ``atoms.info["charge"]`` (0 if missing).
     spin : torch.Tensor or None
         Spin, a 0-dimensional integer tensor, from ``atoms.info["spin"]``
-        (0 if missing), passed unchanged to potentials that use it, such as
-        UMA.
+        (0 if missing), passed unchanged to potentials that use it. For
+        UMA's ``omol`` task it is the spin multiplicity $2S + 1$, so 0 is
+        not a valid value there. The value, 0 included, is written into
+        every structure popcornn returns.
     """
 
     image_type: type
@@ -139,7 +141,10 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         If the file type is not supported, the images are of an unsupported
         type, the ``ase.Atoms`` images differ in number of atoms, atomic
         numbers, periodic boundary conditions, cell, constraints, tags,
-        charge or spin, or a constraint other than ``FixAtoms`` is set.
+        charge or spin, or a constraint other than ``FixAtoms`` is set. The
+        comparison is exact, with no tolerance, and constraints are
+        compared by their printed form, so ``FixAtoms`` with the same
+        indices in a different order differ.
     """
     if isinstance(raw_images, str):
         if raw_images.endswith(".json"):

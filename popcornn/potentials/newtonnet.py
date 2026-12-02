@@ -20,7 +20,11 @@ class NewtonNetPotential(BasePotential):
     building the neighbor graph with the model's own cutoff. The forces are
     the model's ``gradient_force`` output. The cell passed to the model is
     zero, so periodic boundary conditions are not used; the wrapper applies
-    to molecules. It is selected with ``name: newtonnet`` and needs the
+    to molecules. With periodic images the positions it
+    receives are wrapped into the cell, so a molecule that straddles a cell
+    face is cut in two; use it with ``pbc`` False (see
+    [what the potentials do with the cell][potentials-and-the-cell]).
+    It is selected with ``name: newtonnet`` and needs the
     ``newtonnet`` package and images given as ``ase.Atoms``. Energies and
     forces are in the units of the model's training data.
 

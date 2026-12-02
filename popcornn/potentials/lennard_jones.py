@@ -18,9 +18,13 @@ class LennardJones(BasePotential):
     $$E = \sum_{i<j} 4\varepsilon\left[\left(\frac{\sigma}{r_{ij}}\right)^{12}
     - \left(\frac{\sigma}{r_{ij}}\right)^{6}\right],$$
 
-    where $r_{ij}$ is the distance between atoms $i$ and $j$; for periodic
-    systems it is the minimum-image distance (the distance to the nearest
-    periodic copy). It is selected with ``name: lennard_jones`` and needs
+    where $r_{ij}$ is the distance between atoms $i$ and $j$. For periodic
+    systems, each pair's displacement is shifted by whole cell vectors into
+    the range from -0.5 to 0.5 cell vectors along each periodic direction,
+    and only that one copy of the pair is counted. This equals a full
+    periodic sum only when ``cutoff`` is at most half the cell's smallest
+    face-to-face width; see
+    [what the potentials do with the cell][potentials-and-the-cell]. It is selected with ``name: lennard_jones`` and needs
     images given as ``ase.Atoms``. Forces are computed analytically, and the
     energy and force of each pair are also returned as decomposed terms.
     Used mainly for tests, for example on Lennard-Jones clusters.

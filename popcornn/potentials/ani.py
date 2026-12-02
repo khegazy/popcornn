@@ -18,7 +18,10 @@ class AniPotential(BasePotential):
     autograd. It is selected with ``name: ani`` and needs the ``torchani``
     package and images given as ``ase.Atoms``. The model is called on the
     atomic numbers and positions in Å; periodic boundary conditions are not
-    passed to it, so it applies to molecules.
+    passed to it, so it applies to molecules. With periodic images the positions it
+    receives are wrapped into the cell, so a molecule that straddles a cell
+    face is cut in two; use it with ``pbc`` False (see
+    [what the potentials do with the cell][potentials-and-the-cell]).
 
     References
     ----------

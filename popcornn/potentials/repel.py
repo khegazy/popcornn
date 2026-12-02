@@ -19,9 +19,12 @@ class RepelPotential(BasePotential):
     $$E_{ij} = \exp\!\left(-\alpha\,\frac{r_{ij} - r_{0,ij}}{r_{0,ij}}\right)
     + \beta\,\frac{r_{0,ij}}{r_{ij}},$$
 
-    where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å (the
-    minimum-image distance for periodic systems) and $r_{0,ij}$ is the sum of
-    their covalent radii from ``ase.data``. These terms are the scaled
+    where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å and
+    $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``. Periodic
+    cells are handled as in
+    [`LennardJones`][popcornn.potentials.lennard_jones.LennardJones]: one
+    periodic copy per pair, exact only with a ``cutoff`` of at most half the
+    cell's smallest face-to-face width. These terms are the scaled
     interatomic coordinates of geodesic interpolation (Zhu et al., 2019).
     Their sum, returned as the energy, is unitless.
 

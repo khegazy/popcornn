@@ -17,8 +17,13 @@ class MacePotential(BasePotential):
     neighborhood (higher-order equivariant message passing). This wrapper
     loads a whole MACE model saved with ``torch.save``, builds the neighbor
     graph within the model's cutoff ``r_max`` for every configuration, and
-    computes the forces by autograd through the energy. Neighbors are found
-    without periodic images, so the wrapper applies to molecules. It is
+    computes the forces by autograd through the energy. The cell is passed
+    to the model, but the neighbor graph, built here, has no periodic
+    copies, so the wrapper applies to molecules and clusters only, even with
+    a MACE-MP model trained on periodic materials. With periodic images the positions it
+    receives are wrapped into the cell, so a molecule that straddles a cell
+    face is cut in two; use it with ``pbc`` False (see
+    [what the potentials do with the cell][potentials-and-the-cell]). It is
     selected with ``name: mace`` and needs the ``mace-torch`` package (to
     unpickle the model), the ``torch-cluster`` package (which
     ``torch_geometric`` uses to build the graph), and images given as

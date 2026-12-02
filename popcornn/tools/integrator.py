@@ -168,6 +168,9 @@ class PathIntegrator:
             compares with ``threshold``.
         max_batch : int, optional
             The most points passed to the path and potential in one call.
+            It is the setting that bounds the memory of one call, which with
+            ``integrate_gradient=True`` grows with the square of the number
+            of points (see [What one call costs][what-one-call-costs]).
             With ``integrate_gradient=True``, and in the ``track_loss``
             integral, it limits the memory of each call, not the total:
             padaquad evaluates every pending panel before accepting or
@@ -177,8 +180,10 @@ class PathIntegrator:
             number of points per panel (7 for ``gk7``), else padaquad raises
             ``ValueError``. None lets padaquad choose the size on the first
             call: it tries calls of 10, 100 and 1,000 points, grows the
-            batch by factors of 10 until a call runs out of memory, and
-            retries that call at 0.75 times its size until it fits. After
+            batch by factors of 10 while more points are waiting, until a
+            call runs out of memory, and retries that call at 0.75 times its
+            size (0.5 times for a test call of 10 points or fewer) until it
+            fits. After
             an out-of-memory error padaquad shrinks the batch and keeps the
             smaller size for the rest of this integrator's life; a new
             stage builds a new integrator and starts again. On a CPU, set
@@ -193,8 +198,9 @@ class PathIntegrator:
             mesh or the integral. It matters when each point's output is
             large: with ``integrate_gradient=True`` the output is the
             gradient, one entry per parameter of the path, which grows with
-            the number of atoms. Ignored with ``integrate_gradient=False``.
-            See [Memory options][memory-options].
+            the number of atoms. It does not lower the memory of one call
+            (that is ``max_batch``'s role). Ignored with
+            ``integrate_gradient=False``. See [Memory options][memory-options].
         evaluation_buffer : int or None, default 5 * 2**30
             The bytes of integrand values (5 GiB by default) that may wait
             on the device before their quadrature is computed; None computes

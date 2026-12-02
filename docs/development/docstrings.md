@@ -40,7 +40,8 @@ to that audience.
      crystal with `n_atoms` atoms it is `3 * n_atoms` (positions are
      flattened); for a two-dimensional analytic potential it is 2.
    - `K`: the number of energy terms a potential splits its energy into
-     (`energies_decomposed`); 1 for most potentials.
+     (`energies_decomposed`); see the [glossary](../glossary.md#tensor-shapes)
+     for which potentials provide it.
    Write shapes as ``[N, D]``.
 8. **Examples sections** are optional. Add one to the main entry points
    (`Popcornn`, `get_potential`, `get_path`, the `register_*` functions).

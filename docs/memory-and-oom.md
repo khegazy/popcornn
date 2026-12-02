@@ -18,9 +18,86 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 ```
 
 when it is imported, which avoids most of them. If you still run out of
-memory, work through the steps below in order.
+memory, first see which computation ran out
+([Which out-of-memory errors stop a run](#which-out-of-memory-errors-stop-a-run))
+and what its memory grows with
+([What one call costs](#what-one-call-costs)), then work through the
+steps below in order.
+
+## What one call costs {#what-one-call-costs}
+
+With `integrate_gradient: true` (the default), each call of the integrand
+computes the gradient of the loss with respect to the path's $P$
+parameters at each of its $N$ points, in one vectorized backward pass
+(automatic differentiation of all $N$ points at once). The working memory
+of that pass grows with the square of $N$ and in proportion to the size
+of the network. Measured for this page on a CPU (the increase of the
+process's peak memory during one call of popcornn's gradient integrand;
+LJ13, `lennard_jones`, `pvre`, float32; GPU memory was not measured):
+
+| Points per call $N$ | `width` | $P$ | Peak memory of the call |
+| ---: | ---: | ---: | ---: |
+| 50 | 128 | 5,287 | 0.16 GB |
+| 100 | 128 | 5,287 | 0.72 GB |
+| 200 | 128 | 5,287 | 3.0 GB |
+| 100 | 64 | 2,663 | 0.38 GB |
+| 100 | 256 | 10,535 | 1.5 GB |
+| 100 | 512 | 21,031 | 3.1 GB |
+
+Doubling $N$ multiplies the memory by about 4, and doubling `width` by
+about 2. The values the call returns, $N \times P$ numbers, are much
+smaller: 4.2 MB for $N = 200$ and `width: 128`. So:
+
+- The lever for one call's memory is the number of points per call:
+  `max_batch`, or padaquad's automatic batch size. A wider network, a
+  larger molecule or a larger MLIP makes each point cost more, so a
+  smaller batch fits.
+- The four [memory options](#memory-options) decide only where the
+  returned values are kept until the integral is done. They matter when
+  $P$ is large (hundreds of atoms), not for the memory of one call.
+- `integrate_gradient: false` integrates the loss and backpropagates
+  through each call once, so its working memory grows only in proportion
+  to $N$: in the same measurement it stayed below 60 MB, the resolution of
+  the measurement, up to $N = 400$. The cost: padaquad then places points
+  where the loss changes quickly, not where its gradient does, and `rtol`
+  and `atol` then bound the error of the loss, not of the gradient, so the
+  tolerances of the [convergence recipe](convergence.md#integrator-tolerances)
+  no longer follow from `threshold` (popcornn's own reasoning from the
+  code; untested).
+
+## Which out-of-memory errors stop a run {#which-out-of-memory-errors-stop-a-run}
+
+padaquad catches an out-of-memory error raised inside a call of the
+integrand, which includes the backward pass above, logs a warning
+("Caught OOM in a call of ... points"), and evaluates the same points
+again in smaller calls. These errors do not stop a run. A run stops on
+one of the following, which the end of the traceback tells apart:
+
+1. **The smallest call does not fit.** padaquad cannot shrink a call below
+   one point (with `integrate_gradient: false`, one panel: 7 points for
+   `gk7`) and raises `torch.OutOfMemoryError` with "the batch size cannot
+   be reduced" in its message. Lower the memory per point: steps 3 and 4
+   below, a smaller `evaluation_buffer`, or a GPU with more memory.
+2. **A pass's values do not fit in one array.** This happens only with
+   `trade_speed_for_memory: false`, and padaquad's message names the size
+   of the pass. Turn `trade_speed_for_memory` back on.
+3. **The backward pass of one panel does not fit.** This happens only with
+   `integrate_gradient: false`; padaquad raises
+   `BackwardOutOfMemoryError`. Lower the memory per point as in item 1.
+4. **An evaluation outside the integrals.** The TS search evaluates the
+   path at $t = 0$, $t = 1$ and each energy peak (`ts_search` in the
+   traceback), the TS loss evaluates the path and its gradient at the TS
+   (`ts_losses.py`), and each stage loads its potential. padaquad does
+   not protect these. They use only a few points, so they run out of
+   memory only when the GPU is nearly full already, for example when
+   another process shares it or the MLIP itself barely fits.
+5. **No traceback, only "Killed".** On a CPU the operating system ended
+   the process; pin `max_batch` (see [step 2](#2-max_batch)).
 
 ## 1. `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
+
+This step applies only if your script uses the GPU before it imports
+popcornn; otherwise popcornn has already done it, and you can go to step 2.
 
 PyTorch's default memory allocator works best when the same sizes are
 requested again and again. The adaptive integrator does not do that: it
@@ -69,11 +146,12 @@ panel (7 for `gk7`, 21 for `gk21`), else padaquad raises an error.
 With `max_batch` left at `None`, padaquad finds the batch size during
 the first `integrate_path` call of a `PathIntegrator`. It calls the
 integrand on 10, 100 and 1,000 copies of one point (fewer when the
-first pass is smaller) and starts from the largest call that ran, then
-lets the batch grow by factors of 10 whenever more points are waiting,
-until a call runs out of memory;
-that call is retried at 0.75 times its size until it fits, and the
-batch size then stops growing. The gradient integral and the
+first pass is smaller); a test call that runs out of memory is retried
+at 0.5 times its size up to 10 points and at 0.75 times above, and the
+batch starts from the largest call that ran. It then lets the batch grow
+by factors of 10 whenever more points are waiting, until a call runs out
+of memory; that call is retried at 0.75 times its size until it fits,
+and the batch size then stops growing. The gradient integral and the
 `track_loss` integral each find their own size. padaquad returns the
 size with the refined mesh, and popcornn passes both to every later
 call, so the search happens once per integrator, not once per
@@ -144,7 +222,7 @@ make no practical difference for the examples.
   unless `trade_speed_for_memory: true` and `integrate_gradient: true`.
 - **`result_device`** (default `cpu`). Where the values of accepted
   panels and the per-panel results are stored. `null` keeps them on the
-  GPU, which skips the copy to the host but holds them until the end of
+  GPU, which skips their copy to the computer's main memory but holds them until the end of
   the integral, and then `trade_speed_for_memory` saves little.
 - **`record_evaluations`** (default `true`). Whether the values of
   accepted panels are kept at all. popcornn does not read them, so
@@ -166,8 +244,10 @@ accepted and reaches the gradient, so turn it on to find where a path or
 potential produces one.
 
 padaquad logs a warning on the first integral of each stage when
-`trade_speed_for_memory` is on with `evaluation_buffer: null`. It is
-advice; the run is correct.
+`trade_speed_for_memory` is on with `evaluation_buffer: null`, and
+another when `trade_speed_for_memory` is on while `result_device` is the
+device of the integration, which is the case on a CPU with the defaults
+(see [step 5](#5-cpu-offload)). Both are advice; the run is correct.
 
 Each stage of `optimize_path` builds a new integrator, so the batch size
 found in one stage does **not** carry over to the next. Stages usually use
@@ -188,9 +268,10 @@ is preferred unless you need the precision of `float64`.
 ## 4. Smaller path network
 
 Each parameter of the path's neural network (a multi-layer perceptron,
-MLP) adds one entry to the gradient at every point of the integral, so a
-smaller network needs less memory. Lower `width` in `path_params` if
-memory is tight:
+MLP) adds one entry to the gradient at every point of the integral, and
+the memory of one call grows in proportion to `width` (see
+[What one call costs](#what-one-call-costs)), so a smaller network needs
+less memory. Lower `width` in `path_params` if memory is tight:
 
 ```yaml
 path_params:
@@ -199,19 +280,9 @@ path_params:
   depth: 2
 ```
 
-**Changing `width` changes the convergence threshold.** The recipe on
-[Convergence](convergence.md) assumes that the smallest singular value of
-the path Jacobian, $\sigma_{\min}(J)$, is about 1, which holds for
-`width: 128`. $\sigma_{\min}$ grows as the square root of the width
-(Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
-Supplementary Note A, Eq. A28), so halving `width` multiplies it by
-$\sqrt{64/128} \approx 0.71$, and `threshold` should be scaled the same
-way:
-
-$$\text{threshold}_{\text{new}} \;=\; \text{threshold}_{128} \cdot \sqrt{W_{\text{new}} / 128}.$$
-
-See [Paths](paths.md) for the measured $\sigma_{\min}$ and
-[Derivation](derivation.md) for why `threshold` is proportional to it.
+**Changing `width` changes the convergence threshold**, by about
+$\sqrt{W/128}$: `width: 64` needs `threshold: 0.07` instead of 0.1. See
+[Changing the path network](convergence.md#changing-the-path-network).
 
 ## 5. CPU offload
 
@@ -221,6 +292,13 @@ a GPU's, but the run is much slower, which makes this practical mostly for
 the analytic potentials and small systems. Pin `max_batch` on a CPU (see
 [`max_batch`](#2-max_batch)): there, a call that does not fit can get the
 process killed instead of raising an error.
+
+On a CPU, `trade_speed_for_memory` saves nothing, because the default
+`result_device: cpu` is then the device the integration runs on. padaquad
+says so in a warning at the first integral of each stage
+("trade_speed_for_memory=True with result_device on the solver's
+device (cpu) ..."), which is expected. `trade_speed_for_memory: false`
+silences it and does not change the result.
 
 ## What to do if it's still OOM
 

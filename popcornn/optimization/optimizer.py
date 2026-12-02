@@ -180,7 +180,9 @@ class PathOptimizer:
             See [Convergence][convergence].
         patience : int, default 1
             The number of consecutive steps the norm must stay below
-            ``threshold``.
+            ``threshold``. Above 1, a stage is much less likely to stop at
+            the default ``rtol`` of 1.0, whose readings are noisy; see
+            [How to pick `patience`][how-to-pick-patience].
         start_threshold_after : int, optional
             The step (counting from 0) from which the ``threshold`` check
             runs; earlier steps never count toward convergence. None starts

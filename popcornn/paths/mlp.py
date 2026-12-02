@@ -185,8 +185,9 @@ class MLPpath(BasePath):
             Number of units in each hidden layer. With the default depth and
             activation, a width of 128 makes the smallest singular value of
             the path Jacobian (the derivative of the midpoint configuration
-            with respect to the network's parameters) close to 1 for a newly
-            initialized network, whatever the system; the recipe for the
+            with respect to the network's parameters, over the coordinates of
+            the free atoms) close to 1 for a newly initialized network,
+            whatever the system; the recipe for the
             convergence threshold assumes this value. Change it only together
             with the threshold; see
             [why width=128][sigma_min-calibration-why-width128].

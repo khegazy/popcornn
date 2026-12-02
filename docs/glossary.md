@@ -11,7 +11,10 @@ it estimates its own error on each piece of the integration range and
 splits the pieces where the error is too large, so more points land where
 the [integrand](#integrand) changes quickly. Popcornn uses the
 [padaquad](https://github.com/khegazy/padaquad) package, by default with a
-7-point Gauss–Kronrod rule (`method: gk7`); `rtol` and `atol` in `integrator_params` set the accepted error
+7-point Gauss–Kronrod rule (`method: gk7`: on each piece, the integrand
+is evaluated at 7 fixed points, and comparing the 7-point estimate with
+the 3-point Gauss estimate from 3 of the same points gives the error);
+`rtol` and `atol` in `integrator_params` set the accepted error
 (see [Convergence](convergence.md)).
 
 ## Autograd {#autograd}
@@ -104,9 +107,27 @@ Which popcornn output is which:
   [gradient norm](#gradient-norm), a gradient with respect to the path
   network's parameters, not a force.
 
-To compare with an fmax criterion from NEB or Sella, read
-`mep.path.ts_force_mag`, or compute fmax from the forces of the structure
-that `get_ts()` returns.
+**With [fixed atoms](#fixed-atoms)** the numbers above disagree. The
+`force` column, `ts_force_norm` and `ts_force_mag` include the forces on
+the fixed atoms. The `threshold`, however, bounds the force on the free
+atoms only, because the path never moves the fixed atoms and the
+gradient therefore does not depend on their forces (see
+[Paths](paths.md#sigma_min-calibration-why-width128)). The structure that
+`get_ts()` returns carries the `FixAtoms` constraint, so its
+`get_forces()` returns zero for the fixed atoms, as ASE optimizers, NEB
+and Sella do. Compare your target with the number computed from
+`get_ts()`:
+
+```python
+import numpy as np
+
+forces = mep.get_ts().get_forces()  # fixed atoms zeroed
+force_norm_free = np.linalg.norm(forces)  # compare with F2_target
+fmax = np.linalg.norm(forces, axis=1).max()  # compare with an NEB or Sella fmax
+```
+
+Without fixed atoms, `force_norm_free` equals `ts_force_norm` and `fmax`
+equals `ts_force_mag`.
 
 ## Geodesic interpolation {#geodesic-interpolation}
 
@@ -206,9 +227,15 @@ connects them. See [Concepts](concepts.md).
 ## Minimum-image convention {#minimum-image-convention}
 
 In a periodic cell, the rule that the displacement between two atoms is
-taken to the nearest periodic copy of the second atom. Popcornn uses it to
-[unwrap](#unwrapping) periodic images and in the `lennard_jones` and
-`repel` potentials.
+taken to the nearest periodic copy of the second atom. Popcornn uses it,
+through `ase.geometry.find_mic`, to [unwrap](#unwrapping) periodic images.
+The `lennard_jones` and `repel` potentials and the fit through
+intermediate images use a simpler rule, which shifts the displacement
+into the range from −0.5 to 0.5 cell vectors along each periodic
+direction; that finds the nearest copy for pairs closer than half the
+cell's smallest face-to-face width, but not always for pairs farther
+apart in a skewed cell (see
+[what the potentials do with the cell](structures.md#potentials-and-the-cell)).
 
 ## MLIP {#mlip}
 
@@ -343,8 +370,11 @@ Docstrings give array shapes with these letters:
 - `D`: the number of coordinates of one [configuration](#configuration):
   `3 * n_atoms` for atoms (positions are flattened), 2 for the
   two-dimensional analytic potentials.
-- `K`: the number of terms a potential splits its energy into (for
-  example one per atom pair); 1 for most potentials.
+- `K`: the number of terms a potential splits its energy into
+  (`energies_decomposed`): one per atom pair for `lennard_jones`, `morse`,
+  `harmonic` and `repel`, and one per coordinate for `schwefel`. The
+  other potentials do not split their energy, and asking them for
+  `energies_decomposed` raises `ValueError`.
 - `n_atoms`, `n_images`: the number of atoms and of [images](#images).
 - `B`, `C`: the two leading dimensions of a three-dimensional batch of
   `t` values, `[B, C, 1]`, which the integrator passes to the path.

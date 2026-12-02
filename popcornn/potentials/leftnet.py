@@ -19,7 +19,11 @@ class LeftNetPotential(BasePotential):
     element is encoded as a one-hot vector over H, C, N and O only, so atoms
     of any other element get an all-zero encoding; use it only for molecules
     made of these elements. No cell or periodic boundary conditions are
-    passed to the model. It is selected with ``name: leftnet`` (or
+    passed to the model. With periodic images the positions it
+    receives are wrapped into the cell, so a molecule that straddles a cell
+    face is cut in two; use it with ``pbc`` False (see
+    [what the potentials do with the cell][potentials-and-the-cell]).
+    It is selected with ``name: leftnet`` (or
     ``name: left``) and needs the LEFTNet code to be importable for
     unpickling, plus images given as ``ase.Atoms``. Energies and forces are
     in the units of the model's training data.

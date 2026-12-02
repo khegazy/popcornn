@@ -22,13 +22,14 @@ optimization_params:
 In Python, [`get_potential`][popcornn.potentials.get_potential] builds a
 potential by the same name. An unknown name raises `ValueError`.
 
-## Built-in analytic potentials
+## Built-in analytic and pair potentials {#built-in-analytic-potentials}
 
-These need no extra package. The first four take bare coordinates as
-[images](structures.md#accepted-inputs) and are unitless; they are useful
-for checking a setup in seconds on a CPU. The pair potentials need
-`ase.Atoms` images and use Å and eV, except `repel`, whose energy is
-unitless.
+These need no extra package. The first four are analytic surfaces (and
+`constant` is meant to be one): they take bare coordinates as
+[images](structures.md#accepted-inputs) and are unitless, and they are
+useful for checking a setup in seconds on a CPU. The last four are pair
+potentials for atoms: they need `ase.Atoms` images
+and use Å and eV, except `repel`, whose energy is unitless.
 
 | `name` | What it is |
 | --- | --- |
@@ -37,10 +38,10 @@ unitless.
 | `schwefel` | The Schwefel function, a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. |
 | `sphere` | A quadratic bowl, $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
 | `constant` | Meant to be a flat surface of energy `scale` (default 1.0) with zero force. **It does not work:** its `forward` raises `AttributeError` (see [the `constant` potential](#constant)). |
-| `lennard_jones` | The 12-6 Lennard-Jones pair potential, with the same $\varepsilon$ and $\sigma$ for every pair; minimum-image distances in periodic cells. Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
-| `morse` | A Morse potential between every pair of atoms, with a well depth of 1 eV at the sum of their covalent radii. Uses plain distances, not the cell. |
-| `harmonic` | A harmonic spring between every pair of atoms, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, not the cell. |
-| `repel` | A soft repulsion between every pair of atoms, the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); minimum-image distances in periodic cells. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see [below](#why-a-separate-repel-pre-step). |
+| `lennard_jones` | The 12-6 Lennard-Jones pair potential, with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell each pair is counted once, which is exact only with a small enough `cutoff` (see [what the potentials do with the cell](structures.md#potentials-and-the-cell)). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
+| `morse` | A Morse potential between every pair of atoms, with a well depth of 1 eV at the sum of their covalent radii. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
+| `harmonic` | A harmonic spring between every pair of atoms, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
+| `repel` | A soft repulsion between every pair of atoms, the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see [below](#why-a-separate-repel-pre-step). |
 
 The pair potentials and `schwefel` also return their energy and force split
 into terms (one per atom pair, or per coordinate), which the `geodesic`
@@ -56,7 +57,7 @@ the potential that needs it. All of them need `ase.Atoms` images.
 
 | `name` | Model | Install | Systems |
 | --- | --- | --- | --- |
-| `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems. |
+| `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems, with `pbc` all True or all False. |
 | `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `torch-cluster` (see the note below). | Molecules only. |
 | `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `torch-cluster`. | Molecules only. |
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only. |
@@ -65,10 +66,16 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | `escaip` | [EScAIP](https://arxiv.org/abs/2410.24169) | **Does not work** with the fairchem-core that popcornn installs; see [`escaip`](#escaip). | — |
 
 "Molecules only" means that the wrapper builds the list of neighboring
-atoms without periodic copies (or passes no cell to the model), so atoms
-near a cell face do not see the atoms across it. Only `uma` passes the
-cell and the periodic boundary conditions to its model. For a periodic
-system, use `uma`, or one of the pair potentials that use the cell.
+atoms without periodic copies, so atoms near a cell face do not see the
+atoms across it. Only `uma` builds periodic neighbors. The `mace` and
+`orb` wrappers pass the cell to the model, but build their neighbor lists
+without periodic copies; `newtonnet` passes a zero cell, and `ani` and
+`leftnet` pass none. Use these wrappers with `pbc` False on every image:
+with periodic images, every configuration is wrapped into the cell before
+the potential is called, so a molecule that straddles a cell face is cut
+in two, and its energy jumps when an atom crosses the face. For a periodic
+system, use `uma`. See
+[what the potentials do with the cell](structures.md#potentials-and-the-cell).
 
 The `mace` and `orb` wrappers build their neighbor lists with
 `torch_geometric`'s `radius_graph`, which needs the `torch-cluster`
@@ -100,10 +107,25 @@ them with their docstrings.
 | `model_name` | required | UMA checkpoint name, for example `uma-s-1p1`. |
 | `task_name` | required | The chemical domain whose output the model uses: `omol` (molecules), `omat` (inorganic materials), `oc20` (catalysis on surfaces), `odac` (metal-organic frameworks) or `omc` (molecular crystals). |
 
-UMA also reads the total charge, the spin and the tags from the images;
-for `omol`, set the spin multiplicity explicitly (see
-[tags, charge and spin](structures.md#tags-charge-and-spin)). The model
-runs in the run's `dtype`.
+The wrapper also passes the total charge, the spin and the tags from the
+images to the model. Only `omol` uses the charge and the spin, and you
+must set the spin multiplicity explicitly for it; the model does not use
+the tags (see [tags, charge and spin](structures.md#tags-charge-and-spin)).
+The model runs in the run's `dtype`.
+
+For a slab or a bulk crystal, choose the task that matches the system
+(`oc20` for adsorbates on surfaces, `omat` for inorganic materials) and
+set `pbc` True along all three cell vectors on every image; no charge or
+spin is needed. Mixed `pbc` such as `[True, True, False]`, which
+`ase.build.fcc111` sets, fails at the first evaluation (see
+[what the potentials do with the cell](structures.md#potentials-and-the-cell)).
+
+```yaml
+    potential_params:
+      name: uma
+      model_name: uma-s-1p1
+      task_name: oc20
+```
 
 ### `mace`
 
@@ -114,7 +136,9 @@ runs in the run's `dtype`.
 The `.model` files that MACE distributes are of this kind: MACE's own ASE
 calculator loads them with `torch.load` in the same way. They include the
 MACE-OFF foundation models for organic molecules and the MACE-MP models
-for materials, downloadable from the
+for materials (which this wrapper can run only on molecules and clusters,
+since it builds no periodic neighbors; use `uma` for slabs and bulk),
+downloadable from the
 [mace-off](https://github.com/ACEsuit/mace-off) and
 [mace-foundations](https://github.com/ACEsuit/mace-foundations) GitHub
 releases; `mace.calculators.mace_off()` and `mace_mp()` also download them
@@ -203,7 +227,7 @@ energy is unitless. $r_0$ is the sum of the two atoms' covalent radii from
 | --- | --- | --- | --- |
 | `lennard_jones` | `epsilon` | 1.0 | Well depth $\varepsilon$, eV. |
 | | `sigma` | 1.0 | Distance $\sigma$ at which the pair energy is zero, Å. |
-| | `cutoff` | `null` | Pairs farther apart are ignored, and each pair energy is shifted to zero at the cutoff. `null` includes every pair. |
+| | `cutoff` | `null` | Pairs farther apart are ignored, and each pair energy is shifted to zero at the cutoff. `null` includes every pair. For a periodic cell, set it to at most half the cell's smallest face-to-face width (see [what the potentials do with the cell](structures.md#potentials-and-the-cell)). |
 | `morse` | `alpha` | 2.0 | Range parameter $\alpha$ of $\big(1 - e^{-\alpha (r - r_0)}\big)^2 - 1$, in 1/Å. |
 | `harmonic` | `r_max` | 1.5 | Distance at which the switching factor is one half, Å. |
 | | `skin` | 0.1 | Width of the switch, Å. |

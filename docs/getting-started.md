@@ -139,7 +139,10 @@ do, read [Input structures](structures.md). In short:
 - For **periodic** systems, popcornn unwraps each structure against the
   previous one, assuming that no atom moves more than half a cell
   between them; if one does, unwrap them yourself and set
-  `unwrap_positions: false`.
+  `unwrap_positions: false`. Of the MLIPs, only `uma` builds periodic
+  neighbors, and it needs `pbc` True along all three cell vectors (or all False);
+  for a molecule, set `pbc` False. See
+  [what the potentials do with the cell](structures.md#potentials-and-the-cell).
 - For UMA's molecular task, set the charge and the spin multiplicity on
   every structure (`charge=0 spin=1` on each frame's comment line of an
   extended XYZ file).
@@ -151,7 +154,9 @@ A config for one reaction on UMA, following the recommended recipe of
 [Convergence](convergence.md), with a target of 0.05 eV/Å for the
 Euclidean norm of the force over all coordinates at the TS. This is not
 fmax, the largest force on any one atom that ASE, NEB codes and Sella use;
-for the same number, the norm is the stricter criterion (see
+for the same number, the norm is the stricter criterion. With fixed
+atoms, the target applies to the free atoms only, and the `force` column
+also counts the fixed ones (see
 [force norm and fmax](glossary.md#force-norm)).
 
 ```yaml
@@ -190,7 +195,7 @@ Every other setting keeps its default: among them, the `mlp` path's
 `width: 128`, `depth: 2` and `activation: gelu`, the integrator's
 `method: gk7` (the 7-point Gauss–Kronrod
 [quadrature](glossary.md#quadrature) rule applied to each piece of the
-integral) and `norm: '2'` (the gradient norm is the Euclidean norm), and
+integral; see [adaptive quadrature](glossary.md#adaptive-quadrature)) and `norm: '2'` (the gradient norm is the Euclidean norm), and
 `patience: 1`. The `device` defaults to the GPU when one is available. To
 aim for another target force, see [Convergence](convergence.md), which
 derives `threshold`, `rtol` and `atol` from it, and explains why, at

@@ -234,6 +234,14 @@ optimizer_params:
           - {name: constantlr, factor: 1.0, total_iters: 1}
 ```
 
+When a `sequentiallr` schedule reaches a milestone, torch prints
+"UserWarning: The epoch parameter in `scheduler.step()` was not necessary
+and is being deprecated ...". The warning comes from torch's own
+`SequentialLR`, which steps the next scheduler that way; the values are
+correct (for the two examples above, `vre` is 0 at iteration 400, 0.05 at
+450 and 0.1 from 500, and `F_mag` is 0 up to iteration 749 and 1 from
+750).
+
 A cosine learning-rate decay:
 
 ```yaml

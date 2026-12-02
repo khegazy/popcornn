@@ -18,8 +18,13 @@ class OrbPotential(BasePotential):
     ``torch.save``, calls its ``predict`` method on a batched graph, and
     takes the energies from the model's per-structure prediction and the
     forces from its per-atom prediction. The graph joins each atom to at
-    most 20 neighbors within 10 Å, found without periodic images, so the
-    wrapper applies to molecules. It is selected with ``name: orb`` and needs the
+    most 20 neighbors within 10 Å. The cell is passed to the model, but the
+    graph, built here, has no periodic copies, so the wrapper applies to
+    molecules and clusters only. With periodic images the positions it
+    receives are wrapped into the cell, so a molecule that straddles a cell
+    face is cut in two; use it with ``pbc`` False (see
+    [what the potentials do with the cell][potentials-and-the-cell]). It is
+    selected with ``name: orb`` and needs the
     ``orb-models`` package, the ``torch-cluster`` package (which
     ``torch_geometric`` uses to build the graph), and images given as
     ``ase.Atoms``. Energies and forces are in the units of the model's
