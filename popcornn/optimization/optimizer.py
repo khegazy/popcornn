@@ -172,7 +172,8 @@ class PathOptimizer:
             learning rate constant.
         threshold : float, optional
             The convergence threshold on ``grad_norm``, the norm of the path
-            integral's gradient (taken with the integrator's ``norm``): the
+            integral's gradient with respect to the path's parameters (taken
+            with the integrator's ``norm``; not a force): the
             stage ends once that norm is below ``threshold`` on ``patience``
             consecutive steps, counted from step ``start_threshold_after``.
             The TS losses never enter this check. None turns the check off.

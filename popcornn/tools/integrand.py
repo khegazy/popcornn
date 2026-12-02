@@ -111,8 +111,11 @@ class VRE(PathIntegrand):
 
     The product of the force's and the velocity's Euclidean norms, in eV per
     unit ``t`` for atomic systems. Minimizing its integral gives a
-    minimum-energy path (MEP) (Hegazy et al., 2026,
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 3).
+    minimum-energy path (MEP). VRE is due to Crehuet and Bofill, 2005,
+    *J. Chem. Phys.* 122, 234105,
+    [doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521); popcornn
+    uses it as a path-integral loss in the form of Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 3.
     """
 
     requires = ("forces", "velocities")
@@ -129,16 +132,20 @@ class pVRE(PathIntegrand):
     The absolute value of the force's projection on the velocity, which is
     $|dE/dt|$, in eV per unit ``t`` for atomic systems. Its integral is the
     sum of the climbs and descents in energy along the path, so minimizing
-    it targets the path over the lowest barrier, and so the TS (Hegazy et al.,
-    2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1,
-    Eq. 4).
+    it targets the path over the lowest barrier, and so the TS. pVRE is due
+    to Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
+    [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764); popcornn
+    uses it as a path-integral loss in the form of Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 4.
 
-    The slope of the absolute value is $\pm 1$, so the gradient does not
-    shrink as the path converges, but it has a corner (the slope jumps)
-    wherever
-    $\mathbf{v} \cdot \mathbf{F}$ changes sign, which makes the adaptive
-    quadrature refine around those points. ``pvre_pseudo_huber`` is a
-    smooth variant; see [Loss functions][loss-functions].
+    The slope of $|s|$ with respect to $s = \mathbf{v} \cdot \mathbf{F}$ is
+    $\pm 1$, so, unlike ``pvre_squared``, the integrand's response does not
+    fade as $s \to 0$; the total gradient of the loss still goes to zero
+    with the force at the TS as the path converges. The slope jumps from
+    $-1$ to $+1$ wherever $s$ changes sign, a corner that makes the
+    adaptive quadrature refine around those points. See
+    [Loss functions][loss-functions] for the smooth variants, which are not
+    recommended.
     """
 
     requires = ("forces", "velocities")
@@ -176,8 +183,8 @@ class pVRESquared(PathIntegrand):
     path), but without its corner where $s = \mathbf{v} \cdot \mathbf{F}$
     changes sign: the gradient of $|s|$ jumps there, while that of $s^2$,
     proportional to $s$, is continuous, so the adaptive quadrature does not
-    have to refine around those points. The gradient shrinks as the path converges, so
-    progress slows near the end.
+    have to refine around those points. Its slope $2s$ fades as $s \to 0$,
+    so progress slows near the end.
     """
 
     requires = ("forces", "velocities")
@@ -199,9 +206,10 @@ class pVREHuber(PathIntegrand):
 
     The Huber loss is quadratic near zero and linear beyond $\delta$. Its
     slope is continuous at $|s| = \delta$, so the adaptive quadrature does
-    not keep refining around sign changes of $s$ as with ``pvre``, while the
-    linear part keeps the gradient's size constant far from the TS, unlike
-    ``pvre_squared``. As $\delta \to \infty$ it becomes half of
+    not keep refining around sign changes of $s$ as with ``pvre``, while beyond
+    $\delta$ its slope stays at $\pm\delta$, so large values of $|s|$ do not
+    dominate the gradient as in ``pvre_squared``, whose slope $2s$ grows
+    with $|s|$. As $\delta \to \infty$ it becomes half of
     ``pvre_squared``, and as $\delta \to 0$ it becomes $\delta$ times
     ``pvre``. Its curvature still jumps at $|s| = \delta$;
     ``pvre_pseudo_huber`` is smooth there.
@@ -247,9 +255,10 @@ class pVREPseudoHuber(PathIntegrand):
     A smooth form of ``pvre_huber``, with the same limits: $s^2/2$ as
     $\delta \to \infty$ and $\delta |s|$ as $\delta \to 0$. Its derivative
     $s / \sqrt{1 + (s/\delta)^2}$ is smooth and bounded by $\delta$, so the
-    adaptive quadrature has no corner to refine around. No example
-    configuration uses it; see [Convergence][convergence] for how to choose
-    $\delta$.
+    adaptive quadrature has no corner to refine around. Not recommended: no
+    convergence threshold for it is validated, and popcornn's own estimate
+    fails at the default $\delta$ on a converged Müller–Brown path. No
+    example configuration uses it; see [Convergence][convergence].
     """
 
     requires = ("forces", "velocities")

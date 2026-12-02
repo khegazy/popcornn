@@ -3,8 +3,10 @@
 ``register_integrand`` (integrands), ``register_scheduler`` (schedulers) and
 ``register_integration_envelope`` (integration envelopes) each make a
 user-defined class or function usable by name in a config. They differ only
-in what they accept; ``register`` does the rest. Users call those three
-functions, not ``register``.
+in what they accept. This module holds what they share: the name must be a
+str that is not a built-in name, and registering a user name again replaces
+the earlier entry and logs a warning. Users call those three functions; this
+module has nothing to call directly.
 """
 
 from __future__ import annotations

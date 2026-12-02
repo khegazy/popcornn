@@ -23,7 +23,9 @@ class OrbPotential(BasePotential):
     ``orb-models`` package, the ``torch-cluster`` package (which
     ``torch_geometric`` uses to build the graph), and images given as
     ``ase.Atoms``. Energies and forces are in the units of the model's
-    training data.
+    training data. The forces are predicted directly, not computed as the
+    negative gradient of the energy, but the force-based losses and the TS
+    search use them as if they were (see [the orb keys][orb]).
 
     References
     ----------

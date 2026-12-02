@@ -175,8 +175,9 @@ class _StageLogger:
         The line gives the number of iterations (``it + 1``), the stage's
         wall-clock time and time per iteration, and, from ``ts_metrics``
         (the dict of ``BasePath.ts_metrics``), the barrier
-        ``E_TS - E_reactant`` (eV for atomic systems) and the norm of the
-        force at the TS, ``ts_force_norm`` (eV/Å). The caller
+        ``E_TS - E_reactant`` (eV for most atomistic potentials) and the
+        Euclidean norm of the force at the TS over all coordinates,
+        ``ts_force_norm`` (eV/Å; not fmax). The caller
         (``Popcornn._optimize``) runs one last ``integrate_path`` and
         ``ts_search`` just before this call when the stage's ``track_ts`` is
         on. Both values are None, and print as "—", when the path has no TS
@@ -238,6 +239,9 @@ class Popcornn:
     >>> converged = mep.optimize_path(
     ...     {
     ...         "potential_params": {"name": "muller_brown"},
+    ...         # max_batch caps the points per call of the path and potential;
+    ...         # on a CPU, set it, since the automatic batch-size search can
+    ...         # exhaust memory.
     ...         "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
     ...         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
     ...         "num_optimizer_iterations": 20,
@@ -342,11 +346,14 @@ class Popcornn:
         ValueError
             If ``dtype`` is neither ``"float32"`` nor ``"float64"``, if
             ``images`` names a file of another type, if the images differ in
-            their atoms, cell, constraints, charge or spin, or if the fit
-            through intermediate images gives a loss that is NaN or
-            infinite.
+            their atoms, periodic boundary conditions, cell, constraints,
+            tags, charge or spin, if a constraint other than ``FixAtoms`` is
+            set, or if the fit through intermediate images gives a loss that
+            is NaN or infinite.
         TypeError
             If ``path_params`` has no ``name``.
+        AssertionError
+            If fewer than two images are given.
         """
         # Set device
         if device is None:
@@ -599,8 +606,9 @@ class Popcornn:
         Returns
         -------
         ase.Atoms or dict
-            An ``ase.Atoms`` whose calculator holds the energy (eV) and
-            forces (eV/Å) at the TS, and whose velocities are ``dx/dt``, the
+            An ``ase.Atoms`` whose calculator holds the energy and forces at
+            the TS (eV and eV/Å for most atomistic potentials; see
+            [Units][units]), and whose velocities are ``dx/dt``, the
             derivative of the positions along the path. Otherwise a dict of
             nested lists: ``ts_time`` (``[1]``, the path parameter ``t`` of
             the TS), ``ts_positions``, ``ts_velocities`` and ``ts_forces``

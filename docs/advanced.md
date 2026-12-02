@@ -53,18 +53,20 @@ batch size the integrator found, starts again in each stage.
 ### Choice of stage-2 loss
 
 The example configurations use `pvre` in the stage that finds the TS, with
-the `threshold` of [Convergence](convergence.md). Two alternatives, in a
-stage of their own or in place of `pvre`:
+the `threshold` of [Convergence](convergence.md); use it. Two smooth
+variants exist, but neither has a tested convergence threshold:
 
 - **`pvre_pseudo_huber`** has no corner where $\mathrm{d}E/\mathrm{d}t$
   changes sign, so the adaptive quadrature (numerical integration that
   places more points where the integrand changes quickly) does not refine
-  around the peaks and dips of the energy. Its gradient is about $\delta$
-  times smaller, so its `threshold` is too (see
+  around the peaks and dips of the energy. popcornn's estimate of its
+  `threshold` is not validated and failed at the default $\delta$ in the
+  developers' test (see
   [Convergence](convergence.md#a-smooth-alternative-pvre_pseudo_huber)).
-- **`pvre_squared`** is smooth too, but its gradient shrinks as the path
-  approaches its optimum, so progress slows near the end. It can serve as
-  a first stage before `pvre`.
+- **`pvre_squared`** is smooth too, but its slope with respect to
+  $\mathrm{d}E/\mathrm{d}t$ fades as $\mathrm{d}E/\mathrm{d}t \to 0$, so
+  progress slows near the end. Using it as a first stage before `pvre` is
+  an untested idea.
 
 See [Loss functions](loss-functions.md) for all integrands.
 
@@ -192,9 +194,15 @@ Details:
 
 ### Examples
 
-Ramp `vre` in alongside `pvre` near the end of a 500-iteration stage,
+Ramp `vre` in alongside `pvre` near the end of a 600-iteration stage,
 which keeps `pvre`'s speed but resolves local minima along the path
-(Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D):
+(Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D). The
+weight of `vre` is 0 up to iteration 400 and reaches 0.1 at iteration
+500, the schedule's finish step, so the convergence check runs from
+iteration 500 on; a stage of 500 iterations or fewer could never stop
+early. With `vre` in the loss, the `threshold` of
+[Convergence](convergence.md) no longer follows from a target force (see
+[When Eq. (2) does not apply](convergence.md#when-eq-2-does-not-apply)).
 
 ```yaml
 integrator_params:
@@ -338,7 +346,7 @@ path integral, not the TS losses. Set it in `integrator_params`:
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre_pseudo_huber
+  path_integrand_names: pvre
   integration_envelope:
     name: sine
     strength: 1000.0
@@ -542,7 +550,9 @@ Details:
   accuracy, because `max_iter` caps how often a quadrature panel is
   split. With `integrate_gradient: false` the error reached 16%, since
   padaquad then checks the error of the loss integral, not of its
-  gradient.
+  gradient. In the same tests, the region integral took 7 to 77 extra
+  quadrature points per iteration, against about 77 for the path
+  integral.
 - **Convergence ignores it**, as it ignores the TS loss, so a large
   weight, especially with `F_mag`, can keep a stage from converging.
 - **The loss grows with the window's width**, since it is an integral.
@@ -557,9 +567,6 @@ Details:
 - Weights can be scheduled with `schedulers`, keyed by name (see
   [Schedulers](#schedulers)); on an iteration where every weight is 0,
   the loss is not evaluated.
-  In the same tests on Müller–Brown, the region integral took 7 to 77
-  extra quadrature points per iteration, against about 77 for the path
-  integral.
 
 ### How the TS is found
 
@@ -590,8 +597,10 @@ highest of these energies. Consequences:
 
 With a TS, the search sets `path.ts_time` (its $t$), `path.ts_energy`
 (eV), `path.ts_force` (eV/Å), `path.ts_force_mag` (for atomic systems the
-largest force on any one atom, often called fmax; for the analytic
-potentials the norm of the whole force), `path.barrier`
+largest force on any one atom, often called fmax, which is what NEB and
+Sella usually stop on; for the analytic potentials the norm of the whole
+force; not the `force` column, which is the Euclidean norm over all
+coordinates), `path.barrier`
 ($E_\text{TS} - E_R$, positive, eV) and `path.endpoint_energies` (the
 energies at $t = 0$ and $t = 1$ that the TS was compared with). Without
 one, these six are `None` and `Popcornn.get_ts()` raises `ValueError`.

@@ -22,12 +22,15 @@ class PotentialOutput:
     Attributes
     ----------
     energies : torch.Tensor or None
-        Total energy of each configuration, shape ``[N, 1]``, in eV for
-        atomistic potentials (unitless for the analytic two-dimensional
-        surfaces).
+        Total energy of each configuration, shape ``[N, 1]``. In eV for
+        UMA, ANI and the pair potentials other than ``repel``; unitless for
+        the analytic surfaces and ``repel``; in the units of the model's
+        training data for the MACE, Orb, NewtonNet and LEFTNet wrappers (see
+        [Units][units]).
     forces : torch.Tensor or None
-        Force on each coordinate, the negative gradient of ``energies``,
-        shape ``[N, D]``, in eV/Å for atomistic potentials.
+        Force on each coordinate, the negative gradient of ``energies``
+        (predicted directly by some MLIPs, such as Orb), shape ``[N, D]``,
+        in the energy's units per Å (eV/Å for most atomistic potentials).
     energies_decomposed : torch.Tensor or None
         The energy split into ``K`` terms (for example one term per atom
         pair), shape ``[N, K]``. Their sum is ``energies``.

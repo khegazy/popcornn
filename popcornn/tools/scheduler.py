@@ -363,9 +363,9 @@ class ScheduledValue:
     Attributes
     ----------
     finish_step : int or None
-        The step from which the value never changes again (see the function
-        ``finish_step``): 0 for a constant value, None when the scheduler
-        has none or popcornn cannot tell.
+        The step from which the value never changes again (see the table of
+        finish steps in [Schedulers][schedulers]): 0 for a constant value,
+        None when the scheduler has none or popcornn cannot tell.
     scheduler : torch.optim.lr_scheduler.LRScheduler or None
         The scheduler, or None for a constant value.
     """

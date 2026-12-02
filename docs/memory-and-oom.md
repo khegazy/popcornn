@@ -49,7 +49,7 @@ If you still run out of memory, cap the number of points per call:
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre_pseudo_huber
+  path_integrand_names: pvre
   max_batch: 32
 ```
 
@@ -137,7 +137,9 @@ make no practical difference for the examples.
   only for passes larger than it; the example configurations never fill it.
   `null` computes the quadrature after every call, which holds the
   least memory and costs about 0.2 ms per call on an A100 (0.1 ms on a
-  CPU), as measured by padaquad. Lower the buffer when 5 GB of values
+  CPU), as measured for padaquad 2.0.0 (75 calls of 46 points; padaquad's
+  [release notes](https://khegazy.github.io/padaquad/release_notes.html),
+  release 2.0.0, the entry on `trade_speed_for_memory`). Lower the buffer when 5 GB of values
   on the GPU, next to the potential's own memory, does not fit. Ignored
   unless `trade_speed_for_memory: true` and `integrate_gradient: true`.
 - **`result_device`** (default `cpu`). Where the values of accepted
@@ -228,5 +230,8 @@ a GitHub issue with:
 - The full traceback, including the actual CUDA allocator message.
 - `nvidia-smi` output showing how much memory the GPU actually has.
 - The full config file you're running.
-- The popcornn and padaquad commit hashes
-  (`pip show popcornn padaquad | grep -i 'name\|version'`).
+- The popcornn and padaquad versions
+  (`pip show popcornn padaquad | grep -i 'name\|version'`), and for an
+  install from a source folder, the commit of each
+  (`git rev-parse HEAD` in that folder), since the version alone does
+  not identify the code there.

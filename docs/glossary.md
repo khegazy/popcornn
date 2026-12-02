@@ -25,8 +25,9 @@ energy ($F = -\partial E / \partial x$), and for the
 ## Barrier {#barrier}
 
 The energy of the [transition state](#transition-state) minus the energy
-of the reactant, $E_\text{TS} - E_\text{reactant}$, in eV for atomistic
-potentials. Popcornn reports it in the `barrier` column of the progress
+of the reactant, $E_\text{TS} - E_\text{reactant}$, in the potential's
+energy units (eV for most atomistic potentials; see
+[Units](structures.md#units)). Popcornn reports it in the `barrier` column of the progress
 table. It is always positive, because popcornn only reports a TS that is
 higher than both the reactant and the product.
 
@@ -48,8 +49,12 @@ weight and envelope parameter has stopped changing). The stage ends
 early once that
 norm has been below `threshold` for `patience` consecutive iterations
 (default 1); otherwise it runs `num_optimizer_iterations` iterations.
-Without a `threshold` it always runs them all. See
-[Convergence](convergence.md) for how to choose the threshold.
+Without a `threshold` it always runs them all. `threshold` is a bound on
+a gradient with respect to the path network's parameters, not a force; for
+the `pvre` integrand it is set from the force you accept at the TS (see
+[force norm and fmax](#force-norm)). See [Convergence](convergence.md) for
+how to choose the threshold, and for how much the gradient norm that the
+check reads can fluctuate.
 
 ## Device and precision {#device}
 
@@ -65,6 +70,43 @@ neural-network paths give their coordinates no learned correction, so they
 move on the straight line between their reactant and product positions,
 and stay put when those are the same. See
 [Input structures](structures.md#fixed-atoms).
+
+## Force norm and fmax {#force-norm}
+
+Two ways to turn the force on all atoms into one number:
+
+- The *force norm*, $\lVert \mathbf{F} \rVert_2 =
+  \big(\sum_{j=1}^{D} F_j^2\big)^{1/2}$, the Euclidean norm over all `D`
+  coordinates, that is, over all atoms together ([fixed atoms](#fixed-atoms)
+  included).
+- *fmax*, the largest force on any one atom, $\max_i \lVert
+  \mathbf{F}_i \rVert$, where $\mathbf{F}_i$ is the three-component force
+  on atom $i$. ASE's optimizers, NEB codes and Sella use fmax as their
+  convergence criterion.
+
+The two obey $\text{fmax} \le \lVert \mathbf{F} \rVert_2 \le
+\sqrt{n_\text{atoms}}\; \text{fmax}$. Popcornn's force target
+$F_2^{\text{target}}$ (0.05 eV/Å in the recommended recipe of
+[Convergence](convergence.md)) is a force norm, so it is stricter than
+fmax = 0.05 eV/Å: for 13 atoms, the norm can be up to $\sqrt{13} \approx
+3.6$ times fmax.
+
+Which popcornn output is which:
+
+- Force norm: the `force` column of the progress table, `ts_force_norm` in
+  the stage-end line and the metrics file, and `ts_force_norm` in
+  `BasePath.ts_metrics()`.
+- fmax: the path's `ts_force_mag` attribute after a TS search
+  (`mep.path.ts_force_mag`), which no table column shows. For the
+  two-dimensional analytic potentials, which have no atoms, it is the norm
+  of the whole force instead.
+- Neither: `threshold` and the `grad` column are a
+  [gradient norm](#gradient-norm), a gradient with respect to the path
+  network's parameters, not a force.
+
+To compare with an fmax criterion from NEB or Sella, read
+`mep.path.ts_force_mag`, or compute fmax from the forces of the structure
+that `get_ts()` returns.
 
 ## Geodesic interpolation {#geodesic-interpolation}
 
@@ -85,10 +127,17 @@ respect to the atomic positions.
 
 ## Gradient norm {#gradient-norm}
 
-The Euclidean (L2) length of the [gradient](#gradient), written $|g|_2$,
-shown in the `grad` column of the progress table. It goes to zero as the
-path approaches the optimum, which is why popcornn's
-[convergence threshold](#convergence-threshold) is a threshold on it.
+The length of the [gradient](#gradient), shown in the `grad` column of
+the progress table: the Euclidean (L2) norm by default, or the largest
+entry with `integrator_params.norm: max`. It is not a force (see
+[force norm and fmax](#force-norm)). Popcornn's
+[convergence threshold](#convergence-threshold) is a threshold on it. The
+exact gradient goes to zero as the path approaches the optimum, but popcornn
+computes it by [adaptive quadrature](#adaptive-quadrature), so the number in
+the `grad` column carries the integration error. With the recommended
+`rtol: 1.0` that error can be as large as the gradient itself near
+convergence, so the column fluctuates from one iteration to the next instead
+of falling smoothly; see [Convergence](convergence.md).
 
 ## Huber and pseudo-Huber loss {#huber-loss}
 
@@ -243,9 +292,13 @@ $v \cdot F = -dE/dt$, its integral is the sum of all climbs and descents
 in energy along the path, which is smallest for the path over the lowest
 barrier. The *variational reaction energy* (VRE) integrand is
 $\lVert F \rVert \lVert v \rVert$; minimizing its integral gives the
-[MEP](#mep). Both are from Hegazy et al., 2026,
-[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eqs. 3
-and 4. See [Loss functions](loss-functions.md).
+[MEP](#mep). VRE is due to Crehuet and Bofill, 2005, *J. Chem. Phys.* 122,
+234105, [doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521), and
+pVRE to Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
+[doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764). Popcornn
+uses them as path-integral losses for a neural-network path, in the form of
+Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+Sec. 2.1, Eqs. 3 and 4. See [Loss functions](loss-functions.md).
 
 ## Quadrature {#quadrature}
 

@@ -153,9 +153,12 @@ class PathIntegrator:
             arguments need an entry.
         rtol, atol : float, default 1.0 and 0.0
             The relative and absolute tolerances of the gradient integral.
-            A panel is accepted once the norm of its error estimate is below
-            the larger of ``atol`` and ``rtol`` times the norm of the whole
-            integral (both norms taken with ``norm``). See
+            Each panel is accepted on its own once the norm of its error
+            estimate is below the larger of ``atol`` and ``rtol`` times the
+            norm of the current estimate of the whole integral (both norms
+            taken with ``norm``), so the error of the whole integral can be
+            several times that. At ``rtol=1.0`` the gradient norm that the
+            convergence check reads is therefore noisy near convergence. See
             [Convergence][convergence] for how to choose them.
         norm : {"2", "max"}, default "2"
             The vector norm used for the gradient: ``"2"`` is the Euclidean

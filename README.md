@@ -51,11 +51,12 @@ python run.py --config configs/<name>.yaml
 | `muller_brown.yaml` | 2D Müller–Brown analytic surface | nothing beyond the base install | 18 s (opt. 7.2 s, 192 iterations) |
 | `loss_example.yaml` | Wolfe–Schlegel with the `pvre` and `vre` integrands combined | nothing beyond the base install | 26 s (opt. 9.9 s, 186 iterations) |
 | `lj13.yaml` | 13-atom Lennard–Jones cluster rearrangement | nothing beyond the base install | 24 s (opt. 11.2 s, 171 iterations) |
-| `gg3.yaml` | a Grambow–Green organic reaction (3rd entry of the GG benchmark set) | GPU + the UMA model installed (see [`docs/potentials.md`](docs/potentials.md)) | 12.6 min† (opt. 3.4 s repel stage, 49 iterations; 12.0 min UMA stage, 142 iterations) |
+| `gg3.yaml` | an organic reaction from the Grambow–Green dataset‡: 2-methoxyethanol → methanol + oxirane (C₃H₈O₂, 13 atoms) | GPU + the UMA model installed (see [`docs/potentials.md`](docs/potentials.md)) | 12.6 min† (opt. 3.4 s repel stage, 49 iterations; 12.0 min UMA stage, 142 iterations) |
 
 \*Wall time of `python run.py --config configs/<name>.yaml` on one
 NVIDIA A100-SXM4-80GB (NERSC Perlmutter GPU node), popcornn 0.4.0 with
-padaquad 2.0.0, measured 2026-11-26. About 11–18 s of each run is spent
+padaquad 2.0.0, measured 2026-11-26; later releases have not been
+re-timed. About 11–18 s of each run is spent
 outside the optimization stages (start-up such as imports and CUDA
 initialization, and writing the output). "opt."
 is the optimization time of the stages and the number of iterations
@@ -63,11 +64,19 @@ until the convergence threshold was met. Every run stopped at its
 threshold, so the iteration counts, and the times,
 depend on the seed and the machine: over seeds 0–9 on a CPU,
 Müller–Brown took 48 to 504 iterations to the same barrier (see
-"Known issues" under 0.4.0 in the [CHANGELOG](CHANGELOG.md)). †Timed without imports or writing
-the output (the `Popcornn` constructor and `optimize_path` only).
+"Known issues" under 0.4.0 in the [CHANGELOG](CHANGELOG.md), and
+[`docs/convergence.md`](docs/convergence.md) for why). †Timed without
+imports or writing the output (the `Popcornn` constructor and
+`optimize_path` only). ‡C. A. Grambow, L. Pattanaik and W. H. Green, 2020,
+"Reactants, products, and transition states of elementary chemical
+reactions based on quantum chemistry", *Scientific Data* 7, 137,
+[doi:10.1038/s41597-020-0460-4](https://doi.org/10.1038/s41597-020-0460-4);
+the reaction was identified from the bonds of the reactant and product in
+`examples/configs/gg3.xyz`.
 
-The configs set `device: cuda`; on a machine without an NVIDIA GPU,
-change it to `cpu`. A run on atoms writes the optimized path to
+The configs other than `loss_example.yaml` set `device: cuda`; on a
+machine without an NVIDIA GPU, change it to `cpu` (`loss_example.yaml`
+uses the GPU when one is available and the CPU otherwise). A run on atoms writes the optimized path to
 `popcornn_path.xyz` and the predicted transition state to
 `popcornn_ts.xyz` (not written when the path has no transition state); a
 run on a two-dimensional surface draws the path in `popcornn_path.pdf`.

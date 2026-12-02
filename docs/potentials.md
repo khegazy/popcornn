@@ -27,7 +27,8 @@ potential by the same name. An unknown name raises `ValueError`.
 These need no extra package. The first four take bare coordinates as
 [images](structures.md#accepted-inputs) and are unitless; they are useful
 for checking a setup in seconds on a CPU. The pair potentials need
-`ase.Atoms` images and use Å and eV.
+`ase.Atoms` images and use Å and eV, except `repel`, whose energy is
+unitless.
 
 | `name` | What it is |
 | --- | --- |
@@ -110,7 +111,23 @@ runs in the run's `dtype`.
 | --- | --- | --- |
 | `model_path` | required | A MACE model saved whole with `torch.save` (not a state dictionary). |
 
-The neighbor list uses the model's own cutoff, `r_max`. Forces are the
+The `.model` files that MACE distributes are of this kind: MACE's own ASE
+calculator loads them with `torch.load` in the same way. They include the
+MACE-OFF foundation models for organic molecules and the MACE-MP models
+for materials, downloadable from the
+[mace-off](https://github.com/ACEsuit/mace-off) and
+[mace-foundations](https://github.com/ACEsuit/mace-foundations) GitHub
+releases; `mace.calculators.mace_off()` and `mace_mp()` also download them
+into `~/.cache/mace`. (This was checked against the MACE source and README,
+not by running MACE, which is not installed in popcornn's test
+environment.)
+
+The model is converted to the run's `dtype`, `float32` by default; if your
+model was trained or is usually run in `float64`, set `dtype: float64` in
+`initialization_params`. The wrapper passes no total charge or spin to the
+model, so use a model trained for the charge and spin state of your
+system; MACE-OFF, for example, covers neutral organic molecules. The
+neighbor list uses the model's own cutoff, `r_max`. Forces are the
 negative gradient of the energy, computed by [autograd](glossary.md#autograd).
 
 ### `orb`
@@ -121,6 +138,14 @@ negative gradient of the energy, computed by [autograd](glossary.md#autograd).
 | `use_autograd` | `false` | Leave it `false`. With `true`, the wrapper returns no forces, and every force-based loss fails with `ValueError`. |
 
 Each atom is joined to at most 20 neighbors within 10 Å.
+
+With `use_autograd: false`, the forces are the model's direct prediction,
+not the negative gradient of its energy, so they need not be exactly
+consistent with the energy. The force-based losses, such as `pvre`, and
+the TS search, which finds energy peaks from the slope
+$dE/dt = -\mathbf{F} \cdot \mathbf{v}$ computed from these forces, use them as
+if they were; the peak they locate can therefore differ slightly from the
+maximum of the predicted energy along the path.
 
 ### `newtonnet`
 
@@ -170,8 +195,9 @@ besides `name`.
 
 ### Pair potentials
 
-All distances are in Å and energies in eV. $r_0$ is the sum of the two
-atoms' covalent radii from `ase.data.covalent_radii`.
+All distances are in Å, and energies in eV except for `repel`, whose
+energy is unitless. $r_0$ is the sum of the two atoms' covalent radii from
+`ase.data.covalent_radii`.
 
 | `name` | Key | Default | Description |
 | --- | --- | --- | --- |
@@ -186,9 +212,14 @@ atoms' covalent radii from `ase.data.covalent_radii`.
 | | `cutoff` | `null` | As for `lennard_jones`. |
 
 The formulas are in each class's docstring in the
-[code reference](reference/popcornn.md). `repel`'s defaults are the values
-of Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
-Eq. 6.
+[code reference](reference/popcornn.md). `repel`'s `alpha` and `beta`
+default to the values of Hegazy et al., 2026,
+[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Eq. 6, which the
+paper attributes to Zhu et al., 2019. The paper also counts only pairs within 3 Å
+(Sec. 4.1.3, the sentence after Eq. 6), whereas popcornn's default
+`cutoff: null` counts every pair. Set `cutoff: 3.0` to count the same
+pairs as the paper; popcornn then also shifts each pair's term so that it
+is zero at the cutoff, which Eq. 6 does not state.
 
 ## Adding your own potential
 

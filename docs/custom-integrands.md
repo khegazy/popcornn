@@ -148,7 +148,7 @@ constructor arguments under `path_integrand_kwargs` (the path integral) or
 
 ```yaml
 integrator_params:
-  path_integrand_names: [pvre_pseudo_huber]
+  path_integrand_names: [pvre]
 optimizer_params:
   optimizer: {name: adam, lr: 5.0e-3}
   ts_time_loss:

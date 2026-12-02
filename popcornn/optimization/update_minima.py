@@ -1,4 +1,4 @@
-"""Relax configurations to local minima of a potential by gradient descent."""
+"""Move configurations downhill on a potential with steps along accumulated gradients."""
 
 from __future__ import annotations
 
@@ -10,10 +10,14 @@ logger = logging.getLogger(__name__)
 
 
 class MinimaUpdate:
-    """Relax configurations toward a local minimum of a potential by gradient descent.
+    """Move configurations downhill on a potential, with steps along accumulated gradients.
 
     Meant for moving a reactant or product that is not quite at a minimum
-    of the potential onto one. Nothing in popcornn calls it.
+    of the potential toward one. It is not plain gradient descent: the
+    gradient is never cleared, so each step moves along the sum of all
+    gradients so far, which can overshoot and oscillate around a minimum
+    instead of settling at it. Convergence to a minimum is not guaranteed
+    or checked. Nothing in popcornn calls it.
     """
 
     def __init__(self, potential, n_steps=10000, step_size=1e-2):
@@ -25,10 +29,11 @@ class MinimaUpdate:
             A function of a ``[N, D]`` tensor of positions that returns
             their energies as a differentiable tensor; its sum is minimized.
         n_steps : int, default 10000
-            The number of gradient-descent steps per configuration.
+            The number of steps per configuration.
         step_size : float, default 1e-2
             The learning rate of ``torch.optim.SGD``: each step moves the
-            positions by ``step_size`` times the gradient of the energy.
+            positions by ``step_size`` times the sum of the energy gradients
+            of all steps so far.
         """
         self.potential = potential
         self.step_size = step_size
@@ -46,7 +51,7 @@ class MinimaUpdate:
         return self.minima
 
     def find_minimum(self, point):
-        """Relax one configuration toward a local minimum and return it.
+        """Move one configuration downhill on the potential and return it.
 
         Runs ``n_steps`` steps of ``torch.optim.SGD`` on the potential's
         energy. The gradient is not cleared between steps, so each step

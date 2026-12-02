@@ -64,7 +64,9 @@ class SoftOneHotPath(BasePath):
         Parameters
         ----------
         n : int, default 128
-            Number of bumps. Must be at least 2.
+            Number of bumps. Must be at least 2: ``n = 1`` raises
+            ``ZeroDivisionError``, and ``n`` of 0 or less is not checked
+            and gives a meaningless path.
         k : float, default 1.0
             Initial standard deviation of each Gaussian in units of the
             spacing between centers. Larger values give broader, more
@@ -77,6 +79,11 @@ class SoftOneHotPath(BasePath):
             ``images``, ``device`` and ``dtype``, passed to
             [`BasePath`][popcornn.paths.base_path.BasePath] (and to the
             default base path).
+
+        Raises
+        ------
+        ZeroDivisionError
+            If ``n`` is 1.
         """
         super().__init__(**kwargs)
         self.n = int(n)

@@ -22,8 +22,11 @@ class MacePotential(BasePotential):
     selected with ``name: mace`` and needs the ``mace-torch`` package (to
     unpickle the model), the ``torch-cluster`` package (which
     ``torch_geometric`` uses to build the graph), and images given as
-    ``ase.Atoms``. Energies and forces are in the units of the model's
-    training data. See [the mace keys][mace].
+    ``ase.Atoms``. The ``.model`` files that MACE distributes, such as the
+    MACE-OFF and MACE-MP foundation models, are saved this way. The model
+    runs in the run's ``dtype`` (float32 by default), and no total charge
+    or spin is passed to it. Energies and forces are in the units of the
+    model's training data. See [the mace keys][mace].
 
     References
     ----------

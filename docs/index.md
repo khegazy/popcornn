@@ -65,6 +65,10 @@ When you want more:
 - [Advanced](advanced.md): multi-stage optimization, schedulers,
   integration envelopes and transition-state losses.
 - [Derivation](derivation.md): the math behind the convergence recipe
-  `threshold = δ · 2 · σ_min · F2_target`.
+  for the `pvre` loss, `threshold` ≈ 2 · σ_min · F2_target. Here
+  F2_target is the force you accept at the transition state (the norm over
+  all coordinates; see [force norm and fmax](glossary.md#force-norm)), and
+  σ_min, a property of the path network that is close to 1 for the default
+  path, converts it into a bound on the gradient that `threshold` tests.
 - [Code reference](reference/popcornn.md): the API documentation,
   generated from the docstrings.

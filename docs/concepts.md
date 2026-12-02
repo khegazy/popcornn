@@ -34,8 +34,10 @@ Two families of methods are common:
 
 - **Chain-of-states methods**, such as the nudged elastic band (NEB) and
   the string method, represent the path as a chain of images and move
-  each image with the force perpendicular to the chain until the chain
-  lies on the MEP.
+  each image with the component of the force perpendicular to the chain
+  until the chain lies on the MEP. NEB adds spring forces along the chain
+  to keep the images spaced; the string method instead redistributes the
+  images along the chain after each step.
 - **Surface-walking methods**, such as the dimer method, start from a
   guess near the TS and climb along the direction of negative curvature.
   They are fast, but need a good starting guess.
@@ -88,9 +90,12 @@ used most are:
   path's [velocity](glossary.md#velocity) and $\mathbf{F}$ the force.
   Since $\mathbf{v} \cdot \mathbf{F} = -dE/dt$, its integral is the sum
   of every climb and descent in energy along the path, which is smallest
-  for the path over the lowest barrier (Hegazy et al., 2026,
-  [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 4).
-  It is the integrand of the example configurations and of the recipe in
+  for the path over the lowest barrier. pVRE is due to Birkholz and
+  Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
+  [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764); popcornn
+  uses it as the loss of a neural-network path, in the form of Hegazy et
+  al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1,
+  Eq. 4. It is the integrand of the example configurations and of the recipe in
   [Convergence](convergence.md).
 
 All the built-in integrands are listed in

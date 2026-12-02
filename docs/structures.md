@@ -195,7 +195,8 @@ for atoms in images:
 ## Units
 
 For atoms, popcornn uses ASE's units: positions and cell in Å, energies in
-eV, forces in eV/Å. The analytic potentials are unitless. Some MLIP
+eV, forces in eV/Å. The analytic potentials and the `repel` pair
+potential are unitless. The `mace`, `orb`, `newtonnet` and `leftnet`
 wrappers return the energy and forces in whatever units the loaded model
 was trained in (see [Potentials](potentials.md)); this matters when you
 choose a [convergence threshold](glossary.md#convergence-threshold).
@@ -217,7 +218,8 @@ bare-coordinate images it returns a list of `num_record_points` lists of
 
 **`get_ts()`** returns the [transition state](glossary.md#transition-state)
 found at the end of the last stage, evaluated on the last stage's
-potential. The `ase.Atoms` holds the energy (eV) and forces (eV/Å) in a
+potential. The `ase.Atoms` holds the energy and forces (eV and eV/Å for
+most atomistic potentials; see [Units](#units)) in a
 `SinglePointCalculator`, so `atoms.get_potential_energy()` and
 `atoms.get_forces()` work. Its ASE velocities are set to $dx/dt$, the
 derivative of the positions along the path, which is not a physical

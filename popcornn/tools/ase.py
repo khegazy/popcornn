@@ -30,7 +30,8 @@ def output_to_atoms(output, ref_images):
     Returns
     -------
     list of ase.Atoms
-        One structure per point. Its energy (eV) and forces (eV/Å), when
+        One structure per point. Its energy and forces (eV and eV/Å for
+        most atomistic potentials; see [Units][units]), when
         present in ``output``, are attached through a
         ``SinglePointCalculator``. When ``output`` has velocities they are
         stored as the structure's ASE velocities; note that they are the

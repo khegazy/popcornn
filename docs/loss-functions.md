@@ -48,7 +48,10 @@ $$\ell_{\text{pVRE}} = \big| \mathbf{v}(t) \cdot \mathbf{F}(t) \big|
 = \left|\frac{\mathrm{d}E}{\mathrm{d}t}\right|$$
 
 The projected variational reaction energy (pVRE) of Birkholz and
-Schlegel, as used in Hegazy et al., 2026,
+Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
+[doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764), which
+popcornn uses as a path-integral loss for a neural-network path in the
+form of Hegazy et al., 2026,
 [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 4.
 Its integral is the sum of all climbs and descents in energy along the
 path, which is $2E_\text{TS} - E_R - E_P$ for a path with one barrier. Minimizing it therefore looks for the path over the
@@ -57,9 +60,12 @@ elsewhere: moving along a line of constant energy costs nothing. This is
 the integrand of the paper and of all the example configurations, and the
 one the convergence recipe on [Convergence](convergence.md) is derived for.
 
-The absolute value has a corner (its slope jumps from $-1$ to $+1$)
-wherever $s$ changes sign, that is, at every peak and dip of the energy
-along the path. The adaptive quadrature (numerical integration that
+The absolute value has a corner (its slope with respect to $s$ jumps
+from $-1$ to $+1$) wherever $s$ changes sign, that is, at every peak and
+dip of the energy along the path. That slope is $\pm 1$ however small
+$s$ is; the total gradient of the loss still goes to zero as the path
+converges, since it is set by the force at the TS (see
+[Derivation](derivation.md), Eq. 6). The adaptive quadrature (numerical integration that
 places more points where the integrand changes quickly) refines around
 those corners, up to `max_iter` splits per panel. The smooth variants
 below avoid the corner.
@@ -68,13 +74,15 @@ below avoid the corner.
 
 $$\ell_\delta = \delta^2 \left(\sqrt{1 + (s/\delta)^2} - 1\right)$$
 
-A smooth version of `pvre`. It behaves like $s^2/2$ for $|s| \ll \delta$
-and like $\delta\,|s|$ (pVRE scaled by $\delta$) for $|s| \gg \delta$, so
-its gradient has the same direction as pVRE's far from the peaks and dips
-of the energy, but no corner at them. Set $\delta$, in the units of $s$,
-with `path_integrand_kwargs: {pvre_pseudo_huber: {delta: 0.05}}`; the
-default is 1.0. Its gradient is about $\delta$ times smaller than pVRE's,
-so the convergence threshold must be scaled too; see
+A smooth version of `pvre`, with no corner at the peaks and dips of the
+energy. It behaves like $s^2/2$ for $|s| \ll \delta$ and like
+$\delta\,|s|$ (pVRE scaled by $\delta$) for $|s| \gg \delta$. Set
+$\delta$, in the units of $s$, with
+`path_integrand_kwargs: {pvre_pseudo_huber: {delta: 0.05}}`; the default
+is 1.0. Not recommended: no convergence threshold for it is validated.
+popcornn's own estimate (a gradient about $\delta$ times pVRE's) holds
+only when $|s| \gg \delta$ along most of the path, and failed at the
+default $\delta$ in the developers' test; see
 [Convergence](convergence.md#a-smooth-alternative-pvre_pseudo_huber). The
 example configurations do not use it.
 
@@ -99,8 +107,9 @@ is continuous at $|s| = \delta$, but its curvature jumps there, which
 
 $$\ell = \big( \mathbf{v}(t) \cdot \mathbf{F}(t) \big)^2$$
 
-Zero exactly where `pvre` is, and smooth everywhere. Its gradient is
-proportional to $s$, so it shrinks as the path approaches its optimum and
+Zero exactly where `pvre` is, and smooth everywhere. Its slope with
+respect to $s$ is $2s$, which fades as $s \to 0$, unlike the $\pm 1$ of
+`pvre`, so the push on the path weakens as it approaches its optimum and
 progress slows near the end.
 
 ### `pvre_mag`
@@ -111,14 +120,19 @@ Each coordinate of the velocity is multiplied by the same coordinate of
 the force, and the Euclidean norm of these $D$ products is taken ($D$ is
 the number of coordinates, $3 n_\text{atoms}$ for a molecule). Unlike
 `pvre`, products of opposite sign do not cancel, so it is zero only where
-every coordinate's product is zero.
+every coordinate's product is zero. popcornn gives no source or tested
+use case for it; its value depends on the
+orientation of the coordinate axes, which `pvre` does not.
 
 ### `vre` (VRE)
 
 $$\ell_{\text{VRE}} = \|\mathbf{F}\|_2 \, \|\mathbf{v}\|_2$$
 
-The variational reaction energy (VRE) of Crehuet and Bofill, as used in
-Hegazy et al., 2026, Sec. 2.1, Eq. 3. Minimizing it gives a minimum-energy
+The variational reaction energy (VRE) of Crehuet and Bofill, 2005,
+*J. Chem. Phys.* 122, 234105,
+[doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521), which
+popcornn uses as a path-integral loss in the form of Hegazy et al., 2026,
+Sec. 2.1, Eq. 3. Minimizing it gives a minimum-energy
 path (MEP), the path that NEB and the growing string method also look for.
 On a surface with many stationary points it can converge to the steepest
 descent path from a higher-order saddle point or a maximum instead of the
@@ -175,7 +189,8 @@ region loss it lowers the energy at or around the TS (see
 
 The mean of the `energies` tensor over its last dimension. That dimension
 has length 1 (`energies` has shape `[N, 1]`, one energy per point), so
-`E_mean` gives the same values as `E`.
+`E_mean` gives the same values as `E`, and there is no reason to prefer
+it.
 
 ## Picking a loss
 
@@ -183,14 +198,15 @@ has length 1 (`energies` has shape `[N, 1]`, one energy per point), so
 | --- | --- |
 | Remove atom clashes from the starting path (first stage) | `geodesic` with `potential_params.name: repel` |
 | Find the TS | `pvre`, as in the example configurations and the paper |
-| Find the TS with a smooth integrand | `pvre_pseudo_huber`, with its own threshold (see [Convergence](convergence.md#a-smooth-alternative-pvre_pseudo_huber)) |
 | Find the minimum-energy path | `vre` |
 | Find the TS, with a path that also passes through intermediate minima | `pvre`, with `vre` added near the end of the stage (Hegazy et al., 2026, Supplementary Note D; example in [Schedulers](advanced.md#examples)) |
 | Lower the energy at the TS | `E` as a TS loss (see [Transition-state losses](advanced.md#transition-state-losses)) |
 | Lower the force at the TS | `F_mag` as a TS loss |
 
 If you are not sure, start with `pvre` and the settings of the example
-configurations.
+configurations. The convergence threshold of those settings is derived
+for `pvre` alone; for a weighted or mixed loss see
+[When Eq. (2) does not apply](convergence.md#when-eq-2-does-not-apply).
 
 ## Combining terms with schedulers
 

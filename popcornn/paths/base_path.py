@@ -40,13 +40,13 @@ class PathOutput:
         The derivative of the configuration with respect to ``t``,
         shape ``[N, D]``, in Å per unit of ``t``.
     energies : torch.Tensor or None
-        Energy at each point, shape ``[N, 1]``, in eV for atomistic
-        potentials.
+        Energy at each point, shape ``[N, 1]``, in the potential's units
+        (eV for most atomistic potentials; see [Units][units]).
     energies_decomposed : torch.Tensor or None
         The energy split into the potential's ``K`` terms, shape ``[N, K]``.
     forces : torch.Tensor or None
-        Force at each point, shape ``[N, D]``, in eV/Å for atomistic
-        potentials.
+        Force at each point, shape ``[N, D]``, in the potential's units
+        (eV/Å for most atomistic potentials).
     forces_decomposed : torch.Tensor or None
         The force from each energy term, shape ``[N, K, D]``.
     """
@@ -169,8 +169,10 @@ class BasePath(torch.nn.Module):
         Returns
         -------
         dict
-            ``barrier`` (eV for atomistic potentials), ``ts_force_norm`` (the
-            Euclidean norm of ``ts_force`` over all coordinates, eV/Å) and
+            ``barrier`` (in the potential's energy units, eV for most
+            atomistic potentials), ``ts_force_norm`` (the Euclidean norm of
+            ``ts_force`` over all coordinates, not fmax; see
+            [force norm and fmax][force-norm]) and
             ``ts_time`` as Python floats, and ``n_peaks`` as an int. Each is
             None when its field is None.
         """
@@ -434,12 +436,17 @@ class BasePath(torch.nn.Module):
         extra evaluation of the path. It follows the TS search of Hegazy et
         al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
         Sec. 4.1.5 and Algorithm 5 (Supplementary Note G.5), with three
-        differences. Algorithm 5 brackets every sign change of $dE/dt$, dips
-        included, where step 1 below brackets only peaks. It skips the first
-        and last samples, which in the paper lie at ``t = 0`` and ``t = 1``,
-        where step 3 skips only samples lying exactly there. And it keeps
-        ``t = 0`` and ``t = 1`` as candidates, which step 4 forbids. The
-        steps:
+        differences:
+
+        - Algorithm 5 brackets every sign change of $dE/dt$, dips included;
+          popcornn brackets only peaks (step 1 below).
+        - Algorithm 5 skips the first and last samples, which in the paper
+          lie at ``t = 0`` and ``t = 1``; popcornn skips only samples lying
+          exactly at ``t = 0`` or ``t = 1`` (step 3).
+        - Algorithm 5 keeps ``t = 0`` and ``t = 1`` as candidates; popcornn
+          never reports an endpoint as the TS (step 4).
+
+        The steps:
 
         1. A TS is a stationary point of the energy along the path
            ($dE/dt = 0$). Find the peaks, where $dE/dt$ goes from positive to
@@ -486,7 +493,8 @@ class BasePath(torch.nn.Module):
 
         - ``self.ts_time``: the TS's path parameter, a 0-dimensional tensor
           on the path's device;
-        - ``self.ts_energy`` (eV) and ``self.ts_force`` (``[D]``, eV/Å);
+        - ``self.ts_energy`` and ``self.ts_force`` (``[D]``), in the
+          potential's units (eV and eV/Å for most atomistic potentials);
         - ``self.ts_force_mag``: for atomistic systems the largest force on
           any one atom, $\max_i \lVert F_i \rVert$ (often called fmax); for
           the analytic potentials, which have no atoms, the Euclidean norm of

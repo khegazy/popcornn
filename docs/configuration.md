@@ -104,7 +104,7 @@ integrand changes quickly. The quadrature comes from the
 | `path_integrand_schedulers` | `dict` | `{}` | A scheduler of each weight, keyed by integrand name, for example `{vre: {name: anneal, end_value: 0.1, total_iters: 100}}`; each starts from the name's scale. See [Scheduler dict](#scheduler-dict). |
 | `integration_envelope` | `dict` or `null` | `null` | A weight on the path integral that depends on `t`, used to emphasize the ends of the path early in a stage. Keys: `name` (`sine`, `poly`, `gauss`, `sine_gauss`, or a name added with `register_integration_envelope`), `strength`, the envelope's own parameters (`order` for `poly`; `variance` for `gauss` and `sine_gauss`) and `schedulers` of these, keyed by parameter. `null` weights every `t` by 1. See [Integration envelope](advanced.md#integration-envelope). |
 | `method` | `str` | `gk7` | The quadrature rule on each panel. `gk7` is the Gauss–Kronrod rule with 7 points per panel, whose error estimate compares it with the 3-point Gauss rule on the same points. padaquad also offers `gk15`, `gk21` and `gk31` (more points per panel), the Clenshaw–Curtis rules `cc5` to `cc65`, and the Runge–Kutta rules `adaptive_heun`, `fehlberg2`, `bosh3` and `dopri5`. |
-| `rtol` | `float` | `1.0` | Relative tolerance of the gradient integral. A panel is accepted once the norm of its error estimate is below the larger of `atol` and `rtol` times the norm of the whole integral. See [Convergence](convergence.md#integrator-tolerances) for why the default is 1. |
+| `rtol` | `float` | `1.0` | Relative tolerance of the gradient integral. Each panel is accepted on its own once the norm of its error estimate is below the larger of `atol` and `rtol` times the norm of the current estimate of the whole integral, so the error of the whole integral can be several times that. At `1.0` the gradient norm that the convergence check reads is noisy near convergence; a smaller value makes the check more reliable at a higher cost. See [Convergence](convergence.md#integrator-tolerances) for why the default is 1. |
 | `atol` | `float` | `0.0` | Absolute tolerance of the gradient integral; see `rtol`. |
 | `norm` | `str` | `'2'` | The vector norm of the gradient: `'2'` is the Euclidean (L2) norm and `'max'` the largest absolute entry (L∞ norm). It is used both in the accept test above and to reduce the gradient to the single number that the convergence check compares with `threshold`. Quote it in YAML (`norm: '2'`) so that it is read as a string. |
 | `integrate_gradient` | `bool` | `true` | How the gradient is computed. `true` integrates the gradient itself: at each point the integrand is the gradient of the loss with respect to the path's parameters, so the quadrature places its points where the gradient changes quickly. `false` integrates the loss and then differentiates the integral (backpropagation through the quadrature), so the points go where the loss changes quickly and `track_loss` costs nothing extra. Both give the same gradient up to the integration error. |
@@ -125,7 +125,7 @@ integrand changes quickly. The quadrature comes from the
 | --- | --- | --- | --- |
 | `optimizer` | `dict` | required | The optimizer: `{name: <class of torch.optim>, <argument>: <value>, ...}`, for example `{name: adam, lr: 0.01}`. The name is case-insensitive (`adam`, `sgd`, `adamw`, ...); an unknown name raises `KeyError`. The other keys go to the class, for example `lr`, the *learning rate*, which sets the size of each step in the path's parameters. Leaving `optimizer` out raises `ValueError`. |
 | `lr_scheduler` | `dict` or `null` | `null` | A scheduler of the learning rate; see [Scheduler dict](#scheduler-dict). `null` keeps it constant. |
-| `threshold` | `float` or `null` | `null` | The convergence threshold on the norm (taken with `integrator_params.norm`) of the path integral's gradient. The stage ends once that norm is below `threshold` on `patience` consecutive iterations. `null` turns the check off, and the stage runs all `num_optimizer_iterations`. See [Convergence](convergence.md). |
+| `threshold` | `float` or `null` | `null` | The convergence threshold on the norm (taken with `integrator_params.norm`) of the path integral's gradient with respect to the path's parameters; it is not a force. The stage ends once that norm is below `threshold` on `patience` consecutive iterations, counted from `start_threshold_after`. `null` turns the check off, and the stage runs all `num_optimizer_iterations`. See [Convergence](convergence.md). |
 | `patience` | `int` | `1` | The number of consecutive iterations the norm must stay below `threshold`. |
 | `start_threshold_after` | `int` or `null` | `null` | The iteration (counting from 0) from which the `threshold` check runs. `null` starts it once every scheduled loss weight and integration-envelope parameter has stopped changing. A schedule that never stops (for example `cosineannealinglr`) needs it set when `threshold` is set, otherwise building the stage raises `ValueError`. A start at or after `num_optimizer_iterations` logs a warning, since the check can then never end the stage. See [Schedulers](advanced.md#schedulers). |
 | `ts_time_loss` | `dict` or `null` | `null` | The TS loss: integrands evaluated at the TS found at each iteration. Keys: `names` (required), `scales`, `kwargs` and `schedulers`. Needs `track_ts` on in the stage, otherwise `ValueError`. See [Transition-state losses](advanced.md#transition-state-losses). |
@@ -210,12 +210,17 @@ The two stages:
 
 1. **Removing clashes.** The `repel` potential with the `geodesic`
    integrand moves the path away from configurations where atoms overlap.
-   Its convergence check is geometric, not chemical, and `track_ts` is off,
-   since the repulsive potential has no meaningful TS.
+   Its `threshold: 0.1` is an empirical value, not derived from a target
+   force, since the recipe of [Convergence](convergence.md) holds for
+   `pvre` only. `track_ts` is off, since the repulsive potential has no
+   meaningful TS.
 2. **Finding the TS.** The `pvre` integrand on UMA. `threshold: 0.1`
-   corresponds to a force of about 0.05 eV/Å at the TS, with
+   (a bound on the gradient norm, not a force) corresponds to about
+   0.05 eV/Å for the Euclidean norm of the force over all coordinates at
+   the TS, which is stricter than an fmax (largest force on one atom) of
+   0.05 eV/Å (see [force norm](glossary.md#force-norm)), with
    `rtol: 1.0` and the default `atol: 0.0`; [Convergence](convergence.md)
-   explains where these numbers come from.
+   explains where these numbers come from and how approximate they are.
 
 The defaults fill in the rest: `method: gk7`, `norm: '2'`, `patience: 1`,
 no learning-rate scheduler, and no TS losses.

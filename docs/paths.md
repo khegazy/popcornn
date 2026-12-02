@@ -66,8 +66,11 @@ energies = line(t, return_energies=True).energies  # shape [11, 1]
 
 The straight line plus a learned correction from a small
 [neural network](glossary.md#neural-network) (a multi-layer perceptron,
-MLP) $\Delta(t'; \theta)$ with one input and `D` outputs (Hegazy et al.,
-2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Eq. 2):
+MLP) $\Delta(t'; \theta)$ with one input and `D` outputs. This is Eq. 2 of
+Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+$x(t) = x_0 + t\,(x_1 - x_0) + t\,(1 - t)\,f_\theta(t)$, except that
+popcornn feeds the network $t' = 2t - 1$ instead of $t$ (popcornn's own
+choice, explained below):
 
 $$x(t) = \underbrace{x_0 + t\,(x_1 - x_0)}_{\text{straight line}}
        + \underbrace{(1 - t)\, t \cdot \Delta(2t - 1;\, \theta)}_{\text{learned correction}}.$$
@@ -128,8 +131,9 @@ The formulas are in each class's docstring in the
 
 ## $\sigma_{\min}$ calibration (why `width=128`?) {#sigma_min-calibration-why-width128}
 
-The [convergence recipe](convergence.md) turns a target force at the
-transition state into a `threshold` on the [gradient norm](glossary.md#gradient-norm).
+The [convergence recipe](convergence.md) turns a target for the norm of
+the force at the transition state (over all coordinates; see
+[force norm and fmax](glossary.md#force-norm)) into a `threshold` on the [gradient norm](glossary.md#gradient-norm).
 The conversion goes through $\sigma_{\min}$, the smallest singular value of
 the path's Jacobian $J = \partial x(t)/\partial\theta$ at the middle of the
 path, $t = 1/2$. $J$ is a `D` × `P` matrix, where `P` is the number of
@@ -173,8 +177,13 @@ range for the biases of a layer with one input. A Monte Carlo estimate
 gives $\mathbb{E}[\mathrm{GELU}^2(b)] \approx 0.109$, so for $W = 128$ the
 right-hand side is about 0.97; for the `seed=0` network above it is
 0.901, within 0.5% of the measured values. Nothing in Eq. (2) depends on
-`D` or on the chemistry, which is why one `threshold` recipe works for
-every system. Changing `width` scales $\sigma_{\min}$ by about
+`D` or on the chemistry, which is why the recipe can use the same
+$\sigma_{\min} \approx 1$ for every system. This is the value at
+$t = 1/2$ at the start of a run; at a TS elsewhere on the path, and after
+the network has been trained, $\sigma_{\min}$ can be different. A value
+below 1 makes the recipe's bound on the TS force looser than its target,
+since the bound is `threshold` divided by $2\sigma_{\min}$ (see
+[Convergence](convergence.md)). Changing `width` scales $\sigma_{\min}$ by about
 $\sqrt{W/128}$, and the `threshold` must then be rederived.
 
 ## Adding your own path representation
@@ -239,6 +248,8 @@ mep = Popcornn(
 mep.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
+        # max_batch caps the points per call of the path and potential; on a
+        # CPU, set it, since the automatic batch-size search can exhaust memory.
         "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
         "num_optimizer_iterations": 5,

@@ -26,8 +26,12 @@ class UMAPotential(BasePotential):
     and [the uma keys][uma]. Unlike the other MLIP wrappers here, it passes
     the cell and periodic boundary conditions to the model, so it applies to
     periodic systems as well as molecules, and it passes the total charge
-    and spin read from each image's ``atoms.info["charge"]`` and
-    ``atoms.info["spin"]`` (default 0). It is selected with ``name: uma`` and
+    ``atoms.info["charge"]`` and the spin ``atoms.info["spin"]``, read from
+    the first image (all images must agree; each is 0 when missing). For
+    ``task_name="omol"`` the spin is the multiplicity $2S + 1$ and must be
+    set, 1 for a closed-shell singlet: popcornn passes 0 when it is missing,
+    unlike fairchem's own calculator, which assumes 1 and warns. See
+    [tags, charge and spin][tags-charge-and-spin]. It is selected with ``name: uma`` and
     needs images given as ``ase.Atoms``. Energies are in eV and forces in
     eV/Å, and the forces can be differentiated with respect to the positions,
     which popcornn's force-based losses need.
