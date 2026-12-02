@@ -211,20 +211,24 @@ class PathOptimizer:
         self.ts_loss_skips = 0
 
         #####  Initialize schedulers  #####
-        # Every scheduled value of the stage: the scales of the path integral's
-        # terms and of each TS loss's terms (the region integrator's terms are
-        # the region loss's), and the growing-string weight's parameters.
-        # Constant ones step as no-ops.
-        self.scheduled_values = [
-            term.scale
-            for terms in (
-                integrator.terms,
-                *(loss.terms for loss in losses.values()),
+        # Every scheduled value of the stage, under its name in the metrics
+        # file: the scales of the path integral's terms and of each TS loss's
+        # terms (the region integrator's terms are the region loss's), and the
+        # growing-string weight's parameters. Constant ones step as no-ops.
+        prefixes = {"ts_time_loss": "ts_scale", "ts_region_loss": "tsr_scale"}
+        self.scheduled_values = {
+            f"{prefix}_{term.name}": term.scale
+            for prefix, terms in (
+                ("path_scale", integrator.terms),
+                *((prefixes[key], loss.terms) for key, loss in losses.items()),
             )
             for term in terms
-        ]
+        }
         if integrator.growing_string is not None:
-            self.scheduled_values.extend(integrator.growing_string.settings.values())
+            self.scheduled_values.update(
+                (f"growing_string_{name}", value)
+                for name, value in integrator.growing_string.settings.items()
+            )
 
         #####  Initialize optimizer  #####
         self.path = path
@@ -372,7 +376,7 @@ class PathOptimizer:
         # Update schedulers
         if self.lr_scheduler is not None:
             self.lr_scheduler.step()
-        for value in self.scheduled_values:
+        for value in self.scheduled_values.values():
             value.step()
 
         self.iteration = self.iteration + 1

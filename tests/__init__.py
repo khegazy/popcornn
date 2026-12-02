@@ -364,8 +364,11 @@ def gauss_legendre(
     )
 
 
-def mb_stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:
-    """A Muller-Brown pvre stage dict, as a YAML config would give it.
+def mb_stage(
+    integrator_params: dict, n_iter: int = 1, potential: str = "muller_brown", **keys
+) -> dict:
+    """A pvre stage dict on ``potential`` (Muller-Brown by default), as a YAML
+    config would give it.
 
     ``keys`` are extra stage keys (``track_ts``) or, under ``optimizer``,
     extra ``optimizer_params`` (the TS-loss keys).
@@ -373,7 +376,7 @@ def mb_stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:
     optimizer_params = {"optimizer": {"name": "adam", "lr": 1e-3}}
     optimizer_params.update(keys.pop("optimizer", {}))
     return {
-        "potential_params": {"name": "muller_brown"},
+        "potential_params": {"name": potential},
         "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
         "optimizer_params": optimizer_params,
         "num_optimizer_iterations": n_iter,

@@ -114,8 +114,10 @@ path_integrand_schedulers:
 ```
 
 `name` is any class of `torch.optim.lr_scheduler` (case-insensitive)
-except `reducelronplateau`, or popcornn's `anneal` (`end_value`,
-`total_iters`, `shape`); the other keys are the class's arguments. The
+except `reducelronplateau`, popcornn's `anneal` (`end_value`,
+`total_iters`, `shape`), or a class added with `register_scheduler`;
+every other key is passed to the class's constructor, so each class
+takes its own arguments (`T_max`, `gamma`, `milestones`, …). The
 scheduled value starts from its configured value (the scale, parameter
 or learning rate). Every scheduler steps once per optimization
 iteration, and each stage restarts them. See

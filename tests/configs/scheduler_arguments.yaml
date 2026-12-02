@@ -1,0 +1,47 @@
+# Every torch.optim.lr_scheduler class popcornn can build, keyed by its exact
+# name, with every constructor argument that YAML can hold, as a user would
+# write them in a config file. Read by tests/test_schedulers.py, which checks
+# that no argument is missing and that each class behaves as torch's own.
+# Values differ from the defaults where possible, so that a dropped argument
+# changes the schedule. Numbers such as 1e-2 have no decimal point on purpose:
+# plain PyYAML reads them as strings; popcornn's import_yaml reads them as
+# floats.
+ChainedScheduler:
+  schedulers:
+    - {name: StepLR, step_size: 2, gamma: 0.5}
+    - {name: ExponentialLR, gamma: 0.9}
+ConstantLR: {factor: 0.25, total_iters: 3}
+CosineAnnealingLR: {T_max: 4, eta_min: 1e-2}
+CosineAnnealingWarmRestarts: {T_0: 3, T_mult: 2, eta_min: 1e-2}
+CyclicLR:
+  base_lr: 0.0
+  max_lr: 1.0
+  step_size_up: 2
+  step_size_down: 3
+  mode: exp_range
+  gamma: 0.9
+  scale_mode: iterations
+  cycle_momentum: true
+  base_momentum: 0.5
+  max_momentum: 0.95
+ExponentialLR: {gamma: 0.5}
+LinearLR: {start_factor: 0.25, end_factor: 0.75, total_iters: 3}
+MultiStepLR: {milestones: [2, 5], gamma: 0.1}
+OneCycleLR:
+  max_lr: 1.0
+  total_steps: 10
+  pct_start: 0.4
+  anneal_strategy: linear
+  cycle_momentum: true
+  base_momentum: 0.5
+  max_momentum: 0.95
+  div_factor: 10.0
+  final_div_factor: 1e2
+  three_phase: true
+PolynomialLR: {total_iters: 4, power: 2.0}
+SequentialLR:
+  milestones: [3]
+  schedulers:
+    - {name: ConstantLR, factor: 0.0, total_iters: 3}
+    - {name: ExponentialLR, gamma: 0.5}
+StepLR: {step_size: 2, gamma: 0.5}

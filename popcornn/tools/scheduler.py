@@ -9,18 +9,22 @@ One mechanism schedules every value popcornn changes during a stage:
 
 A scheduler is any class of ``torch.optim.lr_scheduler`` except
 ``ReduceLROnPlateau``, which steps on a measured loss rather than once per
-step, plus popcornn's ``Anneal``. A loss weight is held as the learning rate of
-a stand-in optimizer with no parameters (``ScheduledValue``), so the same
+step, plus popcornn's ``Anneal`` and any class a user adds with
+``register_scheduler``. A loss weight is held as the learning rate of a
+stand-in optimizer with no parameters (``ScheduledValue``), so the same
 classes drive it as drive a learning rate.
 """
 
 from __future__ import annotations
 
 import inspect
+import logging
 import math
 
 import torch
 from torch.optim import SGD, lr_scheduler
+
+logger = logging.getLogger(__name__)
 
 
 class Anneal(lr_scheduler.LRScheduler):
@@ -93,7 +97,8 @@ class Anneal(lr_scheduler.LRScheduler):
         return [base + (self.end_value - base) * f for base in self.base_lrs]
 
 
-# Every scheduler by its lower-case class name.
+# Every scheduler by its lower-case name: popcornn's Anneal, torch's classes,
+# and those added with register_scheduler.
 SCHEDULERS = {"anneal": Anneal} | {
     name.lower(): cls
     for name, cls in vars(lr_scheduler).items()
@@ -102,6 +107,62 @@ SCHEDULERS = {"anneal": Anneal} | {
     and issubclass(cls, lr_scheduler.LRScheduler)
     and cls not in (lr_scheduler.LRScheduler, lr_scheduler.ReduceLROnPlateau)
 }
+# The names above, which register_scheduler never replaces.
+BUILTIN_SCHEDULERS = frozenset(SCHEDULERS)
+
+
+def register_scheduler(name: str, scheduler_class: type) -> None:
+    """Make a user-defined scheduler usable by name in every scheduler dict.
+
+    ``scheduler_class`` is a subclass of ``torch.optim.lr_scheduler.LRScheduler``
+    whose constructor takes the optimizer as ``optimizer``, followed by its
+    own arguments (the other keys of the scheduler dict). Its ``get_lr()``
+    returns one value per parameter group, usually from ``self.last_epoch``
+    (the step) and ``self.base_lrs`` (the configured values); see the docs
+    page "Advanced", section "Custom schedulers". Call it before
+    ``Popcornn.optimize_path``. Registering a user name again replaces the
+    earlier class and logs a warning, so rerunning a notebook cell works.
+
+    Parameters
+    ----------
+    name : str
+        The scheduler's name, matched case-insensitively. It cannot be a
+        built-in name (``BUILTIN_SCHEDULERS``).
+    scheduler_class : type
+        A subclass of ``LRScheduler``, other than ``ReduceLROnPlateau``.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str, or ``scheduler_class`` is not such a
+        subclass.
+    ValueError
+        If ``name`` is a built-in scheduler's name.
+    """
+    if not isinstance(name, str):
+        raise TypeError(f"register_scheduler: name must be a str; got {name!r}.")
+    if not (
+        inspect.isclass(scheduler_class)
+        and issubclass(scheduler_class, lr_scheduler.LRScheduler)
+        and not issubclass(scheduler_class, lr_scheduler.ReduceLROnPlateau)
+    ):
+        raise TypeError(
+            "register_scheduler: scheduler_class must be a subclass of "
+            "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
+            f"steps on a measured loss); got {scheduler_class!r}."
+        )
+    key = name.lower()
+    if key in BUILTIN_SCHEDULERS:
+        raise ValueError(
+            f"register_scheduler: {name!r} is a built-in scheduler's name; "
+            "choose another name."
+        )
+    if key in SCHEDULERS:
+        logger.warning(
+            f"register_scheduler: {name!r} named {SCHEDULERS[key].__name__}; "
+            f"it now names {scheduler_class.__name__}."
+        )
+    SCHEDULERS[key] = scheduler_class
 
 
 def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:

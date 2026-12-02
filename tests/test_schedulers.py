@@ -5,35 +5,54 @@ scale of every integrand in the path integral, the TS loss and the TS region
 loss, and the parameters of the growing-string weight (``GrowingStringWeight``,
 Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D).
 
-1. Every torch scheduler class drives a ``ScheduledValue`` exactly as it drives
-   the learning rate of a real optimizer, and popcornn's ``Anneal`` follows its
-   closed form.
-2. Bad scheduler settings raise, and settings are never changed.
+1. Every torch scheduler class, with every argument read from a YAML file,
+   drives a ``ScheduledValue`` exactly as it drives the learning rate of a real
+   optimizer; popcornn's ``Anneal`` follows its closed form; and ``Anneal`` and
+   torch reproduce the removed ``linear`` and ``cosine`` schedulers (ported
+   from ``tests_ongoing/optimization/test_{linear,cosine}_scheduler.py``).
+2. Bad scheduler settings raise, settings are never changed, and a
+   user-defined scheduler can be registered and used by name.
 3. The growing-string weight has its documented values and integral, and the
    path integrator integrates ``w(t) L(t)`` in both gradient modes.
 4. ``PathOptimizer`` steps every schedule once per step, and step ``k`` uses
-   the values at ``k``: the path scales, the growing-string strength, the TS
-   loss (off, then on, as in the paper's example) and the learning rate.
-5. The schedules work from a ``Popcornn`` config.
+   the values at ``k``: the path scales (also two terms ramped in opposite
+   directions on Wolfe-Schlegel and Morse, ported from ``scheduler_test`` in
+   ``popcornn/tools/tests.py``), the growing-string strength, the TS loss
+   (off, then on, as in the paper's example) and the learning rate.
+5. The schedules work from a ``Popcornn`` config, the metrics file logs every
+   scheduled value, and every growing-string envelope runs on Wolfe-Schlegel
+   and Morse (ported from ``tests_ongoing/metrics/losses.py``).
 """
 
 from __future__ import annotations
 
 import copy
+import inspect
+import logging
 import math
+from pathlib import Path
 
 import pytest
 import torch
 from torch.optim import SGD, lr_scheduler
 
+from popcornn.tools import scheduler as scheduler_module
+from popcornn.tools.configs import import_yaml
 from popcornn.tools.integrand import GrowingStringWeight
-from popcornn.tools.scheduler import SCHEDULERS, ScheduledValue, build_scheduler
+from popcornn.tools.scheduler import (
+    BUILTIN_SCHEDULERS,
+    ScheduledValue,
+    build_scheduler,
+    register_scheduler,
+)
 from tests import (
     CPU,
+    IMAGES_DIR,
     REFERENCE_TOL,
     flat_grad,
     gauss_legendre,
     integrand_reference,
+    make_path,
     mb_popcornn,
     mb_stage,
     region_loss,
@@ -42,36 +61,28 @@ from tests import (
     ts_optimizer,
 )
 
-# Settings of every torch scheduler class, by its exact name. The values are
-# chosen so that each changes within N_STEPS steps.
-TORCH_CASES = {
-    "ChainedScheduler": {
-        "schedulers": [
-            {"name": "StepLR", "step_size": 2, "gamma": 0.5},
-            {"name": "ExponentialLR", "gamma": 0.9},
-        ]
-    },
-    # factor 0 raises ZeroDivisionError in torch itself when it ends; inside
-    # SequentialLR it is safe (test_ts_loss_off_then_on).
-    "ConstantLR": {"factor": 0.25, "total_iters": 3},
-    "CosineAnnealingLR": {"T_max": 4},
-    "CosineAnnealingWarmRestarts": {"T_0": 3},
-    "CyclicLR": {"base_lr": 0.0, "max_lr": 1.0, "step_size_up": 2},
-    "ExponentialLR": {"gamma": 0.5},
+# Settings of every torch scheduler class, by its exact name: those YAML can
+# hold, read from a config file with popcornn's loader, and the two whose one
+# argument is a Python function. The values are chosen so that each changes
+# within N_STEPS steps.
+TORCH_CASES = import_yaml(
+    Path(__file__).parent / "configs" / "scheduler_arguments.yaml"
+) | {
     "LambdaLR": {"lr_lambda": lambda k: 1 / (k + 1)},
-    "LinearLR": {"start_factor": 0.25, "total_iters": 3},
     "MultiplicativeLR": {"lr_lambda": lambda k: 0.5},
-    "MultiStepLR": {"milestones": [2, 5], "gamma": 0.1},
-    "OneCycleLR": {"max_lr": 1.0, "total_steps": 10},
-    "PolynomialLR": {"total_iters": 4, "power": 2.0},
-    "SequentialLR": {
-        "milestones": [3],
-        "schedulers": [
-            {"name": "ConstantLR", "factor": 0.0, "total_iters": 3},
-            {"name": "ExponentialLR", "gamma": 0.5},
-        ],
-    },
-    "StepLR": {"step_size": 2, "gamma": 0.5},
+}
+# Constructor arguments the YAML cases leave out: those popcornn supplies or
+# that resume a run (optimizer, last_epoch), Python functions (lr_lambda of
+# the two Python cases, scale_fn of CyclicLR), and OneCycleLR's alternative to
+# total_steps (epochs times steps_per_epoch, which cannot be given with it).
+UNCONFIGURED_ARGUMENTS = {
+    "self",
+    "optimizer",
+    "last_epoch",
+    "lr_lambda",
+    "scale_fn",
+    "epochs",
+    "steps_per_epoch",
 }
 N_STEPS = 9
 BASE_VALUE = 0.7
@@ -147,9 +158,25 @@ def torch_reference(optimizer, name: str, arguments: dict):
 
 
 def test_every_scheduler_is_covered():
-    """Test 1. ``SCHEDULERS`` is popcornn's ``anneal`` plus every torch class
-    of ``TORCH_CASES``, so a new torch class fails here until it is tested."""
-    assert set(SCHEDULERS) == {"anneal"} | {name.lower() for name in TORCH_CASES}
+    """Test 1. The built-in schedulers are popcornn's ``anneal`` plus every
+    torch class of ``TORCH_CASES``, so a new torch class fails here until it
+    is tested."""
+    expected = {"anneal"} | {name.lower() for name in TORCH_CASES}
+    assert expected == BUILTIN_SCHEDULERS
+
+
+@pytest.mark.parametrize("name", list(TORCH_CASES))
+def test_every_argument_can_be_configured(name):
+    """Test 1. Each case gives every argument of its class's constructor
+    except ``UNCONFIGURED_ARGUMENTS``, so ``test_scheduled_value_follows_torch``
+    shows that each argument, read from YAML, reaches the class. Numbers
+    written like ``1e-2`` arrive as floats."""
+    parameters = set(inspect.signature(getattr(lr_scheduler, name)).parameters)
+    configured = set(TORCH_CASES[name]) - UNCONFIGURED_ARGUMENTS
+    assert configured == parameters - UNCONFIGURED_ARGUMENTS
+    for key in ("eta_min", "final_div_factor"):
+        if key in TORCH_CASES[name]:
+            assert isinstance(TORCH_CASES[name][key], float), key
 
 
 @pytest.mark.parametrize("name", list(TORCH_CASES))
@@ -197,6 +224,71 @@ def test_anneal_closed_form(start, settings, expected):
         got.append(value.value)
         value.step()
     assert got == pytest.approx(expected, rel=REFERENCE_TOL[torch.float64], abs=1e-12)
+
+
+# The removed schedulers' last_step N, the steps to compare (past N - 1, where
+# they held their end value), and (start, end) values.
+REMOVED_LAST_STEP = 100
+REMOVED_STEPS = 130
+
+
+@pytest.mark.parametrize(("start", "end"), [(1.0, 0.0), (0.0, 1.0), (0.5, 2.0)])
+def test_removed_linear_and_cosine_schedulers(start, end):
+    """Test 1. Ported from tests_ongoing's linear and cosine scheduler tests.
+    The removed ``linear`` and ``cosine`` went from ``start`` to ``end`` in
+    N - 1 steps, then held ``end``:
+
+        linear_k = s + (e - s) min(k, N - 1)/(N - 1),
+        cosine_k = e - (e - s)(1 + cos(pi min(k, N - 1)/(N - 1)))/2.
+
+    ``anneal`` reproduces both at every step. torch's ``CosineAnnealingLR``
+    reproduces ``cosine`` up to step N - 1 (then rises again), and torch's
+    ``LinearLR`` reproduces ``linear`` at every step when s > 0 (from the
+    configured value max(s, e)) and rejects s = 0. All to rounding (measured
+    worst 1.8e-15, 2026-12-01)."""
+    n = REMOVED_LAST_STEP
+
+    def linear(k):
+        return start + (end - start) * min(k, n - 1) / (n - 1)
+
+    def cosine(k):
+        return (
+            end - (end - start) * (1 + math.cos(math.pi * min(k, n - 1) / (n - 1))) / 2
+        )
+
+    def run(value, settings):
+        scheduled = ScheduledValue(value, settings)
+        values = []
+        for _ in range(REMOVED_STEPS):
+            values.append(scheduled.value)
+            scheduled.step()
+        return values
+
+    tol = {"rel": REFERENCE_TOL[torch.float64], "abs": 1e-12}
+    anneal = {"name": "anneal", "end_value": end, "total_iters": n - 1}
+    steps = range(REMOVED_STEPS)
+    assert run(start, anneal) == pytest.approx([linear(k) for k in steps], **tol)
+    assert run(start, {**anneal, "shape": "cosine"}) == pytest.approx(
+        [cosine(k) for k in steps], **tol
+    )
+    torch_cosine = run(
+        start, {"name": "CosineAnnealingLR", "T_max": n - 1, "eta_min": end}
+    )
+    assert torch_cosine[:n] == pytest.approx([cosine(k) for k in range(n)], **tol)
+    top = max(start, end)
+    torch_linear = {
+        "name": "LinearLR",
+        "start_factor": start / top,
+        "end_factor": end / top,
+        "total_iters": n - 1,
+    }
+    if start == 0:
+        with pytest.raises(ValueError, match="Starting multiplicative factor"):
+            run(top, torch_linear)
+    else:
+        assert run(top, torch_linear) == pytest.approx(
+            [linear(k) for k in steps], **tol
+        )
 
 
 def test_constant_scheduled_value():
@@ -308,6 +400,85 @@ def test_settings_are_not_changed():
         optimizer = SGD([torch.zeros(1, requires_grad=True)], lr=1.0)
         build_scheduler(optimizer, settings)
     assert settings == before
+
+
+class ExponentialRamp(lr_scheduler.LRScheduler):
+    """The custom scheduler of the docs ("Custom schedulers"): from the
+    configured value toward ``target``, closing a fraction ``rate`` per step."""
+
+    def __init__(self, optimizer, target, rate):
+        self.target, self.rate = target, rate
+        super().__init__(optimizer)
+
+    def get_lr(self):
+        remaining = (1 - self.rate) ** self.last_epoch
+        return [self.target + (b - self.target) * remaining for b in self.base_lrs]
+
+
+@pytest.fixture
+def scheduler_registry():
+    """Undo the test's registrations, so no test sees another's schedulers."""
+    saved = dict(scheduler_module.SCHEDULERS)
+    yield
+    scheduler_module.SCHEDULERS.clear()
+    scheduler_module.SCHEDULERS.update(saved)
+
+
+def test_registered_scheduler_is_used_by_name(
+    scheduler_registry, mb_path_cpu, cheap_integrator_params
+):
+    """Test 2. A registered scheduler works by name, matched
+    case-insensitively, with its own arguments, on a path scale."""
+    register_scheduler("exponential_ramp", ExponentialRamp)
+    integrator = ts_integrator(
+        CPU,
+        False,
+        path_integrand_schedulers={
+            "pvre": {"name": "Exponential_Ramp", "target": 0.2, "rate": 0.5}
+        },
+        **cheap_integrator_params,
+    )
+    optimizer = ts_optimizer(mb_path_cpu, integrator, track_ts=False)
+    values = []
+    for _ in range(4):
+        values.append(optimizer.scheduled_values["path_scale_pvre"].value)
+        optimizer.optimization_step(mb_path_cpu, update_path=False)
+    # 0.2 + 0.8 * 0.5**k
+    assert values == pytest.approx(
+        [1.0, 0.6, 0.4, 0.3], rel=REFERENCE_TOL[torch.float64]
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "cls", "error", "match"),
+    [
+        ("anneal", ExponentialRamp, ValueError, "built-in scheduler's name"),
+        ("StepLR", ExponentialRamp, ValueError, "built-in scheduler's name"),
+        (3, ExponentialRamp, TypeError, "name must be a str"),
+        ("mine", "ExponentialRamp", TypeError, "subclass"),
+        ("mine", SGD, TypeError, "subclass"),
+        ("mine", lr_scheduler.ReduceLROnPlateau, TypeError, "not ReduceLROnPlateau"),
+    ],
+    ids=["anneal", "torch-name", "name-not-str", "a-str", "not-a-scheduler", "plateau"],
+)
+def test_bad_registration_raises(scheduler_registry, name, cls, error, match):
+    """Test 2."""
+    with pytest.raises(error, match=match):
+        register_scheduler(name, cls)
+
+
+def test_registering_again_warns(scheduler_registry, caplog):
+    """Test 2. Registering a user name again replaces it, with a warning."""
+    register_scheduler("ramp", ExponentialRamp)
+    register_scheduler("ramp", scheduler_module.Anneal)
+    assert scheduler_module.SCHEDULERS["ramp"] is scheduler_module.Anneal
+    assert caplog.record_tuples == [
+        (
+            "popcornn.tools.scheduler",
+            logging.WARNING,
+            "register_scheduler: 'ramp' named ExponentialRamp; it now names Anneal.",
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -569,7 +740,60 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
                 starts[name] * (1 - k / 4), rel=REFERENCE_TOL[torch.float64]
             ), (name, k)
         optimizer.optimization_step(mb_path_cpu, update_path=False)
-    assert len(optimizer.scheduled_values) == 4
+    assert set(optimizer.scheduled_values) == {
+        "path_scale_pvre",
+        "ts_scale_F_mag",
+        "tsr_scale_E",
+        "growing_string_strength",
+    }
+
+
+# The potentials of the two ported tests below, with their images.
+POTENTIAL_IMAGES = {
+    "wolfe_schlegel": str(IMAGES_DIR / "wolfe.json"),
+    "morse": str(IMAGES_DIR / "hard.xyz"),
+}
+
+
+@pytest.mark.parametrize("shape", ["linear", "cosine"])
+@pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
+def test_two_scheduled_terms_reach_the_integrand(potential, shape):
+    """Test 4. Ported from ``scheduler_test``: pvre ramped from 1 to 0 and vre
+    from 0 to 1 over 3 steps, with ``update_path=False``. At every step, the
+    integrand values the integral recorded at its quadrature points equal
+    s_pvre(k) |v.F| + s_vre(k) |F||v| computed by hand there, with the
+    scales from the closed form; to rounding (measured worst 2.7e-16, both
+    potentials, 2026-12-01; limit REFERENCE_TOL)."""
+    torch.manual_seed(0)
+    path = make_path(
+        POTENTIAL_IMAGES[potential], potential, CPU, torch.float64, width=8
+    )
+    total = 3
+    ramp = {"name": "anneal", "total_iters": total, "shape": shape}
+    integrator = ts_integrator(
+        CPU,
+        False,  # the recorded values are the loss, not its gradient
+        path_integrand_names=["pvre", "vre"],
+        path_integrand_scales=[1.0, 0.0],
+        path_integrand_schedulers={
+            "pvre": {**ramp, "end_value": 0.0},
+            "vre": {**ramp, "end_value": 1.0},
+        },
+        track_ts=False,
+    )
+    optimizer = ts_optimizer(path, integrator, track_ts=False)
+    for k in range(total + 2):
+        x = min(k, total) / total
+        up = x if shape == "linear" else (1 - math.cos(math.pi * x)) / 2
+        optimizer.optimization_step(path, update_path=False)
+        result = integrator.integral_output
+        out = path(result.nodes, return_velocities=True, return_forces=True)
+        v, f = out.velocities, out.forces
+        expected = (1 - up) * (v * f).sum(-1, keepdim=True).abs() + up * (
+            f.norm(dim=-1, keepdim=True) * v.norm(dim=-1, keepdim=True)
+        )
+        error = (result.y - expected).abs().max()
+        assert error <= REFERENCE_TOL[torch.float64] * expected.abs().max(), k
 
 
 # ---------------------------------------------------------------------------
@@ -578,9 +802,10 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
 
 
 def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
-    """Test 5. A config with every kind of schedule runs, and one stage dict
-    used twice restarts its schedules (the dict is not changed): the second
-    stage's learning rates are the first's."""
+    """Test 5. A config with every kind of schedule runs, the metrics file logs
+    every scheduled value each iteration used, and one stage dict used twice
+    restarts its schedules (the dict is not changed): the second stage's
+    values are the first's."""
     anneal = {"name": "anneal", "end_value": 0.0, "total_iters": 2}
     stage = mb_stage(
         {
@@ -592,10 +817,13 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
                 "schedulers": {"strength": anneal},
             },
         },
-        n_iter=2,
+        n_iter=3,
         optimizer={
             "lr_scheduler": {"name": "CosineAnnealingLR", "T_max": 2},
             "ts_time_loss": {"names": ["F_mag"], "schedulers": {"F_mag": anneal}},
+            **region_loss(
+                "fixed", ["E", "F_mag"], [2.0, 1.0], schedulers={"E": anneal}
+            ),
         },
     )
     schedules = (stage["integrator_params"], stage["optimizer_params"])
@@ -604,11 +832,59 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
         "growing_string",
         "lr_scheduler",
         "ts_time_loss",
+        "ts_region_loss",
     )
     before = {key: copy.deepcopy(d[key]) for d in schedules for key in keys if key in d}
     mb_popcornn(quiet=True, log_path=str(tmp_path)).optimize_path(stage, stage)
     assert {key: d[key] for d in schedules for key in keys if key in d} == before
-    # CosineAnnealingLR with T_max 2 from 1e-3: 1e-3, then 5e-4, in each stage.
+    # Each iteration's row logs the values that iteration used: CosineAnnealingLR
+    # with T_max 2 from 1e-3 (1e-3, 5e-4, 0, rising again after T_max), each
+    # anneal from its configured value to 0 in 2 steps, and the constant
+    # tsr_scale_F_mag; the same in each stage.
+    expected = {
+        "lr": [1e-3, 5e-4, 0.0],
+        "path_scale_pvre": [1.0, 0.5, 0.0],
+        "growing_string_strength": [10.0, 5.0, 0.0],
+        "ts_scale_F_mag": [1.0, 0.5, 0.0],
+        "tsr_scale_E": [2.0, 1.0, 0.0],
+        "tsr_scale_F_mag": [1.0, 1.0, 1.0],
+    }
     for stage_idx in (0, 1):
-        lrs = [row["lr"] for row in stage_metrics(tmp_path, stage_idx)]
-        assert lrs == pytest.approx([1e-3, 5e-4], rel=REFERENCE_TOL[torch.float64])
+        rows = stage_metrics(tmp_path, stage_idx)
+        for key, values in expected.items():
+            assert [row[key] for row in rows] == pytest.approx(
+                values, rel=REFERENCE_TOL[torch.float64], abs=1e-15
+            ), (stage_idx, key)
+
+
+@pytest.mark.parametrize("case", list(GROWING_STRING_CASES))
+@pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
+def test_growing_string_runs_on_each_potential(
+    potential, case, cheap_integrator_params, tmp_path
+):
+    """Test 5. Ported from ``tests_ongoing/metrics/losses.py``: each envelope,
+    its strength annealed to 0, runs a short stage on Wolfe-Schlegel and on
+    Morse, with finite gradient norms and the logged strength on schedule."""
+    stage = mb_stage(
+        {
+            **cheap_integrator_params,
+            "integrate_gradient": False,
+            "growing_string": {
+                **GROWING_STRING_CASES[case],
+                "schedulers": {
+                    "strength": {"name": "anneal", "end_value": 0.0, "total_iters": 2}
+                },
+            },
+        },
+        n_iter=3,
+        potential=potential,
+        track_ts=False,
+    )
+    mb_popcornn(
+        images=POTENTIAL_IMAGES[potential], quiet=True, log_path=str(tmp_path)
+    ).optimize_path(stage)
+    rows = stage_metrics(tmp_path, 0)
+    assert all(math.isfinite(row["grad_norm"]) for row in rows)
+    assert [row["growing_string_strength"] for row in rows] == pytest.approx(
+        [10.0, 5.0, 0.0], rel=REFERENCE_TOL[torch.float64], abs=1e-15
+    )

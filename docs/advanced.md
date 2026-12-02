@@ -91,8 +91,13 @@ Each scheduler is a dict `{name: <class>, <argument>: <value>, ...}`.
 `name` is any class of
 [`torch.optim.lr_scheduler`](https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate),
 case-insensitive (`cosineannealinglr`, `steplr`, `sequentiallr`, …),
-or popcornn's `anneal` (below); the other keys are the class's
-arguments. A scheduled value starts from its configured value, the
+popcornn's `anneal` (below), or a class you add with
+`register_scheduler` (see [Custom schedulers](#custom-schedulers)). Every
+other key is passed to the class's constructor as a keyword argument, so
+each class takes its own arguments: `T_max` and `eta_min` for
+`cosineannealinglr`, `step_size` and `gamma` for `steplr`, `milestones`
+for `multisteplr`, and so on, as in the torch documentation. The one
+argument popcornn supplies is `optimizer`. A scheduled value starts from its configured value, the
 scale or the parameter, and changes the way a learning rate would: for
 example `{name: cosineannealinglr, T_max: 100}` takes a scale from its
 configured value to 0 over 100 steps. A loss weight is held as the
@@ -101,10 +106,20 @@ every torch class can drive it.
 
 Details:
 
-- **When values change.** Iteration $k$ of a stage uses each value at
-  step $k$, starting from $k = 0$ (the configured value); all schedulers
-  step after the optimizer step, also on iterations where a TS loss is
-  skipped.
+- **When values change.** The first iteration of a stage uses the
+  configured values (for example `path_integrand_scales`). At the end of
+  every iteration, after the path's parameters are updated, each
+  scheduler advances by one step, so the next iteration uses the next
+  value. With a scale of 1.0 and `{name: anneal, end_value: 0.0,
+  total_iters: 4}`, the iterations use:
+
+  | Iteration | 0 | 1 | 2 | 3 | 4 | 5 | … |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Scale | 1.0 | 0.75 | 0.5 | 0.25 | 0.0 | 0.0 | 0.0 |
+
+  Schedulers advance on every iteration, including those where a TS loss
+  is skipped because the path has no TS. The metrics file logs each
+  iteration's values (see [Logging](#logging-per-iteration-state)).
 - **Each stage restarts its schedules**, from the stage's own settings.
 - **`anneal`** goes from the configured value to `end_value` in
   `total_iters` steps, then holds: `{name: anneal, end_value: 1.0,
@@ -125,8 +140,16 @@ Details:
   raises once it has stepped more than `total_steps` times, so give it
   at least `num_optimizer_iterations`.
 - **Not supported:** `reducelronplateau`, which steps on a measured
-  loss rather than once per step. `lambdalr` and `multiplicativelr` need
-  a Python function, so they work only from Python, not from YAML.
+  loss rather than once per step.
+- **Arguments that are Python functions** (`lr_lambda` of `lambdalr` and
+  `multiplicativelr`, `scale_fn` of `cycliclr`) can be given from
+  Python, but not from a YAML file. To use such a schedule from YAML,
+  write it as a [custom scheduler](#custom-schedulers) and refer to it by
+  name.
+- **Numbers in YAML.** popcornn's YAML loader (`import_yaml`, used by
+  `examples/run.py`) reads `1e-5` as a number. Plain PyYAML
+  (`yaml.safe_load`) reads it as the string `"1e-5"`, which torch then
+  rejects or misuses; write `1.0e-5` if you load configs that way.
 - **`constantlr` with `factor: 0`** raises `ZeroDivisionError` inside
   torch when it ends. To turn a weight off and then on, put it inside
   `sequentiallr`, which hands over before it ends (example below).
@@ -181,6 +204,70 @@ optimizer_params:
   lr_scheduler: {name: cosineannealinglr, T_max: 1000, eta_min: 1.0e-5}
 ```
 
+### The removed `linear` and `cosine` schedulers
+
+popcornn's `linear` and `cosine` schedulers (`start_value`, `end_value`,
+`last_step` = $N$) were removed. They went from $s$ = `start_value` to
+$e$ = `end_value` in $N - 1$ steps and then held $e$:
+
+$$
+v_k^\text{linear} = s + (e - s)\,\frac{\min(k, N-1)}{N-1}, \qquad
+v_k^\text{cosine} = e - (e - s)\,\frac{1 + \cos\!\big(\pi \min(k, N-1)/(N-1)\big)}{2}.
+\tag{1}
+$$
+
+Set the configured value (the scale) to $s$ and use:
+
+| Removed | Exact replacement | torch class | Where the torch class differs |
+| --- | --- | --- | --- |
+| `linear` | `{name: anneal, end_value: e, total_iters: N-1}` | `{name: linearlr, start_factor: s/m, end_factor: e/m, total_iters: N-1}`, with the configured value $m = \max(s, e)$ instead of $s$ | needs $s > 0$: `linearlr` cannot start from 0 |
+| `cosine` | `{name: anneal, end_value: e, total_iters: N-1, shape: cosine}` | `{name: cosineannealinglr, T_max: N-1, eta_min: e}` | rises back toward $s$ after step $N - 1$ instead of holding $e$ |
+
+The tests check each replacement against (1) for every step, and each
+torch class over the steps where it matches.
+
+### Custom schedulers
+
+Write a subclass of `torch.optim.lr_scheduler.LRScheduler` and register
+it under a name. Its constructor takes the optimizer as `optimizer`,
+then its own arguments, which are the other keys of the scheduler dict.
+Its `get_lr()` returns one value per parameter group (popcornn's
+stand-in optimizer has one); `self.last_epoch` is the step, starting
+from 0, and `self.base_lrs` holds the configured values.
+
+```python
+from torch.optim.lr_scheduler import LRScheduler
+from popcornn.tools import register_scheduler
+
+
+class ExponentialRamp(LRScheduler):
+    """From the configured value toward target, closing a fraction rate per step."""
+
+    def __init__(self, optimizer, target, rate):
+        self.target, self.rate = target, rate
+        super().__init__(optimizer)
+
+    def get_lr(self):
+        remaining = (1 - self.rate) ** self.last_epoch
+        return [
+            self.target + (base - self.target) * remaining for base in self.base_lrs
+        ]
+
+
+register_scheduler("exponential_ramp", ExponentialRamp)
+```
+
+Then use it by name, from Python or YAML, anywhere a scheduler goes:
+
+```yaml
+path_integrand_schedulers:
+  vre: {name: exponential_ramp, target: 0.1, rate: 0.05}
+```
+
+A built-in name (`anneal`, or a torch class) cannot be registered;
+registering one of your names again replaces it and logs a warning.
+Register before `Popcornn.optimize_path`.
+
 ## Growing-string weight
 
 The growing-string weight is a curriculum on the path integral (Hegazy
@@ -194,7 +281,7 @@ $$
 \mathcal{L} = \int_{t_0}^{t_1} w(t)\, L(t)\, dt, \qquad
 w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
 s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2},
-\tag{1}
+\tag{2}
 $$
 
 where $L(t)$ is the weighted sum of the path integrands, $t_0, t_1$ are
@@ -229,8 +316,8 @@ integrator_params:
 `strength`, `order` and `variance` can each be scheduled. A schedule
 that takes `strength` below 0, or `order` or `variance` to 0 or below,
 raises `ValueError` at the next integral. With `track_loss` on, the
-reported loss is the weighted integral (1), and the convergence check
-reads the gradient of (1), so see the note on convergence above.
+reported loss is the weighted integral (2), and the convergence check
+reads the gradient of (2), so see the note on convergence above.
 
 ## Transition-state losses
 
@@ -415,8 +502,16 @@ to the `Popcornn` constructor. Each stage `i` writes one JSONL row per
 iteration to `<dir>/stage_<i>_metrics.jsonl` with fields:
 
 ```
-iter, loss, grad_norm, ts_loss, ts_grad_norm, tsr_loss, tsr_grad_norm, tsr_t_i, tsr_t_f, ts_loss_skips, lr, step_s, wall_s, converged, barrier, ts_force_norm, ts_time, n_peaks
+iter, loss, grad_norm, ts_loss, ts_grad_norm, tsr_loss, tsr_grad_norm, tsr_t_i, tsr_t_f, ts_loss_skips, lr, <scheduled values>, step_s, wall_s, converged, barrier, ts_force_norm, ts_time, n_peaks
 ```
+
+`lr` and the scheduled values are those the iteration used. The
+scheduled values are every weight and parameter that a
+[scheduler](#schedulers) can change, scheduled or not:
+`path_scale_<name>` for each path integrand, `ts_scale_<name>` and
+`tsr_scale_<name>` for each integrand of the TS loss and the TS region
+loss, and `growing_string_strength` (with `growing_string_order` or
+`growing_string_variance`) when the stage has a growing-string weight.
 
 Rows are flushed each iteration so a killed run still leaves a valid
 file. The `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` fields are

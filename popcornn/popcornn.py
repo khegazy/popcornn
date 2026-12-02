@@ -557,7 +557,11 @@ class Popcornn:
 
         # Optimize the path
         for optim_idx in range(num_optimizer_iterations):
+            # The learning rate and the scheduled values this step uses.
             lr = optimizer.optimizer.param_groups[0]["lr"]
+            scheduled = {
+                name: value.value for name, value in optimizer.scheduled_values.items()
+            }
             t_step = time.perf_counter()
             losses = optimizer.optimization_step(self.path)
             step_s = time.perf_counter() - t_step
@@ -570,6 +574,7 @@ class Popcornn:
                 **losses.metrics(),
                 "ts_loss_skips": optimizer.ts_loss_skips,
                 "lr": lr,
+                **scheduled,
                 "step_s": step_s,
                 "wall_s": stage_log.wall_s(),
                 "converged": bool(optimizer.converged),

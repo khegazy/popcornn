@@ -13,3 +13,4 @@ from .integrand import (
     register_integrand,
 )
 from .integrator import PathIntegrator, SamplesCache
+from .scheduler import SCHEDULERS, register_scheduler
