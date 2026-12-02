@@ -167,9 +167,10 @@ class TSRegionLoss(TSLoss):
         and ``max_batch`` included) except its integrands, which are this
         loss's own ``terms`` (the same objects, so a change to a term's scale
         reaches both ``is_used`` and the integral), its tolerances ``rtol``
-        and ``atol``, and ``track_ts``, which is False. With ``max_batch``
-        None, it finds its own batch size on its first integral, as the
-        ``track_loss`` integral does.
+        and ``atol``, and ``track_ts``, which is False. These are the settings it is built
+        with; each ``add_gradient`` call then adopts the settings the step's
+        integral learned at run time, such as its batch size (see
+        ``add_gradient``).
     window : dict
         The window, required: ``{"name": <definition>, <parameter>: <value>}``
         with one of
@@ -278,12 +279,14 @@ class TSRegionLoss(TSLoss):
         # constructed once.
         self.integrator.terms = self.terms
 
-    # integrator is unused: the region integrator was built from it in
-    # __init__, and both losses share add_gradient's signature.
-    def add_gradient(self, path, integrator, samples):  # noqa: ARG002
+    def add_gradient(self, path, integrator, samples):
         """Integrate the loss's gradient over the window into ``param.grad``.
 
-        The region integrator adds its gradient to ``param.grad`` out of
+        The region integrator adopts the run-time settings of ``integrator``,
+        the step's integrator, which has just integrated the path: with
+        padaquad, the batch size that integral used, after any out-of-memory
+        reduction (see ``PathIntegrator.integrate_path``'s
+        ``settings_from``). It adds its gradient to ``param.grad`` out of
         place, and reports its own gradient norm.
 
         Raises
@@ -297,7 +300,9 @@ class TSRegionLoss(TSLoss):
                 f"The TS region window {self.window!r} gave the bounds "
                 f"[{float(t_i)}, {float(t_f)}], which are not increasing."
             )
-        region_integral = self.integrator.integrate_path(path, t_init=t_i, t_final=t_f)
+        region_integral = self.integrator.integrate_path(
+            path, t_init=t_i, t_final=t_f, settings_from=integrator
+        )
         return TSLossResult(
             value=None
             if region_integral.loss is None

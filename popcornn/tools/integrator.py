@@ -369,6 +369,7 @@ class PathIntegrator:
         integrand_scales=None,
         t_init=0.0,
         t_final=1.0,
+        settings_from=None,
     ):
         """
         Compute the path gradient and write it into ``param.grad``.
@@ -406,6 +407,16 @@ class PathIntegrator:
             ``[1]`` mesh bounds, together with the previous call's state:
             bounds inside its mesh cut it, and a bound outside it extends it
             (padaquad >= 2.0.0).
+        settings_from : PathIntegrator, optional
+            Another integrator whose run-time settings this call adopts: the
+            settings it learned while integrating, as opposed to those it was
+            built with. With padaquad that is the batch size of its last call,
+            after any out-of-memory reduction; it replaces this integrator's
+            own in this call's integral (the ``track_loss`` integral, whose
+            points cost far less memory, keeps its own). A future integration method keeps whatever it
+            learns at run time in its state and adopts it here, so callers
+            need not know what it is. Ignored when ``settings_from`` has not
+            integrated yet. The TS region loss passes the stage's integrator.
         """
         if integrand_scales:
             self.update_integrand_scales(**integrand_scales)
@@ -528,6 +539,13 @@ class PathIntegrator:
                 parameters=params,
                 error_norm=self.norm,
                 take_gradient=take_gradient,  # see integrate_gradient branch above
+                # settings_from's batch size, which padaquad uses as given;
+                # after an out-of-memory error it still shrinks it in-call.
+                max_batch=(
+                    None
+                    if settings_from is None or settings_from._state is None
+                    else settings_from._state.max_batch
+                ),
                 **memory_options,
             )
         except BaseException:

@@ -20,6 +20,7 @@ converging takes about 10 s of CPU on one core.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 from types import SimpleNamespace
@@ -825,11 +826,12 @@ def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
 def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
     """The region integrator is built with the optimizer, before any step. It
     has the region's integrands and tolerances, ``track_ts`` off, and every
-    other setting from the main integrator, ``max_batch`` included. Each
-    copied setting differs from ``PathIntegrator``'s default here, so leaving
-    one out fails. Its terms are the loss's own term objects, not a second set
-    built from the same settings. Steps use it and do not replace it, and its
-    batch size matches the main integrator's after a step."""
+    other setting from the main integrator. Each copied setting differs from
+    ``PathIntegrator``'s default here, so leaving one out fails. Its terms are
+    the loss's own term objects, not a second set built from the same
+    settings. Steps use it and do not replace it. Each step's region integral
+    uses the batch size the step's main integral used, also after that size
+    changes (here set by hand to 150, as an out-of-memory reduction would)."""
     main = ts_integrator(
         CPU,
         integrate_gradient,
@@ -878,10 +880,12 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         region_integrator.atol,
         region_integrator.track_ts,
     ) == (1e-2, 0.0, False)
-    for _ in range(2):
+    for max_batch in (300, 150):
+        if main._state is not None:  # as an out-of-memory reduction would
+            main._state = dataclasses.replace(main._state, max_batch=max_batch)
         optimizer.optimization_step(mb_path_cpu, update_path=False)
         assert optimizer.ts_region_loss.integrator is region_integrator
-    assert region_integrator._state.max_batch == main._state.max_batch == 300
+        assert region_integrator._state.max_batch == main._state.max_batch == max_batch
 
 
 @pytest.mark.parametrize("track_loss", [True, False])
