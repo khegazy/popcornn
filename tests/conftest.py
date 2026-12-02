@@ -19,12 +19,11 @@ import torch
 
 from popcornn.tools import PathIntegrator
 from tests import (
-    CHEAP_TOLERANCES,
     IMAGES_DIR,
     MB_IMAGES,
     TEST_SEED,
+    cheap_integrator_settings,
     make_path,
-    starting_mesh,
 )
 
 _ORIGINAL_INIT = PathIntegrator.__init__
@@ -140,12 +139,7 @@ def cheap_integrator_params():
     ``integrate_gradient`` is left out: a test that is not about the gradient
     mode should add ``"integrate_gradient": False``, which is cheaper (#89).
     """
-    return {
-        **CHEAP_TOLERANCES,
-        "max_batch": 500,
-        "runtime_checks": True,
-        "initial_mesh": starting_mesh(TEST_SEED),
-    }
+    return cheap_integrator_settings()
 
 
 @pytest.fixture

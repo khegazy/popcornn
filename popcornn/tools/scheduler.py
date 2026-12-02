@@ -24,6 +24,8 @@ import math
 import torch
 from torch.optim import SGD, lr_scheduler
 
+from popcornn.tools.registry import register
+
 logger = logging.getLogger(__name__)
 
 
@@ -139,30 +141,22 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
     ValueError
         If ``name`` is a built-in scheduler's name.
     """
-    if not isinstance(name, str):
-        raise TypeError(f"register_scheduler: name must be a str; got {name!r}.")
-    if not (
-        inspect.isclass(scheduler_class)
+    register(
+        SCHEDULERS,
+        BUILTIN_SCHEDULERS,
+        name,
+        scheduler_class,
+        valid=inspect.isclass(scheduler_class)
         and issubclass(scheduler_class, lr_scheduler.LRScheduler)
-        and not issubclass(scheduler_class, lr_scheduler.ReduceLROnPlateau)
-    ):
-        raise TypeError(
-            "register_scheduler: scheduler_class must be a subclass of "
-            "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
-            f"steps on a measured loss); got {scheduler_class!r}."
-        )
-    key = name.lower()
-    if key in BUILTIN_SCHEDULERS:
-        raise ValueError(
-            f"register_scheduler: {name!r} is a built-in scheduler's name; "
-            "choose another name."
-        )
-    if key in SCHEDULERS:
-        logger.warning(
-            f"register_scheduler: {name!r} named {SCHEDULERS[key].__name__}; "
-            f"it now names {scheduler_class.__name__}."
-        )
-    SCHEDULERS[key] = scheduler_class
+        and not issubclass(scheduler_class, lr_scheduler.ReduceLROnPlateau),
+        expected="scheduler_class must be a subclass of "
+        "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
+        "steps on a measured loss)",
+        caller="register_scheduler",
+        kind="scheduler",
+        logger=logger,
+        fold_case=True,
+    )
 
 
 def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
@@ -236,6 +230,71 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     return SCHEDULERS[name](optimizer=optimizer, **arguments)
 
 
+def finish_step(settings) -> int | None:
+    """The step from which a scheduler's value never changes again.
+
+    It is the first such step, except for settings that change nothing over
+    some steps (for example ``constantlr`` with ``factor: 1.0`` last in a
+    ``sequentiallr``), where it can be later: never too early.
+
+    Read from the settings ``build_scheduler`` built the scheduler from:
+
+    - ``anneal``, ``constantlr``, ``linearlr``, ``polynomiallr``:
+      ``total_iters``;
+    - ``multisteplr``: its last milestone;
+    - ``onecyclelr``: ``total_steps - 1``;
+    - ``sequentiallr``: its last milestone plus the finish step of its last
+      scheduler, which restarts at that milestone;
+    - ``chainedscheduler``: the latest finish step of its schedulers.
+
+    Every other scheduler has none: ``cosineannealinglr`` (periodic, with
+    period ``2 T_max``), ``cosineannealingwarmrestarts`` and ``cycliclr``
+    repeat, ``steplr`` and ``exponentiallr`` change forever, and for
+    ``lambdalr``, ``multiplicativelr`` and registered classes popcornn cannot
+    tell.
+
+    Parameters
+    ----------
+    settings : dict
+        Settings that ``build_scheduler`` accepted.
+
+    Returns
+    -------
+    int or None
+        The step, or None when there is none or popcornn cannot tell; a
+        ``finish_step`` of None, or within it, means the value has not settled.
+    """
+    cls = SCHEDULERS[settings["name"].lower()]
+
+    def argument(key):
+        """The setting ``key``, or the class's default for it."""
+        if key in settings:
+            return settings[key]
+        return inspect.signature(cls).parameters[key].default
+
+    if cls in (
+        Anneal,
+        lr_scheduler.ConstantLR,
+        lr_scheduler.LinearLR,
+        lr_scheduler.PolynomialLR,
+    ):
+        return argument("total_iters")
+    if cls is lr_scheduler.MultiStepLR:
+        return max(argument("milestones"), default=0)
+    if cls is lr_scheduler.OneCycleLR:
+        total = argument("total_steps")
+        if total is None:
+            total = argument("epochs") * argument("steps_per_epoch")
+        return total - 1
+    if cls is lr_scheduler.SequentialLR:
+        last = finish_step(settings["schedulers"][-1])
+        return None if last is None else settings["milestones"][-1] + last
+    if cls is lr_scheduler.ChainedScheduler:
+        steps = [finish_step(inner) for inner in settings["schedulers"]]
+        return None if None in steps else max(steps)
+    return None
+
+
 class ScheduledValue:
     """A number that a scheduler may change once per optimizer step.
 
@@ -248,6 +307,13 @@ class ScheduledValue:
         The starting value, for example a configured scale.
     scheduler : dict, optional
         Settings of ``build_scheduler``. ``None`` keeps the value constant.
+
+    Attributes
+    ----------
+    finish_step : int or None
+        The first step from which the value never changes again (see
+        ``finish_step``): 0 for a constant value, None when the scheduler has
+        none or popcornn cannot tell.
 
     Raises
     ------
@@ -267,6 +333,8 @@ class ScheduledValue:
         self.scheduler = (
             None if scheduler is None else build_scheduler(self._optimizer, scheduler)
         )
+        self.finish_step = 0 if scheduler is None else finish_step(scheduler)
+        self._steps = 0
 
     @property
     def value(self) -> float:
@@ -274,9 +342,14 @@ class ScheduledValue:
         return self._optimizer.param_groups[0]["lr"]
 
     def step(self):
-        """Advance the scheduler by one step; nothing when the value is constant."""
-        if self.scheduler is not None:
-            # The stand-in optimizer has no parameters, so its step does
-            # nothing, but torch warns if a scheduler steps before its optimizer.
-            self._optimizer.step()
-            self.scheduler.step()
+        """Advance the scheduler by one step; nothing once the value has
+        reached its ``finish_step``, after which it never changes (so
+        ``onecyclelr``, which raises if stepped past ``total_steps``, holds
+        its last value)."""
+        if self.finish_step is not None and self._steps >= self.finish_step:
+            return
+        self._steps += 1
+        # The stand-in optimizer has no parameters, so its step does nothing,
+        # but torch warns if a scheduler steps before its optimizer.
+        self._optimizer.step()
+        self.scheduler.step()

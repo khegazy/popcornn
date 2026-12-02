@@ -136,9 +136,10 @@ Details:
   `anneal`, which sets the value outright. Building the stage raises
   `ValueError` for either.
 - **`cycliclr` and `onecyclelr`** set the value from their own
-  `base_lr` and `max_lr` and ignore the configured one. `onecyclelr`
-  raises once it has stepped more than `total_steps` times, so give it
-  at least `num_optimizer_iterations`.
+  `base_lr` and `max_lr` and ignore the configured one. A scheduled loss
+  weight stops stepping at its finish step, so `onecyclelr` then holds
+  its last value (torch's own `onecyclelr` raises if stepped past
+  `total_steps`, which still applies to a learning-rate scheduler).
 - **Not supported:** `reducelronplateau`, which steps on a measured
   loss rather than once per step.
 - **Arguments that are Python functions** (`lr_lambda` of `lambdalr` and
@@ -153,12 +154,37 @@ Details:
 - **`constantlr` with `factor: 0`** raises `ZeroDivisionError` inside
   torch when it ends. To turn a weight off and then on, put it inside
   `sequentiallr`, which hands over before it ends (example below).
-- **Convergence does not wait for the schedules.** The `threshold` check
-  can end a stage before its schedules finish; while a schedule is still
-  shrinking part of the loss, the gradient norm is smaller than it will
-  be. Use `threshold: null` when the schedule must run to its end, or
-  put the scheduled part in its own stage and the converging part,
-  with a `threshold`, in the next.
+- **Convergence waits for the schedules.** The convergence check
+  (`optimizer_params.threshold`: the stage stops once the norm of the
+  path integral's gradient stays below it for `patience` iterations)
+  reads a gradient that the schedules change; while a large
+  growing-string `strength` shrinks the middle of the path, for example,
+  the norm is small without the path having converged. So iterations
+  count toward convergence only from the step at which every scheduled
+  loss weight and growing-string parameter has stopped changing, its
+  *finish step*:
+
+  | Scheduler | Finish step |
+  | --- | --- |
+  | `anneal`, `constantlr`, `linearlr`, `polynomiallr` | `total_iters` |
+  | `multisteplr` | its last milestone |
+  | `onecyclelr` | `total_steps` − 1 |
+  | `sequentiallr` | its last milestone + the finish step of its last scheduler |
+  | `chainedscheduler` | the latest finish step of its schedulers |
+  | none (constant value) | 0 |
+
+  The others have none: `cosineannealinglr` is periodic (it returns to
+  the configured value at step `2 T_max`), `cosineannealingwarmrestarts`
+  and `cycliclr` repeat, `steplr` and `exponentiallr` change forever,
+  and popcornn cannot read `lambdalr`, `multiplicativelr` or a
+  [custom scheduler](#custom-schedulers). With any of these and a
+  `threshold`, set `optimizer_params.start_threshold_after`, the
+  iteration (counting from 0) from which the check runs; building the
+  stage raises `ValueError` without it. `start_threshold_after` can also
+  be given with finish steps known, and then wins. The learning-rate
+  scheduler does not count: it changes the step size, not the gradient
+  norm. The stage-start line shows the check's start, for example
+  `threshold=1.0e-01 from iter 100`.
 
 ### Examples
 
@@ -302,6 +328,48 @@ one, of size $e^{-16/\sigma}$), which costs the adaptive quadrature
 extra refinement. The weight depends on $t$ alone, so the gradient is
 $\int w(t)\, \partial L/\partial\theta\, dt$. It weights only the
 path integral, not the TS losses.
+
+### Custom envelopes
+
+An envelope is a Python function `e(s, ...)` of the tensor `s` in
+$[0, 1]$, with $e(0) = 0$ and $e(1) = 1$, returning a tensor of the
+shape of `s`. Its arguments after `s` are its parameters: each is set in
+`growing_string` by name, can be scheduled, and is logged as
+`growing_string_<name>`; one without a default is required. Raise
+`ValueError` to reject a parameter value. Register it under a name:
+
+```python
+from popcornn.tools import register_envelope
+
+
+def smoothstep(s, sharpness=1.0):
+    """3 s^2 - 2 s^3, raised to sharpness."""
+    if sharpness <= 0:
+        raise ValueError(f"sharpness must be > 0; it is {sharpness}.")
+    return (3 * s**2 - 2 * s**3) ** sharpness
+
+
+register_envelope("smoothstep", smoothstep)
+```
+
+```yaml
+integrator_params:
+  growing_string:
+    envelope: smoothstep
+    strength: 100.0
+    sharpness: 2.0
+    schedulers:
+      strength: {name: anneal, end_value: 0.0, total_iters: 100}
+```
+
+popcornn checks $e(0) = 0$ and $e(1) = 1$ (to $10^{-10}$) whenever the
+weight is built or evaluated, so a wrong envelope, or a schedule that
+takes a parameter out of range, raises `ValueError`. A parameter cannot
+be named `envelope`, `strength` or `schedulers`, and a built-in name
+cannot be registered; registering one of your names again replaces it
+and logs a warning. The built-in envelopes are the functions
+`sine_envelope`, `poly_envelope`, `gauss_envelope` and
+`sine_gauss_envelope` in `popcornn.tools.integrand`.
 
 ```yaml
 integrator_params:

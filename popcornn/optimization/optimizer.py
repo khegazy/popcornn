@@ -117,6 +117,7 @@ class PathOptimizer:
         lr_scheduler=None,
         threshold=None,
         patience=1,
+        start_threshold_after=None,
         ts_time_loss=None,
         ts_region_loss=None,
     ):
@@ -141,12 +142,24 @@ class PathOptimizer:
             ``{"name": "cosineannealinglr", "T_max": 1000}``.
         threshold : float, optional
             Convergence trigger on the path integral's gradient norm
-            (``grad_norm``, with the integrator's ``norm``). The TS losses are
-            optimized but never enter this check. A schedule does not hold it
-            off either: a stage can converge before its schedules end.
-            ``None`` disables.
+            (``grad_norm``, with the integrator's ``norm``): the stage stops
+            once the norm is below ``threshold`` for ``patience`` consecutive
+            iterations, counted from iteration ``start_threshold_after``. The
+            TS losses are optimized but never enter this check. ``None``
+            disables it.
         patience : int, default=1
             Number of consecutive iterations the trigger must hold.
+        start_threshold_after : int, optional
+            The iteration (counting from 0) from which the ``threshold`` check
+            runs; earlier iterations never count toward convergence. ``None``
+            (default) starts it once every scheduled loss weight and
+            growing-string parameter has stopped changing: the latest
+            ``finish_step`` of ``scheduled_values`` (0 without schedules),
+            since a schedule changes the gradient norm the check reads. A
+            schedule with no finish step (for example ``cosineannealinglr``,
+            which is periodic) needs it given. The learning-rate scheduler does
+            not count: it changes the step size, not the gradient norm. Not
+            used when ``threshold`` is None.
         ts_time_loss : dict, optional
             The TS loss: the arguments of ``TSTimeLoss``, for example
             ``{"names": ["F_mag"], "scales": [1.0]}``, with optional
@@ -164,7 +177,9 @@ class PathOptimizer:
             one (``names``; ``window`` for the region loss).
         ValueError
             If a TS loss is set while ``track_ts`` is False, or if its class
-            rejects its settings.
+            rejects its settings; if ``start_threshold_after`` is not an
+            integer >= 0; or if ``threshold`` is set, ``start_threshold_after``
+            is None and a scheduled value has no finish step.
         """
         super().__init__()
 
@@ -230,6 +245,35 @@ class PathOptimizer:
                 for name, value in integrator.growing_string.settings.items()
             )
 
+        #####  When the convergence check starts  #####
+        if start_threshold_after is not None and (
+            isinstance(start_threshold_after, bool)
+            or not isinstance(start_threshold_after, int)
+            or start_threshold_after < 0
+        ):
+            raise ValueError(
+                "start_threshold_after must be an integer >= 0; got "
+                f"{start_threshold_after!r}."
+            )
+        if threshold is not None and start_threshold_after is None:
+            unsettled = sorted(
+                name
+                for name, value in self.scheduled_values.items()
+                if value.finish_step is None
+            )
+            if unsettled:
+                raise ValueError(
+                    f"The schedules of {unsettled} have no step after which they "
+                    "stop changing (or popcornn cannot tell it), so the iteration "
+                    "from which to check the threshold is unknown: set "
+                    "optimizer_params.start_threshold_after."
+                )
+            start_threshold_after = max(
+                (value.finish_step for value in self.scheduled_values.values()),
+                default=0,
+            )
+        self.start_threshold_after = start_threshold_after
+
         #####  Initialize optimizer  #####
         self.path = path
         if optimizer is not None:
@@ -279,7 +323,7 @@ class PathOptimizer:
            loss, adds its gradient into ``param.grad`` (see
            ``popcornn.optimization.ts_losses``).
         4. Update the convergence trigger from the path integral's gradient
-           norm alone.
+           norm alone, from iteration ``start_threshold_after`` on.
         5. Step the optimizer (unless converged or ``update_path`` is False),
            then the LR scheduler and every scheduled value, so step ``k``
            uses each schedule's value at ``k``, starting from ``k = 0``.
@@ -359,10 +403,11 @@ class PathOptimizer:
         )
 
         # 4. Convergence: the path integral's gradient norm alone (never a TS
-        # loss's) below threshold for `patience` consecutive iterations.
+        # loss's) below threshold for `patience` consecutive iterations, from
+        # iteration start_threshold_after on, once the schedules have settled.
         # Patience guards against single-step dips driven by
         # adaptive-quadrature error wiggling around the threshold.
-        if self.threshold is not None:
+        if self.threshold is not None and self.iteration >= self.start_threshold_after:
             if losses.path_grad_norm.item() < self.threshold:
                 self._below_threshold_count += 1
                 if self._below_threshold_count >= self.patience:

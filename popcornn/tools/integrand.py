@@ -12,15 +12,16 @@ themselves stay pure and never reach into the path object. The docs page
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import ClassVar
 
 import torch
 
+from popcornn.tools.registry import register
 from popcornn.tools.scheduler import ScheduledValue
 
 logger = logging.getLogger(__name__)
@@ -282,26 +283,18 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     ValueError
         If ``name`` is a built-in integrand's name.
     """
-    if not isinstance(name, str):
-        raise TypeError(f"register_integrand: name must be a str; got {name!r}.")
-    if not (
-        isinstance(integrand_class, type) and issubclass(integrand_class, PathIntegrand)
-    ):
-        raise TypeError(
-            "register_integrand: integrand_class must be a subclass of "
-            f"PathIntegrand; got {integrand_class!r}."
-        )
-    if name in BUILTIN_INTEGRANDS:
-        raise ValueError(
-            f"register_integrand: {name!r} is a built-in integrand's name; "
-            "choose another name."
-        )
-    if name in PATH_INTEGRANDS:
-        logger.warning(
-            f"register_integrand: {name!r} named {PATH_INTEGRANDS[name].__name__}; "
-            f"it now names {integrand_class.__name__}."
-        )
-    PATH_INTEGRANDS[name] = integrand_class
+    register(
+        PATH_INTEGRANDS,
+        BUILTIN_INTEGRANDS,
+        name,
+        integrand_class,
+        valid=isinstance(integrand_class, type)
+        and issubclass(integrand_class, PathIntegrand),
+        expected="integrand_class must be a subclass of PathIntegrand",
+        caller="register_integrand",
+        kind="integrand",
+        logger=logger,
+    )
 
 
 @dataclass
@@ -497,6 +490,98 @@ def resolve_variables(
     }
 
 
+def sine_envelope(s):
+    """``(1 - cos(pi s))/2``. Smooth at the midpoint (zero slope at s = 1)."""
+    return (1 - torch.cos(torch.pi * s)) / 2
+
+
+def poly_envelope(s, order=1.0):
+    """``s ** order``, ``order > 0``. A corner at the midpoint (its slope at
+    s = 1 is ``order``), which costs the adaptive quadrature refinement."""
+    if order <= 0:
+        raise ValueError(f"growing_string.order must be > 0; it is {order}.")
+    return s**order
+
+
+def gauss_envelope(s, variance):
+    """``exp(-16 (1 - s)^2 / variance) - (1 - s) exp(-16 / variance)``,
+    ``variance > 0``: a Gaussian about the midpoint, minus the linear term
+    that makes it 0 at s = 0 (the form of popcornn before 0.2.0). The linear
+    term leaves a corner of size ``exp(-16 / variance)`` at the midpoint."""
+    if variance <= 0:
+        raise ValueError(f"growing_string.variance must be > 0; it is {variance}.")
+    return torch.exp(-16 * (1 - s) ** 2 / variance) - (1 - s) * math.exp(-16 / variance)
+
+
+def sine_gauss_envelope(s, variance):
+    """The product of ``sine_envelope`` and ``gauss_envelope``."""
+    return sine_envelope(s) * gauss_envelope(s, variance)
+
+
+# The growing-string envelopes by name: functions e(s, **parameters) of
+# s in [0, 1], with e(0) = 0 and e(1) = 1. Their arguments after s are their
+# parameters, which can be scheduled; an argument without a default is required.
+GROWING_STRING_ENVELOPES = {
+    "sine": sine_envelope,
+    "poly": poly_envelope,
+    "gauss": gauss_envelope,
+    "sine_gauss": sine_gauss_envelope,
+}
+# The names above, which register_envelope never replaces.
+BUILTIN_ENVELOPES = frozenset(GROWING_STRING_ENVELOPES)
+# Names an envelope parameter cannot have: GrowingStringWeight's own arguments.
+_RESERVED_PARAMETERS = frozenset({"envelope", "strength", "schedulers"})
+
+
+def register_envelope(name: str, envelope) -> None:
+    """Make a user-defined growing-string envelope usable by name.
+
+    After registration, ``name`` works as ``growing_string.envelope``. Call it
+    before ``Popcornn.optimize_path``. Registering a user name again replaces
+    the earlier function and logs a warning.
+
+    Parameters
+    ----------
+    name : str
+        The envelope's name. It cannot be a built-in name
+        (``BUILTIN_ENVELOPES``).
+    envelope : function
+        ``e(s, <parameter>=<default>, ...)``: a Python function of the tensor
+        ``s`` in [0, 1], with ``e(0) = 0`` and ``e(1) = 1``, returning a
+        tensor of the shape of ``s``. Its arguments after ``s`` are its
+        parameters: each is set in ``growing_string`` by name, can be
+        scheduled, and is required unless it has a default. A parameter
+        cannot be named ``envelope``, ``strength`` or ``schedulers``. To
+        reject a parameter value, raise ``ValueError``. ``GrowingStringWeight``
+        checks ``e(0) = 0`` and ``e(1) = 1`` whenever it is built or
+        evaluated.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str, or ``envelope`` is not such a function.
+    ValueError
+        If ``name`` is a built-in envelope's name.
+    """
+    arguments = (
+        list(inspect.signature(envelope).parameters)
+        if inspect.isfunction(envelope)
+        else []
+    )
+    register(
+        GROWING_STRING_ENVELOPES,
+        BUILTIN_ENVELOPES,
+        name,
+        envelope,
+        valid=bool(arguments) and not _RESERVED_PARAMETERS & set(arguments[1:]),
+        expected="envelope must be a Python function e(s, ...) whose other "
+        "arguments are its parameters, none named envelope, strength or schedulers",
+        caller="register_envelope",
+        kind="envelope",
+        logger=logger,
+    )
+
+
 class GrowingStringWeight:
     r"""The growing-string weight of the path integral, a function of time.
 
@@ -516,74 +601,73 @@ class GrowingStringWeight:
     ``strength`` and :math:`s` runs from 0 at the bounds to 1 at their
     midpoint :math:`t_m`. The envelope :math:`e` is 0 at :math:`s = 0` and 1
     at :math:`s = 1`, so :math:`w` is 1 at the bounds and
-    :math:`1/(1 + \lambda)` at :math:`t_m`:
-
-    - ``"sine"``: :math:`e = (1 - \cos \pi s)/2`;
-    - ``"poly"``: :math:`e = s^p`, with :math:`p` = ``order``;
-    - ``"gauss"``: :math:`e = \exp(-16 (1 - s)^2/\sigma) - (1 - s)\exp(-16/\sigma)`,
-      with :math:`\sigma` = ``variance``; the linear term makes it 0 at
-      :math:`s = 0`;
-    - ``"sine_gauss"``: the product of ``"sine"`` and ``"gauss"``.
+    :math:`1/(1 + \lambda)` at :math:`t_m`. The envelopes are the functions
+    of ``GROWING_STRING_ENVELOPES``: ``sine_envelope``, ``poly_envelope``
+    (``order``), ``gauss_envelope`` and ``sine_gauss_envelope``
+    (``variance``), and any added with ``register_envelope``.
 
     The weight depends on :math:`t` alone, so the gradient of the weighted
     integral is :math:`\int w(t)\, \partial L/\partial\theta\, dt`.
 
     Parameters
     ----------
-    envelope : {"sine", "poly", "gauss", "sine_gauss"}
-        The envelope :math:`e`.
+    envelope : str
+        The envelope's name in ``GROWING_STRING_ENVELOPES``.
     strength : float
         :math:`\lambda \geq 0`, the starting value; schedule it to 0 to end
         the curriculum with an even weight.
-    order : float, optional
-        :math:`p > 0` of ``"poly"``, default 1; only for ``"poly"``.
-    variance : float, optional
-        :math:`\sigma > 0` of ``"gauss"`` and ``"sine_gauss"``, required by
-        them and only for them.
     schedulers : dict[str, dict], optional
-        Schedulers of ``strength``, ``order`` or ``variance``, keyed by
+        Schedulers of ``strength`` or of the envelope's parameters, keyed by
         parameter: settings of ``popcornn.tools.scheduler.build_scheduler``,
         which start from the parameter's value.
+    **parameters
+        The envelope's parameters by name, for example ``order`` or
+        ``variance``; one with a default in the envelope's function may be
+        left out.
 
     Raises
     ------
     ValueError
         If ``envelope`` is unknown, a parameter is given to an envelope that
-        does not use it (or ``variance`` is missing), a scheduler names a
-        parameter the envelope does not use, or a parameter is outside its
-        range, here or (after scheduling) when the weight is evaluated.
+        does not use it or a required one is missing, a scheduler names a
+        parameter the envelope does not use, ``strength`` is below 0, or the
+        envelope rejects its parameters or is not 0 at s = 0 and 1 at s = 1,
+        here or (after scheduling) when the weight is evaluated.
     """
 
-    # Each envelope's parameters beyond strength.
-    ENVELOPES: ClassVar[dict[str, tuple[str, ...]]] = {
-        "sine": (),
-        "poly": ("order",),
-        "gauss": ("variance",),
-        "sine_gauss": ("variance",),
-    }
-
-    def __init__(self, envelope, strength, order=None, variance=None, schedulers=None):
-        if envelope not in self.ENVELOPES:
+    def __init__(self, envelope, strength, schedulers=None, **parameters):
+        if envelope not in GROWING_STRING_ENVELOPES:
             raise ValueError(
-                f"growing_string.envelope must be one of {list(self.ENVELOPES)}; "
-                f"got {envelope!r}."
+                f"growing_string.envelope must be one of "
+                f"{sorted(GROWING_STRING_ENVELOPES)}; got {envelope!r}."
             )
-        if envelope == "poly" and order is None:
-            order = 1.0
-        given = {"order": order, "variance": variance}
-        for name, value in given.items():
-            if (value is not None) != (name in self.ENVELOPES[envelope]):
+        self.name = envelope
+        self.envelope = GROWING_STRING_ENVELOPES[envelope]
+        # The envelope's parameters: its arguments after s, with defaults.
+        defaults = {
+            argument.name: argument.default
+            for argument in list(inspect.signature(self.envelope).parameters.values())[
+                1:
+            ]
+        }
+        for name in parameters:
+            if name not in defaults:
                 raise ValueError(
-                    f"The {envelope!r} growing-string envelope "
-                    f"{'needs' if value is None else 'does not use'} {name}."
+                    f"The {envelope!r} growing-string envelope does not use {name}."
                 )
-        self.envelope = envelope
+        values = {
+            name: parameters.get(name, default) for name, default in defaults.items()
+        }
+        for name, value in values.items():
+            if value is inspect.Parameter.empty:
+                raise ValueError(
+                    f"The {envelope!r} growing-string envelope needs {name}."
+                )
         schedulers = schedulers or {}
         # The scheduled parameters: strength and the envelope's own.
         self.settings = {
             name: ScheduledValue(value, schedulers.get(name))
-            for name, value in {"strength": strength, **given}.items()
-            if value is not None
+            for name, value in {"strength": strength, **values}.items()
         }
         stray = set(schedulers) - set(self.settings)
         if stray:
@@ -593,39 +677,42 @@ class GrowingStringWeight:
             )
         self.check_settings()
 
-    def check_settings(self):
-        """Raise ``ValueError`` if a parameter's current value is out of range:
-        ``strength >= 0``, ``order > 0``, ``variance > 0``."""
-        for name, setting in self.settings.items():
-            if setting.value < 0 or (name != "strength" and setting.value == 0):
-                raise ValueError(
-                    f"growing_string.{name} must be "
-                    f"{'>= 0' if name == 'strength' else '> 0'}; it is "
-                    f"{setting.value} (scheduled values included)."
-                )
+    def check_settings(self) -> tuple[float, dict[str, float]]:
+        """Check the current values and return them: ``strength`` and the
+        envelope's parameters.
+
+        Raises
+        ------
+        ValueError
+            If ``strength`` is below 0, or the envelope rejects its parameters
+            or is not 0 at s = 0 and 1 at s = 1 (to 1e-10).
+        """
+        parameters = {name: setting.value for name, setting in self.settings.items()}
+        strength = parameters.pop("strength")
+        if strength < 0:
+            raise ValueError(
+                f"growing_string.strength must be >= 0; it is {strength} "
+                "(scheduled values included)."
+            )
+        ends = self.envelope(
+            torch.tensor([0.0, 1.0], dtype=torch.float64), **parameters
+        )
+        if not torch.allclose(ends, ends.new_tensor([0.0, 1.0]), rtol=0.0, atol=1e-10):
+            raise ValueError(
+                f"The {self.name!r} growing-string envelope must be 0 at s = 0 and "
+                f"1 at s = 1; with {parameters} it gives {ends.tolist()}."
+            )
+        return strength, parameters
 
     def __call__(self, time, t_init, t_final):
         """The weight ``w(t)``, ``[N, 1]``, at ``time`` (``[N, 1]``) for the
         integration bounds ``t_init`` and ``t_final``."""
-        self.check_settings()
-        value = {name: setting.value for name, setting in self.settings.items()}
+        strength, parameters = self.check_settings()
         s = 1 - (time - (t_init + t_final) / 2).abs() / ((t_final - t_init) / 2)
         # Rounding can put s slightly below 0 at a bound (padaquad evaluates
         # panel ends), where s ** order is NaN for a non-integer order.
         s = s.clamp(0.0, 1.0)
-        if self.envelope == "poly":
-            envelope = s ** value["order"]
-        else:
-            envelope = 1
-            if self.envelope in ("sine", "sine_gauss"):
-                envelope = (1 - torch.cos(torch.pi * s)) / 2
-            if self.envelope in ("gauss", "sine_gauss"):
-                sigma = value["variance"]
-                envelope = envelope * (
-                    torch.exp(-16 * (1 - s) ** 2 / sigma)
-                    - (1 - s) * math.exp(-16 / sigma)
-                )
-        return 1 / (1 + value["strength"] * envelope)
+        return 1 / (1 + strength * self.envelope(s, **parameters))
 
 
 # TODO: A sum of integrands could have its own class that handles this logic

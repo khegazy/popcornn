@@ -56,7 +56,15 @@ class _StageLogger:
     )
 
     def __init__(
-        self, stage_idx, integrand_terms, lr, threshold, n_iter, n_params, log_path=None
+        self,
+        stage_idx,
+        integrand_terms,
+        lr,
+        threshold,
+        n_iter,
+        n_params,
+        log_path=None,
+        start_threshold_after=None,
     ):
         self.stage_idx = stage_idx
         self.n_iter = n_iter
@@ -65,6 +73,8 @@ class _StageLogger:
             or "<none>"
         )
         thr = "—" if threshold is None else f"{threshold:.1e}"
+        if start_threshold_after:
+            thr += f" from iter {start_threshold_after}"
         logger.info(
             f"── stage {stage_idx} ──  integrand: {terms_str}   "
             f"lr={lr:.1e}   threshold={thr}   "
@@ -543,6 +553,7 @@ class Popcornn:
             integrand_terms=integrator.terms,
             lr=optimizer.optimizer.param_groups[0]["lr"],
             threshold=optimizer.threshold,
+            start_threshold_after=optimizer.start_threshold_after,
             n_iter=num_optimizer_iterations,
             n_params=sum(p.numel() for p in self.path.parameters() if p.requires_grad),
             log_path=f"{self.log_path}/stage_{stage_idx}_metrics.jsonl"

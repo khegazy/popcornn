@@ -78,7 +78,7 @@ and `task_name`; NewtonNet needs a `model_path`).
 | `path_integrand_scales` | float or list | `1.0` | Per-term weighting when `path_integrand_names` is a list. |
 | `path_integrand_kwargs` | `dict` | `{}` | Per-term constructor kwargs, e.g. `{pvre_pseudo_huber: {delta: 0.05}}`. |
 | `path_integrand_schedulers` | `dict` | `{}` | Per-term schedulers of `path_integrand_scales`, keyed by name, e.g. `{vre: {name: anneal, end_value: 0.1, total_iters: 100}}`; each starts from the term's scale. See [Scheduler dict](#scheduler-dict). |
-| `growing_string` | `dict` or `None` | `None` | The growing-string weight of the path integral: `envelope` (`sine`, `poly`, `gauss` or `sine_gauss`), `strength`, the envelope's `order` or `variance`, and `schedulers` of these, keyed by parameter. `None` weights every time by 1. See [Advanced](advanced.md#growing-string-weight). |
+| `growing_string` | `dict` or `None` | `None` | The growing-string weight of the path integral: `envelope` (`sine`, `poly`, `gauss`, `sine_gauss`, or a name added with `register_envelope`), `strength`, the envelope's parameters (`order` for `poly`, `variance` for `gauss` and `sine_gauss`), and `schedulers` of these, keyed by parameter. `None` weights every time by 1. See [Advanced](advanced.md#growing-string-weight), and [Custom envelopes](advanced.md#custom-envelopes) to write your own. |
 | `method` | `str` | `"gk7"` | Adaptive Gauss–Kronrod rule. `gk7` is 7-point, the popcornn default. |
 | `rtol` | `float` | `0.5` | Relative tolerance. |
 | `atol` | `float` | `2.5e-3` | Absolute tolerance. |
@@ -99,6 +99,7 @@ and `task_name`; NewtonNet needs a `model_path`).
 | `lr_scheduler` | `dict` or `None` | `None` | A scheduler of the learning rate; see [Scheduler dict](#scheduler-dict). |
 | `threshold` | `float` or `None` | `None` | `|g|_2` convergence trigger. `None` disables the trigger and runs the full `num_optimizer_iterations`. See [Convergence](convergence.md) for the derivation. |
 | `patience` | `int` | `1` | Number of consecutive iterations the trigger must hold before the stage exits. |
+| `start_threshold_after` | `int` or `None` | `None` | The iteration (counting from 0) from which the `threshold` check runs. `None` starts it once every scheduled loss weight and growing-string parameter has stopped changing; a schedule that never stops (for example `cosineannealinglr`) needs it set when `threshold` is set. See [Advanced](advanced.md#schedulers). |
 | `ts_time_loss` | `dict` or `None` | `None` | The TS loss: integrands evaluated at the predicted transition-state time each iteration. Keys: `names` (required; a name or list, for example `F_mag` or `E`, built-in or [registered](custom-integrands.md)), `scales` (weights, default all `1.0`), `kwargs` (constructor arguments per name) and `schedulers` (a [scheduler](#scheduler-dict) of the weight per name). Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
 | `ts_region_loss` | `dict` or `None` | `None` | The TS region loss: integrands integrated over a window around the predicted transition-state time each iteration. Keys: `names` (required, as for `ts_time_loss`), `window` (required: `{name: fixed, half_width: h}`, `{name: samples, n_samples: k}`, `{name: energy, delta_energy: dE}` or `{name: barrier_fraction, fraction: a}`), `scales` (default all `1.0`), `kwargs`, `schedulers`, `rtol` (default `0.01`) and `atol` (default `0.0`) of the region integral. Needs `track_ts` on in the stage, else `ValueError`. Never used for the convergence check. See [Advanced](advanced.md#ts-region-loss). |
 
@@ -115,7 +116,8 @@ path_integrand_schedulers:
 
 `name` is any class of `torch.optim.lr_scheduler` (case-insensitive)
 except `reducelronplateau`, popcornn's `anneal` (`end_value`,
-`total_iters`, `shape`), or a class added with `register_scheduler`;
+`total_iters`, `shape`), or a class added with `register_scheduler`
+(example in [Custom schedulers](advanced.md#custom-schedulers));
 every other key is passed to the class's constructor, so each class
 takes its own arguments (`T_max`, `gamma`, `milestones`, …). The
 scheduled value starts from its configured value (the scale, parameter

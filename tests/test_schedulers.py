@@ -5,29 +5,37 @@ scale of every integrand in the path integral, the TS loss and the TS region
 loss, and the parameters of the growing-string weight (``GrowingStringWeight``,
 Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D).
 
+Tests marked "old" remake, for the current code, the scheduler and
+growing-string tests of popcornn before 0.2.0.
+
 1. Every torch scheduler class, with every argument read from a YAML file,
    drives a ``ScheduledValue`` exactly as it drives the learning rate of a real
-   optimizer; popcornn's ``Anneal`` follows its closed form; and ``Anneal`` and
-   torch reproduce the removed ``linear`` and ``cosine`` schedulers (ported
-   from ``tests_ongoing/optimization/test_{linear,cosine}_scheduler.py``).
+   optimizer; popcornn's ``Anneal`` follows its closed form; ``Anneal`` and
+   torch reproduce the removed ``linear`` and ``cosine`` schedulers (old); and
+   ``finish_step`` is the step from which each value stops changing.
 2. Bad scheduler settings raise, settings are never changed, and a
    user-defined scheduler can be registered and used by name.
-3. The growing-string weight has its documented values and integral, and the
-   path integrator integrates ``w(t) L(t)`` in both gradient modes.
+3. The growing-string weight has its documented values and integral, the path
+   integrator integrates ``w(t) L(t)`` in both gradient modes, and a
+   user-defined envelope can be registered and used by name.
 4. ``PathOptimizer`` steps every schedule once per step, and step ``k`` uses
    the values at ``k``: the path scales (also two terms ramped in opposite
-   directions on Wolfe-Schlegel and Morse, ported from ``scheduler_test`` in
-   ``popcornn/tools/tests.py``), the growing-string strength, the TS loss
-   (off, then on, as in the paper's example) and the learning rate.
+   directions on Wolfe-Schlegel and Morse; old), the growing-string strength,
+   the TS loss (off, then on, as in the paper's example) and the learning
+   rate. The convergence check starts once the schedules have settled, or at
+   ``start_threshold_after``.
 5. The schedules work from a ``Popcornn`` config, the metrics file logs every
    scheduled value, and every growing-string envelope runs on Wolfe-Schlegel
-   and Morse (ported from ``tests_ongoing/metrics/losses.py``).
+   and Morse (old).
+6. Runs with two scheduled terms reproduce their stored trajectories (old,
+   with new benchmarks).
 """
 
 from __future__ import annotations
 
 import copy
 import inspect
+import json
 import logging
 import math
 from pathlib import Path
@@ -36,19 +44,22 @@ import pytest
 import torch
 from torch.optim import SGD, lr_scheduler
 
+from popcornn.tools import integrand as integrand_module
 from popcornn.tools import scheduler as scheduler_module
 from popcornn.tools.configs import import_yaml
-from popcornn.tools.integrand import GrowingStringWeight
+from popcornn.tools.integrand import GrowingStringWeight, register_envelope
 from popcornn.tools.scheduler import (
     BUILTIN_SCHEDULERS,
     ScheduledValue,
     build_scheduler,
+    finish_step,
     register_scheduler,
 )
 from tests import (
     CPU,
     IMAGES_DIR,
     REFERENCE_TOL,
+    cheap_integrator_settings,
     flat_grad,
     gauss_legendre,
     integrand_reference,
@@ -234,7 +245,7 @@ REMOVED_STEPS = 130
 
 @pytest.mark.parametrize(("start", "end"), [(1.0, 0.0), (0.0, 1.0), (0.5, 2.0)])
 def test_removed_linear_and_cosine_schedulers(start, end):
-    """Test 1. Ported from tests_ongoing's linear and cosine scheduler tests.
+    """Test 1 (old).
     The removed ``linear`` and ``cosine`` went from ``start`` to ``end`` in
     N - 1 steps, then held ``end``:
 
@@ -297,6 +308,73 @@ def test_constant_scheduled_value():
     for _ in range(3):
         value.step()
     assert value.value == -1.5
+
+
+# Scheduler settings and the step from which each value stops changing.
+FINISH_CASES = [
+    ({"name": "anneal", "end_value": 0.0, "total_iters": 7}, 7),
+    ({"name": "constantlr"}, 5),  # torch's default total_iters
+    ({"name": "LinearLR", "total_iters": 3}, 3),
+    ({"name": "polynomiallr", "total_iters": 4}, 4),
+    ({"name": "multisteplr", "milestones": [2, 9]}, 9),
+    ({"name": "onecyclelr", "max_lr": 1.0, "total_steps": 10}, 9),
+    ({"name": "onecyclelr", "max_lr": 1.0, "epochs": 2, "steps_per_epoch": 5}, 9),
+    (
+        {
+            "name": "sequentiallr",
+            "milestones": [4],
+            "schedulers": [
+                {"name": "constantlr", "factor": 1.0, "total_iters": 1},
+                {"name": "anneal", "end_value": 0.1, "total_iters": 5},
+            ],
+        },
+        9,
+    ),
+    (
+        {
+            "name": "chainedscheduler",
+            "schedulers": [
+                {"name": "multisteplr", "milestones": [5]},
+                {"name": "linearlr", "total_iters": 3},
+            ],
+        },
+        5,
+    ),
+    ({"name": "sequentiallr", **TORCH_CASES["SequentialLR"]}, None),
+    ({"name": "cosineannealinglr", "T_max": 4}, None),
+    ({"name": "cosineannealingwarmrestarts", "T_0": 3}, None),
+    ({"name": "cycliclr", "base_lr": 0.0, "max_lr": 1.0}, None),
+    ({"name": "steplr", "step_size": 2}, None),
+    ({"name": "exponentiallr", "gamma": 0.5}, None),
+    ({"name": "lambdalr", "lr_lambda": lambda k: 1.0}, None),
+]
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"), FINISH_CASES, ids=[c[0]["name"] for c in FINISH_CASES]
+)
+def test_finish_step(settings, expected):
+    """Test 1. ``finish_step`` is the step from which the value never changes
+    again, and the value changes just before it; ``ScheduledValue`` stops
+    stepping there, so ``onecyclelr`` holds its last value instead of raising
+    past ``total_steps``. None for schedules that never settle (periodic or
+    unbounded) or that popcornn cannot read (a Python function)."""
+    assert finish_step(settings) == expected
+    value = ScheduledValue(1.0, settings)
+    assert value.finish_step == expected
+    if expected is None:
+        return
+    values = []
+    for _ in range(expected + 20):
+        values.append(value.value)
+        value.step()
+    assert len(set(values[expected:])) == 1
+    assert values[expected - 1] != values[expected]
+
+
+def test_constant_value_finishes_at_once():
+    """Test 1. A value without a scheduler has settled from step 0."""
+    assert ScheduledValue(3.0).finish_step == 0
 
 
 # ---------------------------------------------------------------------------
@@ -625,6 +703,109 @@ def test_scheduled_strength_below_zero_raises():
         weight(torch.zeros(1, 1), torch.zeros(1), torch.ones(1))
 
 
+def smoothstep_envelope(s, sharpness=1.0):
+    """A custom envelope for the tests: the smoothstep 3s^2 - 2s^3, raised to
+    ``sharpness``; 0 at s = 0 and 1 at s = 1."""
+    if sharpness <= 0:
+        raise ValueError(f"sharpness must be > 0; it is {sharpness}.")
+    return (3 * s**2 - 2 * s**3) ** sharpness
+
+
+@pytest.fixture
+def envelope_registry():
+    """Undo the test's registrations, so no test sees another's envelopes."""
+    saved = dict(integrand_module.GROWING_STRING_ENVELOPES)
+    yield
+    integrand_module.GROWING_STRING_ENVELOPES.clear()
+    integrand_module.GROWING_STRING_ENVELOPES.update(saved)
+
+
+def test_registered_envelope_is_used_by_name(
+    envelope_registry, mb_path_cpu, cheap_integrator_params
+):
+    """Test 3. A registered envelope works by name from the integrator's
+    settings, its parameter has its default unless given, can be scheduled,
+    and is logged in ``scheduled_values``."""
+    register_envelope("smoothstep", smoothstep_envelope)
+    integrator = ts_integrator(
+        CPU,
+        False,
+        growing_string={
+            "envelope": "smoothstep",
+            "strength": 3.0,
+            "schedulers": {
+                "sharpness": {"name": "anneal", "end_value": 2.0, "total_iters": 1}
+            },
+        },
+        **cheap_integrator_params,
+    )
+    optimizer = ts_optimizer(mb_path_cpu, integrator, track_ts=False)
+    weight = integrator.growing_string
+    t = torch.tensor([[0.25]], dtype=torch.float64)
+    bounds = (torch.zeros(1, dtype=torch.float64), torch.ones(1, dtype=torch.float64))
+    # s = 1/2 at t = 1/4, where the smoothstep is 1/2.
+    for sharpness in (1.0, 2.0):
+        assert optimizer.scheduled_values["growing_string_sharpness"].value == sharpness
+        assert weight(t, *bounds).item() == pytest.approx(
+            1 / (1 + 3.0 * 0.5**sharpness), rel=REFERENCE_TOL[torch.float64]
+        )
+        optimizer.optimization_step(mb_path_cpu, update_path=False)
+
+
+@pytest.mark.parametrize(
+    ("name", "envelope", "error", "match"),
+    [
+        ("sine", smoothstep_envelope, ValueError, "built-in envelope's name"),
+        (3, smoothstep_envelope, TypeError, "name must be a str"),
+        ("mine", "smoothstep", TypeError, "must be a Python function"),
+        ("mine", lambda: 1.0, TypeError, "must be a Python function"),
+        ("mine", lambda s, strength: s, TypeError, "none named envelope, strength"),
+        ("mine", lambda s, schedulers: s, TypeError, "none named envelope, strength"),
+    ],
+    ids=["builtin", "name-not-str", "a-str", "no-s", "strength", "schedulers"],
+)
+def test_bad_envelope_registration_raises(
+    envelope_registry, name, envelope, error, match
+):
+    """Test 3."""
+    with pytest.raises(error, match=match):
+        register_envelope(name, envelope)
+
+
+@pytest.mark.parametrize(
+    ("envelope", "settings", "match"),
+    [
+        (lambda s: 1 - s, {}, "must be 0 at s = 0 and 1 at s = 1"),
+        (lambda s: 2 * s, {}, "must be 0 at s = 0 and 1 at s = 1"),
+        (smoothstep_envelope, {"sharpness": -1.0}, "sharpness must be > 0"),
+        (smoothstep_envelope, {"width": 1.0}, "does not use width"),
+    ],
+    ids=["reversed", "unnormalized", "rejected-parameter", "unknown-parameter"],
+)
+def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, match):
+    """Test 3. A registered envelope that is not 0 at s = 0 and 1 at s = 1,
+    or whose parameters are wrong, raises when the weight is built."""
+    register_envelope("mine", envelope)
+    with pytest.raises(ValueError, match=match):
+        GrowingStringWeight("mine", 1.0, **settings)
+
+
+def test_registering_an_envelope_again_warns(envelope_registry, caplog):
+    """Test 3."""
+    register_envelope("mine", smoothstep_envelope)
+    register_envelope("mine", integrand_module.sine_envelope)
+    assert caplog.record_tuples == [
+        (
+            "popcornn.tools.integrand",
+            logging.WARNING,
+            (
+                "register_envelope: 'mine' named smoothstep_envelope; "
+                "it now names sine_envelope."
+            ),
+        )
+    ]
+
+
 # ---------------------------------------------------------------------------
 # 4. PathOptimizer steps every schedule
 # ---------------------------------------------------------------------------
@@ -758,7 +939,7 @@ POTENTIAL_IMAGES = {
 @pytest.mark.parametrize("shape", ["linear", "cosine"])
 @pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
 def test_two_scheduled_terms_reach_the_integrand(potential, shape):
-    """Test 4. Ported from ``scheduler_test``: pvre ramped from 1 to 0 and vre
+    """Test 4 (old). pvre ramped from 1 to 0 and vre
     from 0 to 1 over 3 steps, with ``update_path=False``. At every step, the
     integrand values the integral recorded at its quadrature points equal
     s_pvre(k) |v.F| + s_vre(k) |F||v| computed by hand there, with the
@@ -794,6 +975,107 @@ def test_two_scheduled_terms_reach_the_integrand(potential, shape):
         )
         error = (result.y - expected).abs().max()
         assert error <= REFERENCE_TOL[torch.float64] * expected.abs().max(), k
+
+
+def converged_at(optimizer, path, n_iter: int = 8) -> int | None:
+    """The first iteration after which ``optimizer`` reports convergence."""
+    for k in range(n_iter):
+        optimizer.optimization_step(path, update_path=False)
+        if optimizer.converged:
+            return k
+    return None
+
+
+@pytest.mark.parametrize(
+    ("schedules", "start", "patience", "expected"),
+    [
+        ({}, None, 1, 0),
+        ({"pvre": 3}, None, 1, 3),
+        ({"pvre": 3, "strength": 5}, None, 1, 5),
+        ({"pvre": 3, "F_mag": 4}, None, 2, 5),
+        ({"pvre": 3}, 1, 1, 1),
+        ({}, 2, 1, 2),
+    ],
+    ids=["no-schedule", "path", "latest", "ts-loss-patience", "given-earlier", "given"],
+)
+def test_threshold_starts_after_the_schedules(
+    mb_path_cpu, cheap_integrator_params, schedules, start, patience, expected
+):
+    """Test 4. With a threshold every step passes (1e10), the stage converges
+    at the first iteration counted, plus patience - 1: the latest finish step
+    of the path scale, the growing-string strength and the TS loss's scale,
+    or ``start_threshold_after`` when given (which wins)."""
+
+    def anneal(key):
+        return {"name": "anneal", "end_value": 0.0, "total_iters": schedules[key]}
+
+    integrator = ts_integrator(
+        CPU,
+        False,
+        path_integrand_schedulers={"pvre": anneal("pvre")}
+        if "pvre" in schedules
+        else None,
+        growing_string={
+            "envelope": "sine",
+            "strength": 1.0,
+            "schedulers": {"strength": anneal("strength")},
+        }
+        if "strength" in schedules
+        else None,
+        **cheap_integrator_params,
+    )
+    optimizer = ts_optimizer(
+        mb_path_cpu,
+        integrator,
+        threshold=1e10,
+        patience=patience,
+        start_threshold_after=start,
+        ts_time_loss={"names": ["F_mag"], "schedulers": {"F_mag": anneal("F_mag")}}
+        if "F_mag" in schedules
+        else None,
+    )
+    assert converged_at(optimizer, mb_path_cpu) == expected
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        {"name": "cosineannealinglr", "T_max": 4},
+        {"name": "steplr", "step_size": 2},
+        {"name": "lambdalr", "lr_lambda": lambda k: 1.0},
+    ],
+    ids=["cosine", "step", "lambda"],
+)
+def test_open_schedule_needs_start_threshold_after(mb_path_cpu, schedule):
+    """Test 4. A schedule with no finish step needs ``start_threshold_after``
+    when the threshold is set, and only then."""
+    settings = {"names": ["F_mag"], "schedulers": {"F_mag": schedule}}
+    with pytest.raises(ValueError, match=r"\['ts_scale_F_mag'\] have no step after"):
+        ts_optimizer(mb_path_cpu, threshold=1.0, ts_time_loss=settings)
+    ts_optimizer(mb_path_cpu, threshold=None, ts_time_loss=settings)
+    optimizer = ts_optimizer(
+        mb_path_cpu, threshold=1.0, start_threshold_after=50, ts_time_loss=settings
+    )
+    assert optimizer.start_threshold_after == 50
+
+
+def test_learning_rate_schedule_does_not_delay_the_threshold(mb_path_cpu):
+    """Test 4. The learning-rate scheduler changes the step size, not the
+    gradient norm the threshold reads: it neither needs
+    ``start_threshold_after`` nor delays the check."""
+    optimizer = ts_optimizer(
+        mb_path_cpu,
+        threshold=1.0,
+        lr_scheduler={"name": "cosineannealinglr", "T_max": 100},
+    )
+    assert optimizer.start_threshold_after == 0
+
+
+@pytest.mark.parametrize("start", [-1, 1.5, True, "3"])
+def test_bad_start_threshold_after_raises(mb_path_cpu, start):
+    """Test 4."""
+    with pytest.raises(ValueError, match="start_threshold_after must be an integer"):
+        ts_optimizer(mb_path_cpu, threshold=1.0, start_threshold_after=start)
 
 
 # ---------------------------------------------------------------------------
@@ -862,7 +1144,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
 def test_growing_string_runs_on_each_potential(
     potential, case, cheap_integrator_params, tmp_path
 ):
-    """Test 5. Ported from ``tests_ongoing/metrics/losses.py``: each envelope,
+    """Test 5 (old). Each envelope,
     its strength annealed to 0, runs a short stage on Wolfe-Schlegel and on
     Morse, with finite gradient norms and the logged strength on schedule."""
     stage = mb_stage(
@@ -888,3 +1170,109 @@ def test_growing_string_runs_on_each_potential(
     assert [row["growing_string_strength"] for row in rows] == pytest.approx(
         [10.0, 5.0, 0.0], rel=REFERENCE_TOL[torch.float64], abs=1e-15
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. Trajectory benchmarks
+# ---------------------------------------------------------------------------
+
+# The stored results of benchmark_run, one file per (shape, potential).
+BENCHMARK_DIR = Path(__file__).parent / "benchmarks"
+BENCHMARK_CASES = [
+    (shape, potential)
+    for shape in ("linear", "cosine")
+    for potential in POTENTIAL_IMAGES
+]
+
+# Limits on each quantity's difference from the stored benchmark, relative to
+# the stored quantity's largest entry (the times: absolute). On one machine the
+# runs (float64, CPU, fixed seed and starting mesh) are bit-identical, at any
+# thread count. A rounding-level change grows little over the 150 steps:
+# multiplying every starting weight by 1 + 1e-15 * N(0, 1) (three draws, every
+# case, 2026-12-02) changed each quantity by at most the value in the comment.
+# Each limit is the smallest {1, 2, 5} x 10^k at least 10 times that; time is
+# exact. A change that flips one of padaquad's accept-or-split decisions would
+# move a run by more, so a machine whose rounding does that fails here too.
+BENCHMARK_LIMIT = {
+    "time": 0.0,  # 0
+    "positions": 5e-15,  # 4.9e-16
+    "velocities": 2e-14,  # 1.7e-15
+    "energies": 1e-14,  # 1.0e-15
+    "forces": 5e-14,  # 2.3e-15
+    "ts_time": 5e-15,  # 2.2e-16
+    "ts_positions": 2e-13,  # 1.6e-14
+    "ts_energies": 2e-13,  # 1.2e-14
+    "ts_velocities": 5e-15,  # 3.6e-16
+    "ts_forces": 1e-13,  # 6.4e-15
+}
+
+
+def benchmark_run(shape: str, potential: str) -> dict[str, list]:
+    """One run of the trajectory benchmark (old, with new stored results).
+
+    pvre is ramped from 1 to 0 and vre from 0 to 1 with ``anneal`` of
+    ``shape`` over 124 steps (the removed schedulers' ``last_step: 125``),
+    then held, for 150 Adam steps on ``potential``, in float64 on the CPU
+    with a fixed seed and starting mesh. Returns the final path at 101 times
+    (time, positions, velocities, energies, forces) and its TS
+    (``Popcornn.get_ts``), as lists.
+    """
+    ramp = {"name": "anneal", "total_iters": 124, "shape": shape}
+    mep = mb_popcornn(images=POTENTIAL_IMAGES[potential], seed=2025, quiet=True)
+    mep.optimize_path(
+        mb_stage(
+            {
+                **cheap_integrator_settings(),
+                "path_integrand_names": ["pvre", "vre"],
+                "path_integrand_scales": [1.0, 0.0],
+                "path_integrand_schedulers": {
+                    "pvre": {**ramp, "end_value": 0.0},
+                    "vre": {**ramp, "end_value": 1.0},
+                },
+            },
+            n_iter=150,
+            potential=potential,
+        )
+    )
+    time = torch.linspace(0.0, 1.0, 101, dtype=torch.float64)
+    out = mep.path(
+        time, return_velocities=True, return_energies=True, return_forces=True
+    )
+    return {
+        "time": time.tolist(),
+        "positions": out.positions.tolist(),
+        "velocities": out.velocities.tolist(),
+        "energies": out.energies.tolist(),
+        "forces": out.forces.tolist(),
+        **mep.get_ts(output_ase_atoms=False),
+    }
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("shape", "potential"), BENCHMARK_CASES)
+def test_trajectory_matches_benchmark(shape, potential):
+    """Test 6. ``benchmark_run`` reproduces its stored result.
+
+    Every quantity is compared relative to its stored largest entry (the TS
+    time absolutely) against ``BENCHMARK_LIMIT``. A failure means the code's
+    results changed, or padaquad's; regenerate the stored files with
+    ``python -m tests.test_schedulers`` only for an intended change.
+    """
+    with (BENCHMARK_DIR / f"scheduler_{shape}_{potential}.json").open() as file:
+        stored = json.load(file)
+    result = benchmark_run(shape, potential)
+    assert result.keys() == stored.keys()
+    for key, values in stored.items():
+        got = torch.tensor(result[key], dtype=torch.float64)
+        expected = torch.tensor(values, dtype=torch.float64)
+        assert got.shape == expected.shape, key
+        scale = 1.0 if key in ("time", "ts_time") else expected.abs().max().item()
+        assert (got - expected).abs().max() <= BENCHMARK_LIMIT[key] * scale, key
+
+
+if __name__ == "__main__":
+    # Regenerate the stored benchmarks, after an intended change of results.
+    BENCHMARK_DIR.mkdir(exist_ok=True)
+    for shape, potential in BENCHMARK_CASES:
+        with (BENCHMARK_DIR / f"scheduler_{shape}_{potential}.json").open("w") as file:
+            json.dump(benchmark_run(shape, potential), file)
