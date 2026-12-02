@@ -1,8 +1,8 @@
 """The shared part of popcornn's three registration functions.
 
 ``register_integrand`` (path integrands), ``register_scheduler`` (schedulers)
-and ``register_envelope`` (growing-string envelopes) each make a user-defined
-class or function usable by name in a config. They differ only in what they
+and ``register_integration_envelope`` (integration envelopes) each make a
+user-defined class or function usable by name in a config. They differ only in what they
 accept; ``register`` does the rest.
 """
 

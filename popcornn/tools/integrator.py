@@ -7,7 +7,7 @@ import torch
 from padaquad import adaptive_quadrature
 
 from .integrand import (
-    GrowingStringWeight,
+    IntegrationEnvelope,
     build_integrand_terms,
     evaluate_integrand_sum,
 )
@@ -55,7 +55,7 @@ class PathIntegrator:
       size) back to padaquad, which skips most adaptive-refinement cost when
       the integrand changes only slightly between optimizer steps, and finds
       the batch size only once per integrator,
-    - per-term scale schedulers and the growing-string weight, whose values
+    - per-term scale schedulers and the integration envelope, whose values
       ``PathOptimizer`` steps once per optimizer step,
     - direct scatter of ``∂L/∂θ`` into ``path.parameters().grad``
       (no separate ``.backward()`` call — we integrate the gradient itself
@@ -97,7 +97,7 @@ class PathIntegrator:
         dtype=None,
         initial_mesh=None,
         path_integrand_schedulers=None,
-        growing_string=None,
+        integration_envelope=None,
     ):
         """
         Parameters
@@ -271,10 +271,10 @@ class PathIntegrator:
             example ``{"vre": {"name": "anneal", "end_value": 1.0,
             "total_iters": 100}}``; each starts from the term's scale. See
             ``popcornn.tools.scheduler`` and ``docs/advanced.md``.
-        growing_string : dict, optional
-            The growing-string weight ``w(t)`` of the path integral: the
-            arguments of ``GrowingStringWeight``, for example
-            ``{"envelope": "sine", "strength": 1000.0, "schedulers":
+        integration_envelope : dict, optional
+            The integration envelope, a weight ``w(t)`` on the path integral:
+            the arguments of ``IntegrationEnvelope``, for example
+            ``{"name": "sine", "strength": 1000.0, "schedulers":
             {"strength": {"name": "anneal", "end_value": 0.0, "total_iters":
             100}}}``. ``None`` (default) weights every time by 1.
         """
@@ -329,8 +329,10 @@ class PathIntegrator:
                 path_integrand_kwargs,
                 schedulers=path_integrand_schedulers,
             )
-        self.growing_string = (
-            None if growing_string is None else GrowingStringWeight(**growing_string)
+        self.integration_envelope = (
+            None
+            if integration_envelope is None
+            else IntegrationEnvelope(**integration_envelope)
         )
 
         # padaquad rejects dtype=None in _set_dtype — coalesce to float64 (on
@@ -446,9 +448,9 @@ class PathIntegrator:
         also_resolve = ("energies", "forces", "velocities") if self.track_ts else ()
         weight = (
             None
-            if self.growing_string is None
+            if self.integration_envelope is None
             else functools.partial(
-                self.growing_string, t_init=t_init_1d, t_final=t_final_1d
+                self.integration_envelope, t_init=t_init_1d, t_final=t_final_1d
             )
         )
 

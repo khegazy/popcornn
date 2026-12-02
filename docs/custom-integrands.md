@@ -4,7 +4,7 @@ An **integrand** is a function $\ell\big(x(t)\big)$ of the path at one
 time $t$: for example the energy $E$, or the force magnitude $|F|$.
 popcornn ships the integrands listed in [Loss functions](loss-functions.md).
 This page shows how to write your own, and where you can use it.
-Schedulers and growing-string envelopes can be your own too, registered
+Schedulers and integration envelopes can be your own too, registered
 the same way: see [Custom schedulers](advanced.md#custom-schedulers) and
 [Custom envelopes](advanced.md#custom-envelopes).
 

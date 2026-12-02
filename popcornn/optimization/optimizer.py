@@ -153,7 +153,7 @@ class PathOptimizer:
             The iteration (counting from 0) from which the ``threshold`` check
             runs; earlier iterations never count toward convergence. ``None``
             (default) starts it once every scheduled loss weight and
-            growing-string parameter has stopped changing: the latest
+            integration-envelope parameter has stopped changing: the latest
             ``finish_step`` of ``scheduled_values`` (0 without schedules),
             since until then the loss the stage minimizes is still changing
             (the TS losses' weights count too: they are not in the gradient
@@ -231,7 +231,7 @@ class PathOptimizer:
         # Every scheduled value of the stage, under its name in the metrics
         # file: the scales of the path integral's terms and of each TS loss's
         # terms (the region integrator's terms are the region loss's), and the
-        # growing-string weight's parameters. Constant ones step as no-ops.
+        # integration envelope's parameters. Constant ones step as no-ops.
         prefixes = {"ts_time_loss": "ts_scale", "ts_region_loss": "tsr_scale"}
         self.scheduled_values = {
             f"{prefix}_{term.name}": term.scale
@@ -241,10 +241,10 @@ class PathOptimizer:
             )
             for term in terms
         }
-        if integrator.growing_string is not None:
+        if integrator.integration_envelope is not None:
             self.scheduled_values.update(
-                (f"growing_string_{name}", value)
-                for name, value in integrator.growing_string.settings.items()
+                (f"integration_envelope_{name}", value)
+                for name, value in integrator.integration_envelope.settings.items()
             )
 
         #####  When the convergence check starts  #####

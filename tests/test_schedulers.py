@@ -1,12 +1,12 @@
-"""Tests of the schedulers and of the growing-string weight of the path integral.
+"""Tests of the schedulers and of the integration envelope of the path integral.
 
 One mechanism (``popcornn.tools.scheduler``) schedules the learning rate, the
 scale of every integrand in the path integral, the TS loss and the TS region
-loss, and the parameters of the growing-string weight (``GrowingStringWeight``,
+loss, and the parameters of the integration envelope (``IntegrationEnvelope``,
 Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D).
 
 Tests marked "old" remake, for the current code, the scheduler and
-growing-string tests of popcornn before 0.2.0.
+time-weighted-loss tests of popcornn before 0.2.0.
 
 1. Every torch scheduler class, with every argument read from a YAML file,
    drives a ``ScheduledValue`` exactly as it drives the learning rate of a real
@@ -15,17 +15,17 @@ growing-string tests of popcornn before 0.2.0.
    ``finish_step`` is the step from which each value stops changing.
 2. Bad scheduler settings raise, settings are never changed, and a
    user-defined scheduler can be registered and used by name.
-3. The growing-string weight has its documented values and integral, the path
+3. The integration envelope has its documented values and integral, the path
    integrator integrates ``w(t) L(t)`` in both gradient modes, and a
    user-defined envelope can be registered and used by name.
 4. ``PathOptimizer`` steps every schedule once per step, and step ``k`` uses
    the values at ``k``: the path scales (also two terms ramped in opposite
-   directions on Wolfe-Schlegel and Morse; old), the growing-string strength,
+   directions on Wolfe-Schlegel and Morse; old), the envelope strength,
    the TS loss (off, then on, as in the paper's example) and the learning
    rate. The convergence check starts once the schedules have settled, or at
    ``start_threshold_after``.
 5. The schedules work from a ``Popcornn`` config, the metrics file logs every
-   scheduled value, and every growing-string envelope runs on Wolfe-Schlegel
+   scheduled value, and every integration envelope runs on Wolfe-Schlegel
    and Morse (old).
 6. Runs with two scheduled terms reproduce their stored trajectories (old,
    with new benchmarks).
@@ -47,7 +47,7 @@ from torch.optim import SGD, lr_scheduler
 from popcornn.tools import integrand as integrand_module
 from popcornn.tools import scheduler as scheduler_module
 from popcornn.tools.configs import import_yaml
-from popcornn.tools.integrand import GrowingStringWeight, register_envelope
+from popcornn.tools.integrand import IntegrationEnvelope, register_integration_envelope
 from popcornn.tools.scheduler import (
     BUILTIN_SCHEDULERS,
     ScheduledValue,
@@ -99,7 +99,7 @@ UNCONFIGURED_ARGUMENTS = {
 N_STEPS = 9
 BASE_VALUE = 0.7
 
-# Limits on the growing-string path integral against the Gauss-Legendre
+# Limits on the enveloped path integral against the Gauss-Legendre
 # reference (test 3): the largest entry of the gradient's difference relative
 # to the reference's largest entry, and the loss's relative difference.
 # Keyed by envelope and integrate_gradient; (gradient, loss). Each is the
@@ -110,13 +110,13 @@ BASE_VALUE = 0.7
 # midpoint (s^2 with s = 1 - |2t - 1|), which the per-panel split cap
 # (max_iter=5) keeps the quadrature from resolving, so its limits are far
 # looser.
-GROWING_STRING_CASES = {
-    "sine": {"envelope": "sine", "strength": 10.0},
-    "poly": {"envelope": "poly", "strength": 10.0, "order": 2.0},
-    "gauss": {"envelope": "gauss", "strength": 10.0, "variance": 1.0},
-    "sine_gauss": {"envelope": "sine_gauss", "strength": 10.0, "variance": 1.0},
+ENVELOPE_CASES = {
+    "sine": {"name": "sine", "strength": 10.0},
+    "poly": {"name": "poly", "strength": 10.0, "order": 2.0},
+    "gauss": {"name": "gauss", "strength": 10.0, "variance": 1.0},
+    "sine_gauss": {"name": "sine_gauss", "strength": 10.0, "variance": 1.0},
 }
-GROWING_STRING_LIMIT = {
+ENVELOPE_LIMIT = {
     "sine": {
         True: (1e-10, 1e-13),
         False: (2e-10, 2e-10),
@@ -133,7 +133,7 @@ GROWING_STRING_LIMIT = {
 }
 # The path integrator's tolerances in test 3: tight, so the quadrature error
 # is far below the effects the tests look for.
-GROWING_STRING_TOLERANCES = {
+ENVELOPE_TOLERANCES = {
     "rtol": 1e-6,
     "atol": 0.0,
     "track_loss": True,
@@ -143,8 +143,8 @@ GROWING_STRING_TOLERANCES = {
 
 
 def sine_weight(times: torch.Tensor, strength: float) -> torch.Tensor:
-    """The "sine" growing-string weight on [0, 1], written independently of
-    ``GrowingStringWeight``: there ``e = (1 - cos(pi s))/2`` with
+    """The "sine" integration envelope on [0, 1], written independently of
+    ``IntegrationEnvelope``: there ``e = (1 - cos(pi s))/2`` with
     ``s = 1 - |2t - 1|``, which equals ``(1 - cos(2 pi t))/2``."""
     return 1 / (1 + strength * (1 - torch.cos(2 * math.pi * times)) / 2)
 
@@ -586,19 +586,19 @@ def test_registering_again_warns(scheduler_registry, caplog):
 
 
 # ---------------------------------------------------------------------------
-# 3. The growing-string weight
+# 3. The integration envelope
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", list(GROWING_STRING_CASES))
-def test_growing_string_weight_values(case):
+@pytest.mark.parametrize("case", list(ENVELOPE_CASES))
+def test_integration_envelope_weight_values(case):
     """Test 3. On bounds other than [0, 1]: w = 1 at the bounds, 1/(1 + lambda)
     at their midpoint, symmetric about it, and in (1/(1 + lambda), 1] between;
     strength 0 weights every time by 1."""
     t_init = torch.tensor([0.2], dtype=torch.float64)
     t_final = torch.tensor([0.9], dtype=torch.float64)
-    weight = GrowingStringWeight(**GROWING_STRING_CASES[case])
-    strength = GROWING_STRING_CASES[case]["strength"]
+    weight = IntegrationEnvelope(**ENVELOPE_CASES[case])
+    strength = ENVELOPE_CASES[case]["strength"]
     times = torch.linspace(0.2, 0.9, 15, dtype=torch.float64)[:, None]
     w = weight(times, t_init, t_final)
     tol = REFERENCE_TOL[torch.float64]
@@ -607,7 +607,7 @@ def test_growing_string_weight_values(case):
     assert w[7, 0].item() == pytest.approx(1 / (1 + strength), rel=tol)
     assert torch.allclose(w, w.flip(0), rtol=tol, atol=0)
     assert bool((w >= 1 / (1 + strength) - tol).all() and (w <= 1 + tol).all())
-    flat = GrowingStringWeight(**{**GROWING_STRING_CASES[case], "strength": 0.0})
+    flat = IntegrationEnvelope(**{**ENVELOPE_CASES[case], "strength": 0.0})
     assert torch.equal(flat(times, t_init, t_final), torch.ones_like(times))
 
 
@@ -619,9 +619,9 @@ def test_growing_string_weight_values(case):
         ("gauss", 0.5, math.exp(-4.0) - 0.5 * math.exp(-16.0)),  # sigma = 1
     ],
 )
-def test_growing_string_envelope_at_quarter_time(case, s, envelope):
+def test_envelope_at_quarter_time(case, s, envelope):
     """Test 3. At t = 1/4 on [0, 1], s = 1/2 and w = 1/(1 + lambda e(1/2))."""
-    weight = GrowingStringWeight(**GROWING_STRING_CASES[case])
+    weight = IntegrationEnvelope(**ENVELOPE_CASES[case])
     t = torch.tensor([[0.25]], dtype=torch.float64)
     w = weight(
         t, torch.zeros(1, dtype=torch.float64), torch.ones(1, dtype=torch.float64)
@@ -637,7 +637,7 @@ def test_poly_weight_is_one_at_the_bounds(bounds):
     """Test 3. On these bounds, s rounds to just below 0 at t_init; a
     non-integer order must still give w = 1 there, not NaN."""
     t_init, t_final = (torch.tensor([b], dtype=torch.float64) for b in bounds)
-    weight = GrowingStringWeight("poly", 10.0, order=1.5)
+    weight = IntegrationEnvelope("poly", 10.0, order=1.5)
     times = torch.tensor([[bounds[0]], [bounds[1]]], dtype=torch.float64)
     assert weight(times, t_init, t_final).flatten().tolist() == [1.0, 1.0]
 
@@ -652,31 +652,33 @@ def test_sine_weight_integral_closed_form(mb_path_cpu, strength):
     1/sqrt(1 + lambda). Gauss-Legendre of the weight matches it (measured
     worst 8.6e-14 relative, at lambda = 1000, 2026-12-01; limit 1e-12)."""
     times, gl = gauss_legendre([0.0, 0.5, 1.0], mb_path_cpu)
-    w = GrowingStringWeight("sine", strength)(times, torch.zeros(1), torch.ones(1))
+    w = IntegrationEnvelope("sine", strength)(times, torch.zeros(1), torch.ones(1))
     exact = (1 + strength) ** -0.5
     assert abs((gl * w[:, 0]).sum().item() - exact) <= 1e-12 * exact
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
-@pytest.mark.parametrize("case", list(GROWING_STRING_CASES))
-def test_growing_string_path_integral(mb_path_cpu, case, integrate_gradient):
+@pytest.mark.parametrize("case", list(ENVELOPE_CASES))
+def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradient):
     """Test 3. The path integrator's gradient and loss are those of
     int_0^1 w(t) E(t) dt, against Gauss-Legendre split at the midpoint."""
     path = mb_path_cpu
-    gs = GROWING_STRING_CASES[case]
+    envelope_settings = ENVELOPE_CASES[case]
     integrator = ts_integrator(
         CPU,
         integrate_gradient,
         path_integrand_names=["E"],
-        growing_string=gs,
+        integration_envelope=envelope_settings,
         track_ts=False,
-        **GROWING_STRING_TOLERANCES,
+        **ENVELOPE_TOLERANCES,
     )
     loss = integrator.integrate_path(path).loss
     times, gl = gauss_legendre([0.0, 0.5, 1.0], path)
-    w = GrowingStringWeight(**gs)(times, torch.zeros(1), torch.ones(1))[:, 0]
+    w = IntegrationEnvelope(**envelope_settings)(times, torch.zeros(1), torch.ones(1))[
+        :, 0
+    ]
     ref_loss, ref_grad = integrand_reference(path, ["E"], [1.0], times, gl * w)
-    grad_limit, loss_limit = GROWING_STRING_LIMIT[case][integrate_gradient]
+    grad_limit, loss_limit = ENVELOPE_LIMIT[case][integrate_gradient]
     grad = flat_grad(path)
     assert (grad - ref_grad).abs().max() <= grad_limit * ref_grad.abs().max()
     assert abs(loss.item() - ref_loss.item()) <= loss_limit * abs(ref_loss.item())
@@ -685,22 +687,22 @@ def test_growing_string_path_integral(mb_path_cpu, case, integrate_gradient):
 @pytest.mark.parametrize(
     ("settings", "match"),
     [
-        ({"envelope": "butter", "strength": 1.0}, "envelope must be one of"),
-        ({"envelope": "sine", "strength": 1.0, "order": 2.0}, "does not use order"),
-        ({"envelope": "gauss", "strength": 1.0}, "needs variance"),
+        ({"name": "butter", "strength": 1.0}, "name must be one of"),
+        ({"name": "sine", "strength": 1.0, "order": 2.0}, "does not use order"),
+        ({"name": "gauss", "strength": 1.0}, "needs variance"),
         (
-            {"envelope": "poly", "strength": 1.0, "variance": 1.0},
+            {"name": "poly", "strength": 1.0, "variance": 1.0},
             "does not use variance",
         ),
-        ({"envelope": "sine", "strength": -1.0}, "strength must be >= 0"),
-        ({"envelope": "poly", "strength": 1.0, "order": 0.0}, "order must be > 0"),
+        ({"name": "sine", "strength": -1.0}, "strength must be >= 0"),
+        ({"name": "poly", "strength": 1.0, "order": 0.0}, "order must be > 0"),
         (
-            {"envelope": "gauss", "strength": 1.0, "variance": -1.0},
+            {"name": "gauss", "strength": 1.0, "variance": -1.0},
             "variance must be > 0",
         ),
         (
             {
-                "envelope": "sine",
+                "name": "sine",
                 "strength": 1.0,
                 "schedulers": {"order": {"name": "anneal"}},
             },
@@ -708,16 +710,16 @@ def test_growing_string_path_integral(mb_path_cpu, case, integrate_gradient):
         ),
     ],
 )
-def test_bad_growing_string_settings_raise(settings, match):
+def test_bad_integration_envelope_settings_raise(settings, match):
     """Test 3. Bad settings raise when the integrator is built."""
     with pytest.raises(ValueError, match=match):
-        ts_integrator(CPU, True, growing_string=settings)
+        ts_integrator(CPU, True, integration_envelope=settings)
 
 
 def test_scheduled_strength_below_zero_raises():
     """Test 3. A schedule that takes the strength below 0 raises when the
     weight is next evaluated, instead of weighting by a negative number."""
-    weight = GrowingStringWeight(
+    weight = IntegrationEnvelope(
         "sine",
         1.0,
         schedulers={
@@ -740,10 +742,10 @@ def smoothstep_envelope(s, sharpness=1.0):
 @pytest.fixture
 def envelope_registry():
     """Undo the test's registrations, so no test sees another's envelopes."""
-    saved = dict(integrand_module.GROWING_STRING_ENVELOPES)
+    saved = dict(integrand_module.INTEGRATION_ENVELOPES)
     yield
-    integrand_module.GROWING_STRING_ENVELOPES.clear()
-    integrand_module.GROWING_STRING_ENVELOPES.update(saved)
+    integrand_module.INTEGRATION_ENVELOPES.clear()
+    integrand_module.INTEGRATION_ENVELOPES.update(saved)
 
 
 def test_registered_envelope_is_used_by_name(
@@ -752,12 +754,12 @@ def test_registered_envelope_is_used_by_name(
     """Test 3. A registered envelope works by name from the integrator's
     settings, its parameter has its default unless given, can be scheduled,
     and is logged in ``scheduled_values``."""
-    register_envelope("smoothstep", smoothstep_envelope)
+    register_integration_envelope("smoothstep", smoothstep_envelope)
     integrator = ts_integrator(
         CPU,
         False,
-        growing_string={
-            "envelope": "smoothstep",
+        integration_envelope={
+            "name": "smoothstep",
             "strength": 3.0,
             "schedulers": {
                 "sharpness": {"name": "anneal", "end_value": 2.0, "total_iters": 1}
@@ -766,12 +768,15 @@ def test_registered_envelope_is_used_by_name(
         **cheap_integrator_params,
     )
     optimizer = ts_optimizer(mb_path_cpu, integrator, track_ts=False)
-    weight = integrator.growing_string
+    weight = integrator.integration_envelope
     t = torch.tensor([[0.25]], dtype=torch.float64)
     bounds = (torch.zeros(1, dtype=torch.float64), torch.ones(1, dtype=torch.float64))
     # s = 1/2 at t = 1/4, where the smoothstep is 1/2.
     for sharpness in (1.0, 2.0):
-        assert optimizer.scheduled_values["growing_string_sharpness"].value == sharpness
+        assert (
+            optimizer.scheduled_values["integration_envelope_sharpness"].value
+            == sharpness
+        )
         assert weight(t, *bounds).item() == pytest.approx(
             1 / (1 + 3.0 * 0.5**sharpness), rel=REFERENCE_TOL[torch.float64]
         )
@@ -781,12 +786,17 @@ def test_registered_envelope_is_used_by_name(
 @pytest.mark.parametrize(
     ("name", "envelope", "error", "match"),
     [
-        ("sine", smoothstep_envelope, ValueError, "built-in envelope's name"),
+        (
+            "sine",
+            smoothstep_envelope,
+            ValueError,
+            "built-in integration envelope's name",
+        ),
         (3, smoothstep_envelope, TypeError, "name must be a str"),
         ("mine", "smoothstep", TypeError, "must be a Python function"),
         ("mine", lambda: 1.0, TypeError, "must be a Python function"),
-        ("mine", lambda s, strength: s, TypeError, "none named envelope, strength"),
-        ("mine", lambda s, schedulers: s, TypeError, "none named envelope, strength"),
+        ("mine", lambda s, strength: s, TypeError, "none named name, strength"),
+        ("mine", lambda s, schedulers: s, TypeError, "none named name, strength"),
         ("mine", lambda s, **kw: s, TypeError, r"no \*args or \*\*kwargs"),
         ("mine", lambda s, *a: s, TypeError, r"no \*args or \*\*kwargs"),
         ("mine", lambda *, s: s, TypeError, "must be a Python function"),
@@ -808,7 +818,7 @@ def test_bad_envelope_registration_raises(
 ):
     """Test 3."""
     with pytest.raises(error, match=match):
-        register_envelope(name, envelope)
+        register_integration_envelope(name, envelope)
 
 
 @pytest.mark.parametrize(
@@ -835,21 +845,21 @@ def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, m
     does not return a tensor of the shape of ``s`` (one of shape [N] would
     broadcast the weighted integrand to [N, N]), or whose parameters are
     wrong, raises when the weight is built."""
-    register_envelope("mine", envelope)
+    register_integration_envelope("mine", envelope)
     with pytest.raises(ValueError, match=match):
-        GrowingStringWeight("mine", 1.0, **settings)
+        IntegrationEnvelope("mine", 1.0, **settings)
 
 
 def test_registering_an_envelope_again_warns(envelope_registry, caplog):
     """Test 3."""
-    register_envelope("mine", smoothstep_envelope)
-    register_envelope("mine", integrand_module.sine_envelope)
+    register_integration_envelope("mine", smoothstep_envelope)
+    register_integration_envelope("mine", integrand_module.sine_envelope)
     assert caplog.record_tuples == [
         (
             "popcornn.tools.integrand",
             logging.WARNING,
             (
-                "register_envelope: 'mine' named smoothstep_envelope; "
+                "register_integration_envelope: 'mine' named smoothstep_envelope; "
                 "it now names sine_envelope."
             ),
         )
@@ -863,7 +873,7 @@ def test_registering_an_envelope_again_warns(envelope_registry, caplog):
 
 def test_path_schedules_reach_the_integral(mb_path_cpu):
     """Test 4. Step k integrates scale_k * w_k(t) E(t), with the path scale
-    and the growing-string strength each at their value at step k."""
+    and the envelope strength each at their value at step k."""
     path = mb_path_cpu
     integrator = ts_integrator(
         CPU,
@@ -872,15 +882,15 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
         path_integrand_schedulers={
             "E": {"name": "anneal", "end_value": 0.5, "total_iters": 2}
         },
-        growing_string={
-            "envelope": "sine",
+        integration_envelope={
+            "name": "sine",
             "strength": 10.0,
             "schedulers": {
                 "strength": {"name": "anneal", "end_value": 0.0, "total_iters": 2}
             },
         },
         track_ts=False,
-        **GROWING_STRING_TOLERANCES,
+        **ENVELOPE_TOLERANCES,
     )
     optimizer = ts_optimizer(path, integrator, track_ts=False)
     times, gl = gauss_legendre([0.0, 0.5, 1.0], path)
@@ -890,7 +900,7 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
         reference, _ = integrand_reference(path, ["E"], [scale], times, weights)
         # The same quadrature of a sine-weighted E as test 3's; measured worst
         # here 1.4e-11 over starting_mesh(0..9) (GPU-node CPU, 2026-12-01).
-        limit = GROWING_STRING_LIMIT["sine"][False][1]
+        limit = ENVELOPE_LIMIT["sine"][False][1]
         assert abs(losses.path.item() - reference.item()) <= limit * abs(
             reference.item()
         )
@@ -930,15 +940,15 @@ def test_ts_loss_off_then_on(mb_path_cpu):
 
 def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params):
     """Test 4. One step advances the learning rate and every scheduled value
-    by one: the path scale, the growing-string strength and both TS losses'
+    by one: the path scale, the envelope strength and both TS losses'
     scales."""
     anneal = {"name": "anneal", "end_value": 0.0, "total_iters": 4}
     integrator = ts_integrator(
         CPU,
         False,
         path_integrand_schedulers={"pvre": anneal},
-        growing_string={
-            "envelope": "sine",
+        integration_envelope={
+            "name": "sine",
             "strength": 8.0,
             "schedulers": {"strength": anneal},
         },
@@ -954,7 +964,7 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
     values = {
         "lr": lambda: optimizer.optimizer.param_groups[0]["lr"],
         "pvre": lambda: integrator.terms[0].scale.value,
-        "strength": lambda: integrator.growing_string.settings["strength"].value,
+        "strength": lambda: integrator.integration_envelope.settings["strength"].value,
         "ts_time_loss": lambda: optimizer.ts_time_loss.terms[0].scale.value,
         "ts_region_loss": lambda: optimizer.ts_region_loss.terms[0].scale.value,
     }
@@ -975,7 +985,7 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
         "path_scale_pvre",
         "ts_scale_F_mag",
         "tsr_scale_E",
-        "growing_string_strength",
+        "integration_envelope_strength",
     }
 
 
@@ -1053,7 +1063,7 @@ def test_threshold_starts_after_the_schedules(
 ):
     """Test 4. With a threshold every step passes (1e10), the stage converges
     at the first iteration counted, plus patience - 1: the latest finish step
-    of the path scale, the growing-string strength and the TS loss's scale,
+    of the path scale, the envelope strength and the TS loss's scale,
     or ``start_threshold_after`` when given (which wins)."""
 
     def anneal(key):
@@ -1065,8 +1075,8 @@ def test_threshold_starts_after_the_schedules(
         path_integrand_schedulers={"pvre": anneal("pvre")}
         if "pvre" in schedules
         else None,
-        growing_string={
-            "envelope": "sine",
+        integration_envelope={
+            "name": "sine",
             "strength": 1.0,
             "schedulers": {"strength": anneal("strength")},
         }
@@ -1176,8 +1186,8 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
         {
             **cheap_integrator_params,
             "path_integrand_schedulers": {"pvre": anneal},
-            "growing_string": {
-                "envelope": "sine",
+            "integration_envelope": {
+                "name": "sine",
                 "strength": 10.0,
                 "schedulers": {"strength": anneal},
             },
@@ -1194,7 +1204,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     schedules = (stage["integrator_params"], stage["optimizer_params"])
     keys = (
         "path_integrand_schedulers",
-        "growing_string",
+        "integration_envelope",
         "lr_scheduler",
         "ts_time_loss",
         "ts_region_loss",
@@ -1209,7 +1219,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     expected = {
         "lr": [1e-3, 5e-4, 0.0],
         "path_scale_pvre": [1.0, 0.5, 0.0],
-        "growing_string_strength": [10.0, 5.0, 0.0],
+        "integration_envelope_strength": [10.0, 5.0, 0.0],
         "ts_scale_F_mag": [1.0, 0.5, 0.0],
         "tsr_scale_E": [2.0, 1.0, 0.0],
         "tsr_scale_F_mag": [1.0, 1.0, 1.0],
@@ -1260,9 +1270,9 @@ def test_start_threshold_after_from_a_config(
     assert len(rows) == (4 if converged_at is None else converged_at + 1)
 
 
-@pytest.mark.parametrize("case", list(GROWING_STRING_CASES))
+@pytest.mark.parametrize("case", list(ENVELOPE_CASES))
 @pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
-def test_growing_string_runs_on_each_potential(
+def test_integration_envelope_runs_on_each_potential(
     potential, case, cheap_integrator_params, tmp_path
 ):
     """Test 5 (old). Each envelope,
@@ -1272,8 +1282,8 @@ def test_growing_string_runs_on_each_potential(
         {
             **cheap_integrator_params,
             "integrate_gradient": False,
-            "growing_string": {
-                **GROWING_STRING_CASES[case],
+            "integration_envelope": {
+                **ENVELOPE_CASES[case],
                 "schedulers": {
                     "strength": {"name": "anneal", "end_value": 0.0, "total_iters": 2}
                 },
@@ -1288,7 +1298,7 @@ def test_growing_string_runs_on_each_potential(
     ).optimize_path(stage)
     rows = stage_metrics(tmp_path, 0)
     assert all(math.isfinite(row["grad_norm"]) for row in rows)
-    assert [row["growing_string_strength"] for row in rows] == pytest.approx(
+    assert [row["integration_envelope_strength"] for row in rows] == pytest.approx(
         [10.0, 5.0, 0.0], rel=REFERENCE_TOL[torch.float64], abs=1e-15
     )
 

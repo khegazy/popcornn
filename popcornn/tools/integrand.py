@@ -499,7 +499,7 @@ def poly_envelope(s, order=1.0):
     """``s ** order``, ``order > 0``. A corner at the midpoint (its slope at
     s = 1 is ``order``), which costs the adaptive quadrature refinement."""
     if order <= 0:
-        raise ValueError(f"growing_string.order must be > 0; it is {order}.")
+        raise ValueError(f"integration_envelope.order must be > 0; it is {order}.")
     return s**order
 
 
@@ -509,7 +509,9 @@ def gauss_envelope(s, variance):
     that makes it 0 at s = 0 (the form of popcornn before 0.2.0). The linear
     term leaves a corner of size ``exp(-16 / variance)`` at the midpoint."""
     if variance <= 0:
-        raise ValueError(f"growing_string.variance must be > 0; it is {variance}.")
+        raise ValueError(
+            f"integration_envelope.variance must be > 0; it is {variance}."
+        )
     return torch.exp(-16 * (1 - s) ** 2 / variance) - (1 - s) * math.exp(-16 / variance)
 
 
@@ -518,42 +520,42 @@ def sine_gauss_envelope(s, variance):
     return sine_envelope(s) * gauss_envelope(s, variance)
 
 
-# The growing-string envelopes by name: functions e(s, **parameters) of
+# The integration envelopes by name: functions e(s, **parameters) of
 # s in [0, 1], with e(0) = 0 and e(1) = 1. Their arguments after s are their
 # parameters, which can be scheduled; an argument without a default is required.
-GROWING_STRING_ENVELOPES = {
+INTEGRATION_ENVELOPES = {
     "sine": sine_envelope,
     "poly": poly_envelope,
     "gauss": gauss_envelope,
     "sine_gauss": sine_gauss_envelope,
 }
-# The names above, which register_envelope never replaces.
-BUILTIN_ENVELOPES = frozenset(GROWING_STRING_ENVELOPES)
-# Names an envelope parameter cannot have: GrowingStringWeight's own arguments.
-_RESERVED_PARAMETERS = frozenset({"envelope", "strength", "schedulers"})
+# The names above, which register_integration_envelope never replaces.
+BUILTIN_INTEGRATION_ENVELOPES = frozenset(INTEGRATION_ENVELOPES)
+# Names an envelope parameter cannot have: IntegrationEnvelope's own arguments.
+_RESERVED_PARAMETERS = frozenset({"name", "strength", "schedulers"})
 
 
-def register_envelope(name: str, envelope) -> None:
-    """Make a user-defined growing-string envelope usable by name.
+def register_integration_envelope(name: str, envelope) -> None:
+    """Make a user-defined integration envelope usable by name.
 
-    After registration, ``name`` works as ``growing_string.envelope``. Call it
-    before ``Popcornn.optimize_path``. Registering a user name again replaces
-    the earlier function and logs a warning.
+    After registration, ``name`` works as ``integration_envelope.name``. Call
+    it before ``Popcornn.optimize_path``. Registering a user name again
+    replaces the earlier function and logs a warning.
 
     Parameters
     ----------
     name : str
         The envelope's name. It cannot be a built-in name
-        (``BUILTIN_ENVELOPES``).
+        (``BUILTIN_INTEGRATION_ENVELOPES``).
     envelope : function
         ``e(s, <parameter>=<default>, ...)``: a Python function of the tensor
         ``s`` in [0, 1], with ``e(0) = 0`` and ``e(1) = 1``, returning a
         tensor of the shape of ``s``. Its arguments after ``s`` are its
-        parameters: each is set in ``growing_string`` by name, can be
+        parameters: each is set in ``integration_envelope`` by name, can be
         scheduled, and is required unless it has a default. A parameter
-        cannot be named ``envelope``, ``strength`` or ``schedulers``, and
-        there can be no ``*args`` or ``**kwargs``. To reject a parameter
-        value, raise ``ValueError``. ``GrowingStringWeight`` checks the shape,
+        cannot be named ``name``, ``strength`` or ``schedulers``, and there
+        can be no ``*args`` or ``**kwargs``. To reject a parameter value,
+        raise ``ValueError``. ``IntegrationEnvelope`` checks the shape,
         ``e(0) = 0`` and ``e(1) = 1`` whenever it is built or evaluated.
 
     Raises
@@ -572,8 +574,8 @@ def register_envelope(name: str, envelope) -> None:
     # **kwargs could never be set.
     named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     register(
-        GROWING_STRING_ENVELOPES,
-        BUILTIN_ENVELOPES,
+        INTEGRATION_ENVELOPES,
+        BUILTIN_INTEGRATION_ENVELOPES,
         name,
         envelope,
         valid=bool(arguments)
@@ -583,22 +585,17 @@ def register_envelope(name: str, envelope) -> None:
         and not _RESERVED_PARAMETERS & {argument.name for argument in arguments[1:]},
         expected="envelope must be a Python function e(s, ...) whose other "
         "arguments are its parameters, named (no *args or **kwargs) and none "
-        "named envelope, strength or schedulers",
-        caller="register_envelope",
-        kind="envelope",
+        "named name, strength or schedulers",
+        caller="register_integration_envelope",
+        kind="integration envelope",
         logger=logger,
     )
 
 
-class GrowingStringWeight:
-    r"""The growing-string weight of the path integral, a function of time.
+class IntegrationEnvelope:
+    r"""An integration envelope: a weight in time on the path integral.
 
-    A curriculum that first weights the path near its endpoints more than its
-    middle, then, as the scheduled ``strength`` goes to 0, weights every point
-    evenly (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D,
-    "Curriculum Optimization and Popcornn GSM"). Like the growing string
-    method, the optimization works on the ends of the path first. The path
-    integral becomes :math:`\int_{t_0}^{t_1} w(t)\, L(t)\, dt` with
+    The path integral becomes :math:`\int_{t_0}^{t_1} w(t)\, L(t)\, dt` with
 
     .. math::
         w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
@@ -606,24 +603,27 @@ class GrowingStringWeight:
         t_m = \frac{t_0 + t_1}{2},
 
     where :math:`t_0, t_1` are the integration bounds, :math:`\lambda` is
-    ``strength`` and :math:`s` runs from 0 at the bounds to 1 at their
-    midpoint :math:`t_m`. The envelope :math:`e` is 0 at :math:`s = 0` and 1
-    at :math:`s = 1`, so :math:`w` is 1 at the bounds and
-    :math:`1/(1 + \lambda)` at :math:`t_m`. The envelopes are the functions
-    of ``GROWING_STRING_ENVELOPES``: ``sine_envelope``, ``poly_envelope``
+    ``strength``, and :math:`s` runs from 0 at the bounds to 1 at their
+    midpoint :math:`t_m`. The envelope function :math:`e` is 0 at
+    :math:`s = 0` and 1 at :math:`s = 1`, so :math:`w` is 1 at the bounds and
+    :math:`1/(1 + \lambda)` at :math:`t_m`: the path's ends are weighted more
+    than its middle, and scheduling ``strength`` to 0 weights every time
+    evenly. This is the curriculum of Hegazy et al., arXiv:2611.22272 (2026),
+    Supplementary Note D. The envelope functions are those of
+    ``INTEGRATION_ENVELOPES``: ``sine_envelope``, ``poly_envelope``
     (``order``), ``gauss_envelope`` and ``sine_gauss_envelope``
-    (``variance``), and any added with ``register_envelope``.
+    (``variance``), and any added with ``register_integration_envelope``.
 
     The weight depends on :math:`t` alone, so the gradient of the weighted
     integral is :math:`\int w(t)\, \partial L/\partial\theta\, dt`.
 
     Parameters
     ----------
-    envelope : str
-        The envelope's name in ``GROWING_STRING_ENVELOPES``.
+    name : str
+        The envelope's name in ``INTEGRATION_ENVELOPES``.
     strength : float
         :math:`\lambda \geq 0`, the starting value; schedule it to 0 to end
-        the curriculum with an even weight.
+        with an even weight.
     schedulers : dict[str, dict], optional
         Schedulers of ``strength`` or of the envelope's parameters, keyed by
         parameter: settings of ``popcornn.tools.scheduler.build_scheduler``,
@@ -636,53 +636,54 @@ class GrowingStringWeight:
     Raises
     ------
     ValueError
-        If ``envelope`` is unknown, a parameter is given to an envelope that
-        does not use it or a required one is missing, a scheduler names a
+        If ``name`` is unknown, a parameter is given to an envelope that does
+        not use it or a required one is missing, a scheduler names a
         parameter the envelope does not use, ``strength`` is below 0, or the
         envelope rejects its parameters or does not return a tensor of the
         shape of s that is 0 at s = 0 and 1 at s = 1, here or (after
         scheduling) when the weight is evaluated.
     """
 
-    def __init__(self, envelope, strength, schedulers=None, **parameters):
-        if envelope not in GROWING_STRING_ENVELOPES:
+    def __init__(self, name, strength, schedulers=None, **parameters):
+        if name not in INTEGRATION_ENVELOPES:
             raise ValueError(
-                f"growing_string.envelope must be one of "
-                f"{sorted(GROWING_STRING_ENVELOPES)}; got {envelope!r}."
+                f"integration_envelope.name must be one of "
+                f"{sorted(INTEGRATION_ENVELOPES)}; got {name!r}."
             )
-        self.name = envelope
-        self.envelope = GROWING_STRING_ENVELOPES[envelope]
+        self.name = name
+        self.function = INTEGRATION_ENVELOPES[name]
         # The envelope's parameters: its arguments after s, with defaults.
         defaults = {
             argument.name: argument.default
-            for argument in list(inspect.signature(self.envelope).parameters.values())[
+            for argument in list(inspect.signature(self.function).parameters.values())[
                 1:
             ]
         }
-        for name in parameters:
-            if name not in defaults:
+        for parameter in parameters:
+            if parameter not in defaults:
                 raise ValueError(
-                    f"The {envelope!r} growing-string envelope does not use {name}."
+                    f"The {name!r} integration envelope does not use {parameter}."
                 )
         values = {
-            name: parameters.get(name, default) for name, default in defaults.items()
+            parameter: parameters.get(parameter, default)
+            for parameter, default in defaults.items()
         }
-        for name, value in values.items():
+        for parameter, value in values.items():
             if value is inspect.Parameter.empty:
                 raise ValueError(
-                    f"The {envelope!r} growing-string envelope needs {name}."
+                    f"The {name!r} integration envelope needs {parameter}."
                 )
         schedulers = schedulers or {}
         # The scheduled parameters: strength and the envelope's own.
         self.settings = {
-            name: ScheduledValue(value, schedulers.get(name))
-            for name, value in {"strength": strength, **values}.items()
+            parameter: ScheduledValue(value, schedulers.get(parameter))
+            for parameter, value in {"strength": strength, **values}.items()
         }
         stray = set(schedulers) - set(self.settings)
         if stray:
             raise ValueError(
-                f"growing_string.schedulers has keys {sorted(stray)}, which are not "
-                f"parameters of the {envelope!r} envelope: {list(self.settings)}."
+                f"integration_envelope.schedulers has keys {sorted(stray)}, which "
+                f"are not parameters of the {name!r} envelope: {list(self.settings)}."
             )
         self.check_settings()
 
@@ -701,20 +702,20 @@ class GrowingStringWeight:
         strength = parameters.pop("strength")
         if strength < 0:
             raise ValueError(
-                f"growing_string.strength must be >= 0; it is {strength} "
+                f"integration_envelope.strength must be >= 0; it is {strength} "
                 "(scheduled values included)."
             )
         # s = 0 and s = 1, of shape [N, 1] like the s of __call__, where an
         # envelope of another shape would broadcast w(t) L(t) to [N, N].
         s = torch.tensor([[0.0], [1.0]], dtype=torch.float64)
-        ends = self.envelope(s, **parameters)
+        ends = self.function(s, **parameters)
         if not (
             isinstance(ends, torch.Tensor)
             and ends.shape == s.shape
             and torch.allclose(ends.to(s.dtype), s, rtol=0.0, atol=1e-10)
         ):
             raise ValueError(
-                f"The {self.name!r} growing-string envelope must return a tensor of "
+                f"The {self.name!r} integration envelope must return a tensor of "
                 f"the shape of s, 0 at s = 0 and 1 at s = 1; at s = {s.tolist()} "
                 f"with {parameters} it gives {ends!r}."
             )
@@ -728,7 +729,7 @@ class GrowingStringWeight:
         # Rounding can put s slightly below 0 at a bound (padaquad evaluates
         # panel ends), where s ** order is NaN for a non-integer order.
         s = s.clamp(0.0, 1.0)
-        return 1 / (1 + strength * self.envelope(s, **parameters))
+        return 1 / (1 + strength * self.function(s, **parameters))
 
 
 # TODO: A sum of integrands could have its own class that handles this logic
@@ -760,7 +761,7 @@ def evaluate_integrand_sum(
         (the TS loss's ``reactant_energy`` and ``product_energy``).
     weight : callable, optional
         ``w(t)``: a function of ``eval_time`` returning ``[N, 1]`` weights that
-        multiply the sum (the path integral's ``GrowingStringWeight``). None
+        multiply the sum (the path integral's ``IntegrationEnvelope``). None
         weights every time by 1.
 
     Returns

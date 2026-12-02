@@ -176,7 +176,7 @@ class TSRegionLoss(TSLoss):
         integrator, built here, takes every setting from it (device, dtype
         and ``max_batch`` included) except its integrands, which are this
         loss's own ``terms`` (the same objects, so a scheduled scale reaches
-        both ``is_used`` and the integral), no growing-string weight (it
+        both ``is_used`` and the integral), no integration envelope (it
         belongs to the path integral), its tolerances ``rtol``
         and ``atol``, and ``track_ts``, which is False. These are the settings it is built
         with; each ``add_gradient`` call then adopts the settings the step's

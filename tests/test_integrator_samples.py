@@ -414,7 +414,7 @@ def test_init_arguments_keep_their_0_4_0_positions():
         *released_0_4_0,
         "initial_mesh",
         "path_integrand_schedulers",
-        "growing_string",
+        "integration_envelope",
     ]
 
 

@@ -860,7 +860,7 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         assert getattr(region_integrator, setting) == getattr(main, setting), setting
     assert torch.equal(region_integrator.initial_mesh, main.initial_mesh)
     assert region_integrator.terms is optimizer.ts_region_loss.terms
-    assert region_integrator.growing_string is None
+    assert region_integrator.integration_envelope is None
     assert [(t.name, t.scale.value) for t in region_integrator.terms] == [
         ("E", 0.5),
         ("F_mag", 2.0),

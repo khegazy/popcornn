@@ -85,7 +85,7 @@ schedules every value popcornn can change during a stage:
 | The scale of each path-integral term | `integrator_params.path_integrand_schedulers`, keyed by integrand name |
 | The scale of each TS-loss term | `schedulers` inside `optimizer_params.ts_time_loss`, keyed by name |
 | The scale of each TS-region-loss term | `schedulers` inside `optimizer_params.ts_region_loss`, keyed by name |
-| The growing-string weight's parameters | `schedulers` inside `integrator_params.growing_string`, keyed by parameter |
+| The integration envelope's parameters | `schedulers` inside `integrator_params.integration_envelope`, keyed by parameter |
 
 Each scheduler is a dict `{name: <class>, <argument>: <value>, ...}`.
 `name` is any class of
@@ -161,10 +161,10 @@ Details:
   (`optimizer_params.threshold`: the stage stops once the norm of the
   path integral's gradient stays below it for `patience` iterations)
   reads a gradient that the schedules change; while a large
-  growing-string `strength` shrinks the middle of the path, for example,
+  integration-envelope `strength` shrinks the middle of the path, for example,
   the norm is small without the path having converged. So iterations
   count toward convergence only from the step at which every scheduled
-  loss weight and growing-string parameter has stopped changing, its
+  loss weight and integration-envelope parameter has stopped changing, its
   *finish step*. The weights of the TS losses count too: they are not
   in the gradient the check reads, but they steer the path.
   The finish steps are:
@@ -301,14 +301,10 @@ A built-in name (`anneal`, or a torch class) cannot be registered;
 registering one of your names again replaces it and logs a warning.
 Register before `Popcornn.optimize_path`.
 
-## Growing-string weight
+## Integration envelope
 
-The growing-string weight is a curriculum on the path integral (Hegazy
-et al., arXiv:2611.22272 (2026), Supplementary Note D). It first
-weights the path near its endpoints more than its middle, then, as its
-`strength` is scheduled to 0, weights every point evenly. Like the
-growing string method, the optimization works on the ends of the path
-first. The path integral becomes
+An **integration envelope** weights the path integral in time. With one
+set, the path integral becomes
 
 $$
 \mathcal{L} = \int_{t_0}^{t_1} w(t)\, L(t)\, dt, \qquad
@@ -320,10 +316,14 @@ $$
 where $L(t)$ is the weighted sum of the path integrands, $t_0, t_1$ are
 the integration bounds (0 and 1), $t_m = (t_0 + t_1)/2$ their midpoint,
 $\lambda$ the `strength`, and $s$ runs from 0 at the bounds to 1 at
-$t_m$. The envelope $e$ is 0 at $s = 0$ and 1 at $s = 1$, so $w$ is 1 at
-the bounds and $1/(1 + \lambda)$ at $t_m$:
+$t_m$. The envelope function $e$ is 0 at $s = 0$ and 1 at $s = 1$, so
+$w$ is 1 at the bounds and $1/(1 + \lambda)$ at $t_m$: the ends of the
+path are weighted more than its middle. Scheduling `strength` to 0 ends
+with every time weighted evenly, which makes the envelope a curriculum
+(Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D). The
+built-in envelope functions:
 
-| `envelope` | $e(s)$ | Parameters |
+| `name` | $e(s)$ | Parameters |
 | --- | --- | --- |
 | `sine` | $(1 - \cos \pi s)/2$ | none |
 | `poly` | $s^p$ | `order` $p > 0$, default 1 |
@@ -334,35 +334,70 @@ the bounds and $1/(1 + \lambda)$ at $t_m$:
 one, of size $e^{-16/\sigma}$), which costs the adaptive quadrature
 extra refinement. The weight depends on $t$ alone, so the gradient is
 $\int w(t)\, \partial L/\partial\theta\, dt$. It weights only the
-path integral, not the TS losses.
+path integral, not the TS losses. Set it in `integrator_params`:
 
 ```yaml
 integrator_params:
   path_integrand_names: pvre_pseudo_huber
-  growing_string:
-    envelope: sine
+  integration_envelope:
+    name: sine
     strength: 1000.0
     schedulers:
       strength: {name: anneal, end_value: 0.0, total_iters: 100, shape: cosine}
 ```
 
-`strength`, `order` and `variance` can each be scheduled. A schedule
-that takes `strength` below 0, or `order` or `variance` to 0 or below,
-raises `ValueError` at the next integral. With `track_loss` on, the
-reported loss is the weighted integral (2), and the convergence check
-reads the gradient of (2), so see the note on convergence above.
+`strength` and the envelope's parameters (`order`, `variance`) can each
+be scheduled, and the metrics file logs them as
+`integration_envelope_<parameter>`. A schedule that takes `strength`
+below 0, or `order` or `variance` to 0 or below, raises `ValueError` at
+the next integral. With `track_loss` on, the reported loss is the
+weighted integral (2), and the convergence check reads the gradient of
+(2), so see the note on convergence above.
+
+### Example: an envelope that grows from the endpoints
+
+The config above is a curriculum analogous to the growing string method
+(GSM; Peters, Heyden, Bell & Chakraborty, 2004, *J. Chem. Phys.* 120,
+7877). GSM starts from two short strings at the reactant and the
+product, adds images at their free ends and relaxes them, and so grows
+the two strings toward each other until they join. Here, while
+`strength` is large, the weight is near 1 only close to the endpoints
+and near $1/(1+\lambda)$ elsewhere, so the gradient comes mostly from
+the two ends of the path. As `strength` is annealed to 0, the
+well-weighted part grows inward from both ends until it covers the
+whole path. For the `sine` envelope, $w > 1/2$ exactly where
+$\lambda\, e(s) < 1$, that is, for
+
+$$
+s < s_{1/2} = \frac{1}{\pi} \arccos\!\left(1 - \frac{2}{\lambda}\right)
+\quad (\lambda \geq 1),
+\tag{3}
+$$
+
+so on $[0, 1]$ each end has $w > 1/2$ over a width $s_{1/2}/2$ in $t$:
+
+| `strength` $\lambda$ | 1000 | 100 | 10 | 4 | 2 | 1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Width of each end with $w > 1/2$ | 0.010 | 0.032 | 0.102 | 0.167 | 0.250 | 0.500 (all) |
+
+The analogy stops there. GSM adds images, and only the images that
+exist are optimized. Here the path is continuous and complete from the
+start, every point moves at every iteration (the middle only more
+slowly), and the growth follows the `strength` schedule rather than the
+convergence of the strings' ends.
 
 ### Custom envelopes
 
-An envelope is a Python function `e(s, ...)` of the tensor `s` in
-$[0, 1]$, with $e(0) = 0$ and $e(1) = 1$, returning a tensor of the
-shape of `s`. Its arguments after `s` are its parameters: each is set in
-`growing_string` by name, can be scheduled, and is logged as
-`growing_string_<name>`; one without a default is required. Raise
-`ValueError` to reject a parameter value. Register it under a name:
+An integration envelope's function is a Python function `e(s, ...)` of
+the tensor `s` in $[0, 1]$, with $e(0) = 0$ and $e(1) = 1$, returning a
+tensor of the shape of `s`. Its arguments after `s` are its parameters:
+each is set in `integration_envelope` by name, can be scheduled, and is
+logged as `integration_envelope_<parameter>`; one without a default is
+required. Raise `ValueError` to reject a parameter value. Register it
+under a name:
 
 ```python
-from popcornn.tools import register_envelope
+from popcornn.tools import register_integration_envelope
 
 
 def smoothstep(s, sharpness=1.0):
@@ -372,13 +407,13 @@ def smoothstep(s, sharpness=1.0):
     return (3 * s**2 - 2 * s**3) ** sharpness
 
 
-register_envelope("smoothstep", smoothstep)
+register_integration_envelope("smoothstep", smoothstep)
 ```
 
 ```yaml
 integrator_params:
-  growing_string:
-    envelope: smoothstep
+  integration_envelope:
+    name: smoothstep
     strength: 100.0
     sharpness: 2.0
     schedulers:
@@ -390,7 +425,7 @@ envelope returns a tensor of the shape of `s` with $e(0) = 0$ and
 $e(1) = 1$ (to $10^{-10}$), and raises `ValueError` if not; your
 envelope's own `ValueError` for a parameter value, scheduled values
 included, reaches you the same way. A parameter cannot be named
-`envelope`, `strength` or `schedulers`, an envelope cannot take `*args`
+`name`, `strength` or `schedulers`, an envelope cannot take `*args`
 or `**kwargs`, and a built-in name cannot be registered; registering one
 of your names again replaces it and logs a warning. The built-in
 envelopes are the functions `sine_envelope`, `poly_envelope`,
@@ -587,8 +622,9 @@ scheduled values are every weight and parameter that a
 [scheduler](#schedulers) can change, scheduled or not:
 `path_scale_<name>` for each path integrand, `ts_scale_<name>` and
 `tsr_scale_<name>` for each integrand of the TS loss and the TS region
-loss, and `growing_string_strength` (with `growing_string_order` or
-`growing_string_variance`) when the stage has a growing-string weight.
+loss, and `integration_envelope_strength` (with `integration_envelope_order`
+or `integration_envelope_variance`) when the stage has an integration
+envelope.
 
 Rows are flushed each iteration so a killed run still leaves a valid
 file. The `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` fields are

@@ -182,5 +182,5 @@ threshold derivation is closed-form.
 The `loss_example.yaml` config combines `pvre` and `vre` with fixed
 scales (`path_integrand_scales: [1.0, 0.1]`). `path_integrand_schedulers`
 changes the scales during a stage, for example to add `vre` near its end;
-`growing_string` weights the integral in time, a curriculum that works on
-the ends of the path first. See [Advanced](advanced.md#schedulers).
+`integration_envelope` weights the integral in time, for example as a
+curriculum that works on the ends of the path first. See [Advanced](advanced.md#schedulers).
