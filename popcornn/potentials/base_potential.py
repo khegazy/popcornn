@@ -1,3 +1,10 @@
+"""The base class every potential derives from, and the container for its output.
+
+A potential is popcornn's energy model: given a batch of configurations it
+returns their energies and, usually, the forces on them. See
+[adding your own potential][adding-your-own-potential] for a worked subclass.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -8,15 +15,25 @@ from torch import nn
 
 @dataclass
 class PotentialOutput:
-    """
-    Data class representing the output of a path computation.
+    """The energies and forces a potential returns for a batch of configurations.
 
-    Attributes:
-    -----------
-    energies : torch.Tensor
-        The potential energies of the path.
-    forces : torch.Tensor, optional
-        The forces along the path.
+    A field that the potential does not compute is None.
+
+    Attributes
+    ----------
+    energies : torch.Tensor or None
+        Total energy of each configuration, shape ``[N, 1]``, in eV for
+        atomistic potentials (unitless for the analytic two-dimensional
+        surfaces).
+    forces : torch.Tensor or None
+        Force on each coordinate, the negative gradient of ``energies``,
+        shape ``[N, D]``, in eV/Å for atomistic potentials.
+    energies_decomposed : torch.Tensor or None
+        The energy split into ``K`` terms (for example one term per atom
+        pair), shape ``[N, K]``. Their sum is ``energies``.
+    forces_decomposed : torch.Tensor or None
+        The force from each energy term, shape ``[N, K, D]``. Their sum over
+        the ``K`` terms is ``forces``. The ``geodesic`` integrand uses it.
     """
 
     energies: torch.Tensor = None
@@ -26,26 +43,36 @@ class PotentialOutput:
 
 
 class BasePotential(nn.Module):
-    """
-    Base class for potentials.
+    """Base class for potentials: maps a batch of configurations to energies and forces.
 
-    A potential takes batched positions and returns
-    ``PotentialOutput`` with energies and (usually) forces. Subclasses
-    implement ``forward``; this base class handles caching the
-    chemistry metadata pulled off ``images`` (atomic numbers, cell,
-    pbc, charge, spin, tags, fix-atoms mask) and provides
-    ``calculate_conservative_forces`` so energy-only models get
-    forces from autograd.
+    A subclass implements ``forward``, which takes positions of shape
+    ``[N, D]`` and returns a
+    [`PotentialOutput`][popcornn.potentials.base_potential.PotentialOutput].
+    This base class stores the system's metadata from the images (atomic
+    numbers, cell, periodic boundary conditions, tags, total charge and spin)
+    so that ``forward`` can use it, and it provides
+    ``calculate_conservative_forces`` so that a potential which only computes
+    an energy gets its forces from autograd (PyTorch's automatic
+    differentiation). Potentials are built by
+    [`get_potential`][popcornn.potentials.get_potential]; see
+    [adding your own potential][adding-your-own-potential] to write one.
     """
 
     def __init__(self, images, device, dtype) -> None:
-        """
+        """Store the system's metadata and put the module in evaluation mode.
+
         Parameters
         ----------
         images : Images
-            Source of chemistry metadata. Same instance the path uses.
+            The processed input structures, the same object the path is built
+            from. Atomic numbers, cell, periodic boundary conditions, tags,
+            charge and spin are copied from it; each is None when the images
+            were given as bare coordinates rather than ``ase.Atoms``.
         device : torch.device
+            Device on which the potential is evaluated.
         dtype : torch.dtype
+            Floating-point precision of the evaluation (``torch.float32`` or
+            ``torch.float64``).
         """
         super().__init__()
         self.atomic_numbers = (
@@ -62,17 +89,35 @@ class BasePotential(nn.Module):
         self.device = device
         self.dtype = dtype
 
-        # Put model in eval mode
+        # Evaluation mode turns off training-only behavior, such as dropout,
+        # in wrapped networks.
         self.eval()
 
     @staticmethod
     def calculate_conservative_forces(energies, position, create_graph=True):
-        """
-        Forces from autograd: ``F = -∂E/∂x``.
+        r"""Compute forces as the negative gradient of the energy, $F = -\partial E / \partial x$.
 
-        Use this when the energy is differentiable wrt positions and
-        you don't have an explicit force expression. ``create_graph``
-        keeps second-order derivatives available for the optimizer.
+        Use this in ``forward`` when the energy is a differentiable function of
+        the positions and there is no explicit force expression.
+
+        Parameters
+        ----------
+        energies : torch.Tensor
+            Energies of shape ``[N, 1]`` computed from ``position``.
+        position : torch.Tensor
+            The positions the energies were computed from, shape ``[N, D]``.
+            The energies must have been computed from this tensor with
+            autograd recording.
+        create_graph : bool, default True
+            Keep the graph of the gradient, so that the loss can later be
+            differentiated through the forces with respect to the path's
+            parameters. Popcornn's force-based losses need this.
+
+        Returns
+        -------
+        torch.Tensor
+            Forces of shape ``[N, D]``, in energy units per length unit (eV/Å
+            for atomistic potentials).
         """
         return -torch.autograd.grad(
             energies,
@@ -85,12 +130,31 @@ class BasePotential(nn.Module):
     def calculate_conservative_forces_decomposed(
         energies_decomposed, position, create_graph=True
     ):
-        """
-        Per-component forces for energy-decomposed potentials.
+        """Compute the force from each energy term separately.
 
-        For losses like ``geodesic`` that need a separate force vector
-        per energy component (rather than a single total force).
+        Integrands such as ``geodesic`` need one force vector per energy term
+        (for example per atom pair) instead of the total force.
+
+        Parameters
+        ----------
+        energies_decomposed : torch.Tensor
+            Energy terms of shape ``[N, K]`` computed from ``position``.
+        position : torch.Tensor
+            The positions the energies were computed from, shape ``[N, D]``.
+        create_graph : bool, default True
+            Keep the graph of the gradient, as in
+            ``calculate_conservative_forces``.
+
+        Returns
+        -------
+        torch.Tensor
+            Forces of shape ``[N, K, D]``; entry ``[n, k]`` is the negative
+            gradient of term ``k`` of configuration ``n``.
         """
+        # One backward pass per energy term k, vectorized with vmap. Row k of
+        # inp_vec is 1 at every entry of term k in the flattened [N * K]
+        # energies and 0 elsewhere, so each pass returns the [N, D] gradient
+        # of term k for all configurations at once.
         _forceterm_fxn = torch.vmap(
             lambda vec: (
                 -torch.autograd.grad(
@@ -104,23 +168,27 @@ class BasePotential(nn.Module):
         inp_vec = torch.eye(
             energies_decomposed.shape[1], device=energies_decomposed.device
         ).repeat(1, energies_decomposed.shape[0])
+        # vmap stacks the K results as [K, N, D]; reorder them to [N, K, D].
         return _forceterm_fxn(inp_vec).transpose(0, 1)
 
     def forward(self, positions: torch.Tensor) -> PotentialOutput:
-        """
-        Evaluate the potential. Subclasses must override.
+        """Evaluate the potential; every subclass overrides this.
 
         Parameters
         ----------
         positions : torch.Tensor
-            Shape ``[N, 3 * n_atoms]`` for atomistic systems,
-            ``[N, n_dim]`` for toy potentials.
+            Configurations of shape ``[N, D]``, in Å for atomistic systems
+            (``D = 3 * n_atoms``, atoms in the order of the images).
 
         Returns
         -------
         PotentialOutput
-            With ``energies`` populated. Force fields populated when
-            available; ``calculate_conservative_forces`` makes this
-            cheap.
+            ``energies`` of shape ``[N, 1]`` and, when the potential provides
+            them, ``forces`` of shape ``[N, D]`` and the decomposed fields.
+
+        Raises
+        ------
+        NotImplementedError
+            Always, in the base class.
         """
         raise NotImplementedError

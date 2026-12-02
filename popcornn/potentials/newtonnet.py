@@ -1,3 +1,5 @@
+"""Wrapper for the NewtonNet machine-learned interatomic potential."""
+
 from __future__ import annotations
 
 import torch
@@ -9,26 +11,60 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class NewtonNetPotential(BasePotential):
-    """
-    Wrapper around NewtonNet — equivariant Newtonian-message-passing
-    MLIP. Uses NewtonNet's ASE interface to load the checkpoint, then
-    rewires the radius-graph transform so popcornn can call it
-    directly with batched positions.
+    """A NewtonNet message-passing potential for molecules, loaded from a NewtonNet checkpoint.
+
+    NewtonNet is a Newtonian message-passing network (message passing: a
+    network that updates each atom's description from those of its
+    neighbors). This wrapper loads the model with NewtonNet's ASE
+    calculator, then calls the network directly on batched positions,
+    building the neighbor graph with the model's own cutoff. The forces are
+    the model's ``gradient_force`` output. The cell passed to the model is
+    zero, so periodic boundary conditions are not used; the wrapper applies
+    to molecules. It is selected with ``name: newtonnet`` and needs the
+    ``newtonnet`` package and images given as ``ase.Atoms``. Energies and
+    forces are in the units of the model's training data.
+
+    References
+    ----------
+    M. Haghighatlari, J. Li, X. Guan, O. Zhang, A. Das, C. J. Stein,
+    F. Heidar-Zadeh, M. Liu, M. Head-Gordon, L. Bertels, H. Hao, I. Leven and
+    T. Head-Gordon, 2022, "NewtonNet: a Newtonian message passing network for
+    deep learning of interatomic potentials and forces", *Digital Discovery*
+    1, 333-343, [doi:10.1039/D2DD00008C](https://doi.org/10.1039/D2DD00008C).
     """
 
     def __init__(self, model_path, **kwargs):
-        """
+        """Load the model and its neighbor-graph builder.
+
         Parameters
         ----------
         model_path : str
-            Path to a saved NewtonNet checkpoint.
+            Path to a NewtonNet checkpoint, as accepted by NewtonNet's
+            ``MLAseCalculator``.
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
         self.model = self.load_model(model_path)
+        # Neighbor-graph builder with the cutoff radius the model was built
+        # with.
         self.transform = RadiusGraph(self.model.embedding_layer.norm.r)
         self.n_eval = 0
 
     def forward(self, positions):
+        """Evaluate the energies and forces.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            Configurations of shape ``[N, D]`` in Å, ``D = 3 * n_atoms``.
+
+        Returns
+        -------
+        PotentialOutput
+            ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``.
+        """
         data = self.data_formatter(positions)
         pred = self.model(data.z, data.disp, data.edge_index, data.batch)
         self.n_eval += 1
@@ -40,6 +76,13 @@ class NewtonNetPotential(BasePotential):
         return PotentialOutput(energies=energies, forces=forces)
 
     def load_model(self, model_path):
+        """Load the first model of a NewtonNet ASE calculator and prepare it for popcornn.
+
+        The model is put in evaluation mode, converted to ``self.dtype`` and
+        frozen, and its force output layer is set to keep a differentiable
+        graph (``create_graph = True``), so that a loss can be differentiated
+        through the forces.
+        """
         calc = MLAseCalculator(
             model_path, properties=["energy", "forces"], device=self.device
         )
@@ -53,6 +96,10 @@ class NewtonNetPotential(BasePotential):
         return model
 
     def data_formatter(self, pos):
+        """Turn ``[N, D]`` positions into a batched graph with NewtonNet's neighbor list.
+
+        The cell of every structure is zero, so no periodic images are used.
+        """
         n_atoms = self.n_atoms
         n_data = pos.numel() // (n_atoms * 3)
         z = self.atomic_numbers.repeat(n_data)

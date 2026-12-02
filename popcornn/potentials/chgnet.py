@@ -1,3 +1,5 @@
+"""An unfinished wrapper for the CHGNet machine-learned interatomic potential."""
+
 from __future__ import annotations
 
 import torch
@@ -9,16 +11,40 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class CHGNetPotential(BasePotential):
-    """
-    Stub wrapper for the CHGNet MLIP. Not wired up yet — the
-    constructor raises ``NotImplementedError``. Kept so the
-    ``get_potential`` registry stays stable while the integration is
-    finished.
+    """Placeholder for a CHGNet wrapper; constructing it raises ``NotImplementedError``.
+
+    CHGNet is a universal machine-learned interatomic potential for crystals
+    and molecules. This class is not finished and is not registered in
+    [`get_potential`][popcornn.potentials.get_potential], so ``name: chgnet``
+    is rejected there with ``ValueError``.
+
+    References
+    ----------
+    B. Deng, P. Zhong, K. Jun, J. Riebesell, K. Han, C. J. Bartel and
+    G. Ceder, 2023, "CHGNet as a pretrained universal neural network
+    potential for charge-informed atomistic modelling", *Nature Machine
+    Intelligence* 5, 1031-1041,
+    [doi:10.1038/s42256-023-00716-3](https://doi.org/10.1038/s42256-023-00716-3).
     """
 
     def __init__(self, model_path, **kwargs):
-        """Raises ``NotImplementedError`` until CHGNet support lands."""
+        """Raise ``NotImplementedError``; CHGNet support is not finished.
+
+        Parameters
+        ----------
+        model_path : str
+            Path to a model checkpoint (unused).
+        **kwargs
+            ``images``, ``device`` and ``dtype`` (unused).
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError("CHGNetPotential is not implemented yet.")
+        # The code below is unreachable; it is a draft adapted from the MACE
+        # wrapper.
         super().__init__(**kwargs)
         self.model = self.load_model(model_path)
         self.n_eval = 0
@@ -27,6 +53,7 @@ class CHGNetPotential(BasePotential):
         ].double()
 
     def forward(self, positions):
+        """Draft evaluation that returns energies only; unreachable while the constructor raises."""
         data = self.data_formatter(positions)
         pred = self.model(data.to_dict(), compute_force=False)
         self.n_eval += 1
@@ -37,6 +64,7 @@ class CHGNetPotential(BasePotential):
         # return PotentialOutput(energies=energies, forces=forces)
 
     def load_model(self, model_path):
+        """Draft model loader; it would fail because no model class is imported yet."""
         # DEBUG: mace_off is not yet imported, import it and fix the line below
         model = None  # mace_off(device=self.device).models[0]
         state_dict = torch.load(model_path, map_location=self.device)
@@ -46,6 +74,7 @@ class CHGNetPotential(BasePotential):
         return model
 
     def data_formatter(self, pos):
+        """Draft conversion of ``[N, D]`` positions into a batched graph, copied from the MACE wrapper."""
         n_atoms = self.n_atoms
         n_data = pos.numel() // (n_atoms * 3)
 

@@ -1,3 +1,5 @@
+"""An experimental path whose learned correction is built from normalized Gaussian bumps along the path."""
+
 from __future__ import annotations
 
 import math
@@ -10,71 +12,41 @@ from .linear import LinearPath
 
 
 class SoftOneHotPath(BasePath):
-    """
-    Path whose learned correction has a normalized Gaussian-RBF basis,
-    parameterized directly by per-unit centers ``c`` and a shared
-    bandwidth ``τ``.
+    r"""An experimental path whose correction is a weighted sum of normalized Gaussian bumps with trainable centers and width.
 
-    The configuration at time ``t`` is
+    The configuration at path parameter ``t`` is
 
-    .. math::
-        x(t) = x_\\text{base}(t) + (1 - t)\\, t \\cdot W_\\text{out}\\, h(2t - 1)
+    $$x(t) = x_\text{base}(t) + (1 - t)\, t \cdot
+    \big[W_\text{out}\, h(z) + b_\text{out}\big], \qquad z = 2t - 1,$$
 
-    where the basis is
+    with the bumps
 
-    .. math::
-        h_i(z) = \\frac{\\exp(-(z - c_i)^2 / \\tau)}
-                       {\\sum_j \\exp(-(z - c_j)^2 / \\tau)}
+    $$h_i(z) = \frac{\exp\!\big(-(z - c_i)^2 / \tau\big)}
+    {\sum_{j=1}^{n} \exp\!\big(-(z - c_j)^2 / \tau\big)},
+    \qquad i = 1, \dots, n.$$
 
-    on the rescaled time ``z = 2t - 1 \\in [-1, 1]``.
+    The $n$ centers $c_i$ and the shared width parameter $\tau$ are
+    trainable, as are the output layer's weights $W_\text{out}$ and biases
+    $b_\text{out}$. The bumps are normalized so that they sum to 1 at every
+    ``t``. Because the logit of every bump is a downward parabola in $z$, a
+    bump can only move or change width; it cannot turn into a step or a
+    bowl. The endpoints are fixed as in
+    [`MLPpath`][popcornn.paths.mlp.MLPpath], and coordinates of fixed atoms
+    follow the base path.
 
-    Why this parameterization (rather than ``Linear(2, n)`` over ``[z, z²]``)
-    --------------------------------------------------------------------
-    The Gaussian-RBF family has exactly ``n + 1`` geometric degrees of
-    freedom (``n`` centers + 1 shared bandwidth). The previous
-    ``Linear(2, n)`` formulation exposed ``3n`` trainable scalars,
-    over-parameterizing the family by ``2n - 1`` null directions and —
-    worse — letting each unit's ``z²`` coefficient drift independently.
-    Two failure modes followed: ``z²`` weights drift to zero (the unit's
-    logit becomes linear in ``z``, so the unit wins on a half-line
-    rather than a localized interval), or flip sign (the bump becomes
-    a bowl: the unit wins at the extremes ``z = ±1`` instead of near
-    ``c_i``). Both reorganize the basis discontinuously and produce the
-    classic "loss good early, oscillates later" instability.
+    At initialization the centers are evenly spaced, $c_i$ from -1 to 1 with
+    spacing $d = 2/(n - 1)$, and $\tau$ is set so that each Gaussian's
+    standard deviation $\sqrt{\tau/2}$ is $k\,d$. The width is stored as
+    ``log_tau``, the logarithm of $\tau$, so that it stays positive during
+    training.
 
-    Hard-coding ``-(z - c)² / τ`` removes both modes: there is no
-    ``z²`` coefficient to drift, and every parameter moves a meaningful
-    geometric DOF.
-
-    Init: centers ``c_i = linspace(-1, 1, n)``, bandwidth set so the
-    effective Gaussian width is
-
-    .. math::
-        \\sigma_\\text{eff} = \\sqrt{\\tau / 2} = k\\, d,
-        \\quad d = 2 / (n - 1).
-
-    ``k`` is the number of center-spacings within one ``σ_eff``;
-    ``k = 1`` gives the partition-of-unity setting (adjacent bumps
-    meet at half-height). Bandwidth is stored as ``log_tau`` so it
-    stays strictly positive under unconstrained gradient updates.
-
-    Parameters
-    ----------
-    n : int, default=128
-        Number of basis neurons / bump centers.
-    k : float, default=1.0
-        Initial effective width: ``σ_eff / d``. ``k`` ↗ ⇒ broader
-        bumps, more overlap. Only sets init; the bandwidth trains.
-    base : BasePath, optional
-        Base path the soft-one-hot correction adds onto. Defaults to
-        ``LinearPath``.
+    It is selected with ``name: soft_one_hot``; use ``mlp`` unless you are
+    comparing representations.
 
     Notes
     -----
-    To lock the basis geometry and only train the head, after
-    construction set
-
-    .. code-block:: python
+    To train only the output layer and keep the bumps fixed, run this after
+    construction::
 
         path.c.requires_grad_(False)
         path.log_tau.requires_grad_(False)
@@ -87,11 +59,31 @@ class SoftOneHotPath(BasePath):
         base: BasePath = None,
         **kwargs,
     ):
+        r"""Build the bumps and the output layer.
+
+        Parameters
+        ----------
+        n : int, default 128
+            Number of bumps. Must be at least 2.
+        k : float, default 1.0
+            Initial standard deviation of each Gaussian in units of the
+            spacing between centers. Larger values give broader, more
+            overlapping bumps. It sets only the initial value; the width is
+            trained.
+        base : BasePath or None, default None
+            The path the correction is added to. If None, the straight line,
+            [`LinearPath`][popcornn.paths.linear.LinearPath].
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePath`][popcornn.paths.base_path.BasePath] (and to the
+            default base path).
+        """
         super().__init__(**kwargs)
         self.n = int(n)
         self.k = float(k)
 
         D = self.final_position.shape[-1]
+        # Center spacing d, and tau such that sqrt(tau / 2) = k * d.
         d = 2.0 / (self.n - 1)
         tau_init = 2.0 * (self.k * d) ** 2
 
@@ -105,30 +97,31 @@ class SoftOneHotPath(BasePath):
         self.base = base if base is not None else LinearPath(**kwargs)
 
     def get_positions(self, time):
-        """
-        Evaluate the path at ``time``.
+        """Compute the configuration at each value of the path parameter.
 
         Parameters
         ----------
         time : torch.Tensor
-            Times in [0, 1]; shape ``[N, 1]``.
+            Values of the path parameter ``t`` in ``[0, 1]``, shape
+            ``[N, 1]``.
 
         Returns
         -------
         torch.Tensor
-            Positions of shape ``[N, D]``.
+            Configurations of shape ``[N, D]``.
         """
-        # (1 - time) * time pins both endpoints — at t=0 and t=1 the
-        # learned correction vanishes so the path matches reactant /
-        # product exactly regardless of basis/head weights.
-        # Input is rescaled to z = 2t - 1 ∈ [-1, 1] so the Gaussian
-        # centers c_i = linspace(-1, 1, n) span the time domain exactly.
+        # The factor (1 - time) * time is zero at t = 0 and t = 1, so the
+        # learned correction vanishes there and the path matches the reactant
+        # and product exactly, whatever the weights.
+        # The input is rescaled to z = 2t - 1 in [-1, 1], the range the
+        # initial centers c_i = linspace(-1, 1, n) span.
         z = 2 * time - 1  # [N, 1] in [-1, 1]
         tau = self.log_tau.exp()
         # Broadcast subtraction: z [N, 1] - c [n] -> [N, n].
         logits = -((z - self.c) ** 2) / tau  # [N, n]
         h = torch.softmax(logits, dim=-1)  # [N, n]
         mlp_out = self.out(h) * (1 - time) * time  # [N, D]
+        # Fixed atoms get no correction and follow the base path.
         if self.fix_positions is not None:
             mlp_out[:, self.fix_positions] = 0.0
         base_out = self.base.get_positions(time)

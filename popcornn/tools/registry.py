@@ -1,9 +1,10 @@
 """The shared part of popcornn's three registration functions.
 
-``register_integrand`` (path integrands), ``register_scheduler`` (schedulers)
-and ``register_integration_envelope`` (integration envelopes) each make a
-user-defined class or function usable by name in a config. They differ only in what they
-accept; ``register`` does the rest.
+``register_integrand`` (integrands), ``register_scheduler`` (schedulers) and
+``register_integration_envelope`` (integration envelopes) each make a
+user-defined class or function usable by name in a config. They differ only
+in what they accept; ``register`` does the rest. Users call those three
+functions, not ``register``.
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ def register(
     logger: logging.Logger,
     fold_case: bool = False,
 ) -> None:
-    """Add ``value`` to ``registry`` under ``name``.
+    """Check ``name`` and ``value``, then add ``value`` to ``registry`` under ``name``.
+
+    Replacing a name that a user registered earlier logs a warning.
 
     Parameters
     ----------
@@ -38,20 +41,23 @@ def register(
     name : str
         The name to register.
     value : type or callable
-        What to register; it has a ``__name__``.
+        What to register; it must have a ``__name__``, which the warning
+        on replacement shows.
     valid : bool
         Whether ``value`` is of the kind the caller accepts.
     expected : str
         What ``value`` must be, for the error when it is not, for example
         ``"integrand_class must be a subclass of PathIntegrand"``.
     caller : str
-        The public function's name, which starts every message.
+        The name of the calling registration function, which starts every
+        message.
     kind : str
         What the registry holds, for example ``"integrand"``.
     logger : logging.Logger
         The caller's logger, for the warning on replacing a user name.
     fold_case : bool, default False
-        Store and look up the name in lower case (schedulers).
+        Store and look up the name in lower case, as for schedulers, whose
+        names are matched case-insensitively.
 
     Raises
     ------

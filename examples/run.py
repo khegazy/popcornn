@@ -1,3 +1,15 @@
+"""Run popcornn from a YAML configuration file and save the result.
+
+Usage: ``python run.py --config configs/muller_brown.yaml``. The file's
+``initialization_params`` are passed to ``Popcornn`` and its
+``optimization_params`` (a list, one entry per stage) to
+``Popcornn.optimize_path``. For atomic systems the optimized path is written
+to ``popcornn_path.xyz`` and the transition state, if one was found, to
+``popcornn_ts.xyz``. For two-dimensional analytic potentials the path is
+drawn on the potential's contours and saved to ``popcornn_path.pdf``. Files
+are written to the current directory.
+"""
+
 from __future__ import annotations
 
 import warnings
@@ -68,7 +80,7 @@ if __name__ == "__main__":
         )
         levels = np.arange(
             energies.min(), energies.max(), (ts_energy - energies.min()) / 5
-        )  # five contours below the TS
+        )  # spaced so that five levels lie below the TS energy
         plt.contour(
             x,
             y,
@@ -78,7 +90,8 @@ if __name__ == "__main__":
             vmax=2 * ts_energy - energies.min(),
             linestyles="solid",
             linewidths=1,
-        )  # white at the TS energy (without a TS, the path's highest energy)
+        )  # vmax centers the colormap, whose middle is white, on the TS energy
+        # (without a TS, on the path's highest energy)
         plt.plot(path[:, 0], path[:, 1], color="k", linewidth=2)
         if ts_image is not None:
             ts = np.array(ts_image["ts_positions"])

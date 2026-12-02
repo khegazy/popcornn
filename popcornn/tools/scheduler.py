@@ -1,6 +1,6 @@
-"""Schedulers: values that change once per optimizer step.
+"""Schedulers: rules that change a value once per optimizer step.
 
-One mechanism schedules every value popcornn changes during a stage:
+One mechanism schedules every value popcornn can change during a stage:
 
 - the learning rate of the stage's optimizer (``optimizer_params.lr_scheduler``);
 - the weight (scale) of each integrand in the path integral, the TS loss and
@@ -11,8 +11,8 @@ A scheduler is any class of ``torch.optim.lr_scheduler`` except
 ``ReduceLROnPlateau``, which steps on a measured loss rather than once per
 step, plus popcornn's ``Anneal`` and any class a user adds with
 ``register_scheduler``. A loss weight is held as the learning rate of a
-stand-in optimizer with no parameters (``ScheduledValue``), so the same
-classes drive it as drive a learning rate.
+stand-in optimizer with no parameters (``ScheduledValue``), so that the same
+classes drive it as drive a learning rate. See [Schedulers][schedulers].
 """
 
 from __future__ import annotations
@@ -30,48 +30,53 @@ logger = logging.getLogger(__name__)
 
 
 class Anneal(lr_scheduler.LRScheduler):
-    r"""From the starting value to ``end_value`` over ``total_iters`` steps, then held.
+    r"""Go from the starting value to ``end_value`` over ``total_iters`` steps, then hold it.
 
-    At step :math:`k` the value is
+    At step $k$ the value is
 
-    .. math::
-        v_k = v_0 + (v_\mathrm{end} - v_0)\, f\!\left(\min(k, K)/K\right),
-        \qquad f(x) = x \ \text{(linear)} \ \text{or} \
-        \tfrac{1}{2}\left(1 - \cos \pi x\right) \ \text{(cosine)},
+    $$v_k = v_0 + (v_\mathrm{end} - v_0)\, f\!\left(\min(k, K)/K\right),
+    \qquad f(x) = x \ \text{(linear)} \ \text{or} \
+    \tfrac{1}{2}\left(1 - \cos \pi x\right) \ \text{(cosine)},$$
 
-    with :math:`v_0` the value it starts from (the configured scale, or the
-    optimizer's learning rate) and :math:`K` = ``total_iters``.
+    with $v_0$ the value it starts from (the configured scale, or the
+    optimizer's learning rate) and $K$ = ``total_iters``. Its name in a
+    scheduler dict is ``"anneal"``, for example ``{"name": "anneal",
+    "end_value": 0.0, "total_iters": 100}``.
 
     It fills two gaps in ``torch.optim.lr_scheduler``: ``LinearLR`` only
     scales by factors in (0, 1], so it cannot ramp a weight up from 0, and
     ``CosineAnnealingLR`` rises again after ``T_max`` instead of holding.
 
-    It sets the value from this closed form, not from the value of the
-    previous step, so inside ``SequentialLR`` it starts again from
-    :math:`v_0` at its milestone, and ``build_scheduler`` keeps it out of
+    It sets the value from this formula, not from the value of the
+    previous step, so inside ``SequentialLR`` it starts again from $v_0$ at
+    its milestone, and ``build_scheduler`` keeps it out of
     ``ChainedScheduler``, where it would undo the other schedulers.
-
-    Parameters
-    ----------
-    optimizer : torch.optim.Optimizer
-        The optimizer whose learning rate this schedules.
-    end_value : float
-        The value from step ``total_iters`` on. Any finite number.
-    total_iters : int
-        Number of steps to reach ``end_value``; at least 1.
-    shape : {"linear", "cosine"}, default "linear"
-        The interpolation :math:`f`.
-
-    Raises
-    ------
-    ValueError
-        If ``end_value`` is not finite, ``total_iters`` is not an integer
-        >= 1, or ``shape`` is not one of the two shapes.
     """
 
+    # The interpolations f that shape may name.
     SHAPES = ("linear", "cosine")
 
     def __init__(self, optimizer, end_value, total_iters, shape="linear"):
+        r"""Check the settings and attach the scheduler to ``optimizer``.
+
+        Parameters
+        ----------
+        optimizer : torch.optim.Optimizer
+            The optimizer whose learning rate this schedules (for a loss
+            weight, the stand-in optimizer of a ``ScheduledValue``).
+        end_value : float
+            The value from step ``total_iters`` on. Any finite number.
+        total_iters : int
+            The number of steps to reach ``end_value``; at least 1.
+        shape : {"linear", "cosine"}, default "linear"
+            The interpolation $f$.
+
+        Raises
+        ------
+        ValueError
+            If ``end_value`` is not finite, ``total_iters`` is not an
+            integer >= 1, or ``shape`` is not one of the two shapes.
+        """
         if isinstance(end_value, bool) or not (
             isinstance(end_value, int | float) and math.isfinite(end_value)
         ):
@@ -94,13 +99,15 @@ class Anneal(lr_scheduler.LRScheduler):
         super().__init__(optimizer)
 
     def get_lr(self):
+        """Return the value of each parameter group at the current step, ``self.last_epoch``."""
         x = min(self.last_epoch, self.total_iters) / self.total_iters
         f = x if self.shape == "linear" else (1 - math.cos(math.pi * x)) / 2
         return [base + (self.end_value - base) * f for base in self.base_lrs]
 
 
-# Every scheduler by its lower-case name: popcornn's Anneal, torch's classes,
-# and those added with register_scheduler.
+# Every scheduler by its lower-case name: popcornn's Anneal, torch's classes
+# (all subclasses of LRScheduler but ReduceLROnPlateau), and those added with
+# register_scheduler.
 SCHEDULERS = {"anneal": Anneal} | {
     name.lower(): cls
     for name, cls in vars(lr_scheduler).items()
@@ -120,10 +127,13 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
     whose constructor takes the optimizer as ``optimizer``, followed by its
     own arguments (the other keys of the scheduler dict). Its ``get_lr()``
     returns one value per parameter group, usually from ``self.last_epoch``
-    (the step) and ``self.base_lrs`` (the configured values); see the docs
-    page "Advanced", section "Custom schedulers". Call it before
+    (the step, from 0) and ``self.base_lrs`` (the configured values); see
+    [Custom schedulers][custom-schedulers]. Call it before
     ``Popcornn.optimize_path``. Registering a user name again replaces the
-    earlier class and logs a warning, so rerunning a notebook cell works.
+    earlier class and logs a warning, so that rerunning a notebook cell
+    works. popcornn cannot tell when a registered scheduler stops changing,
+    so a stage that schedules a loss weight with it and sets ``threshold``
+    must also set ``start_threshold_after``.
 
     Parameters
     ----------
@@ -140,6 +150,30 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
         subclass.
     ValueError
         If ``name`` is a built-in scheduler's name.
+
+    Examples
+    --------
+    A scheduler that closes a fixed fraction ``rate`` of the gap to
+    ``target`` at every step, used on a weight that starts at 1:
+
+    >>> from torch.optim.lr_scheduler import LRScheduler
+    >>> from popcornn.tools import register_scheduler
+    >>> from popcornn.tools.scheduler import ScheduledValue
+    >>> class ExponentialRamp(LRScheduler):
+    ...     def __init__(self, optimizer, target, rate):
+    ...         self.target, self.rate = target, rate
+    ...         super().__init__(optimizer)
+    ...     def get_lr(self):
+    ...         remaining = (1 - self.rate) ** self.last_epoch
+    ...         return [self.target + (base - self.target) * remaining for base in self.base_lrs]
+    >>> register_scheduler("exponential_ramp", ExponentialRamp)
+    >>> weight = ScheduledValue(1.0, {"name": "exponential_ramp", "target": 0.0, "rate": 0.5})
+    >>> values = []
+    >>> for _ in range(3):
+    ...     values.append(weight.value)
+    ...     weight.step()
+    >>> values
+    [1.0, 0.5, 0.25]
     """
     register(
         SCHEDULERS,
@@ -160,7 +194,7 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
 
 
 def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
-    """Build a scheduler of ``optimizer`` from its settings.
+    """Build a scheduler of ``optimizer`` from its settings dict.
 
     Parameters
     ----------
@@ -174,6 +208,11 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
         ``schedulers`` as a list of such dicts, built on the same optimizer.
         ``settings`` itself is not changed, so one config can build several
         schedulers.
+
+    Returns
+    -------
+    torch.optim.lr_scheduler.LRScheduler
+        The scheduler, attached to ``optimizer``.
 
     Raises
     ------
@@ -210,12 +249,12 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
         ]
         # Two combinations torch builds but cannot run as meant. SequentialLR
         # restarts each later scheduler with step(0), which SequentialLR and
-        # ChainedScheduler do not take: TypeError at the milestone, mid-stage.
-        # ChainedScheduler composes schedulers that each change the value of
-        # the previous step. These five set the value from their own closed
-        # form, ignoring the value of the previous step, so they undo the
-        # others (and onecyclelr raises once the others outlast its
-        # total_steps).
+        # ChainedScheduler do not accept: a TypeError at the milestone, in the
+        # middle of a stage. ChainedScheduler composes schedulers that each
+        # change the value of the previous step. The five classes below set
+        # the value from their own formula, ignoring the value of the previous
+        # step, so they undo the others (and onecyclelr raises once the others
+        # outlast its total_steps).
         for position, inner in enumerate(arguments["schedulers"]):
             if (
                 name == "sequentiallr"
@@ -246,11 +285,11 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
 
 
 def finish_step(settings) -> int | None:
-    """The step from which a scheduler's value never changes again.
+    """Return the step from which a scheduler's value never changes again.
 
     It is the first such step, except for settings that change nothing over
     some steps (for example ``constantlr`` with ``factor: 1.0`` last in a
-    ``sequentiallr``), where it can be later: never too early.
+    ``sequentiallr``), where it can be later; it is never too early.
 
     Read from the settings ``build_scheduler`` built the scheduler from:
 
@@ -276,8 +315,8 @@ def finish_step(settings) -> int | None:
     Returns
     -------
     int or None
-        The step, or None when there is none or popcornn cannot tell; a
-        ``finish_step`` of None, or within it, means the value has not settled.
+        The step, or None when there is none or popcornn cannot tell. Before
+        this step, or always when it is None, the value has not settled.
     """
     cls = SCHEDULERS[settings["name"].lower()]
 
@@ -317,35 +356,46 @@ class ScheduledValue:
     """A number that a scheduler may change once per optimizer step.
 
     The number is the learning rate of a stand-in optimizer that holds no
-    parameters, so that any scheduler ``build_scheduler`` builds can drive it.
-
-    Parameters
-    ----------
-    value : float
-        The starting value, for example a configured scale.
-    scheduler : dict, optional
-        Settings of ``build_scheduler``. ``None`` keeps the value constant.
+    parameters, so that any scheduler ``build_scheduler`` builds can drive
+    it. Every loss weight and integration-envelope parameter is one;
+    ``PathOptimizer`` calls ``step`` once per optimizer step.
 
     Attributes
     ----------
     finish_step : int or None
-        The first step from which the value never changes again (see
-        ``finish_step``): 0 for a constant value, None when the scheduler has
-        none or popcornn cannot tell.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is not a finite number, or ``build_scheduler`` rejects
-        ``scheduler``.
+        The step from which the value never changes again (see the function
+        ``finish_step``): 0 for a constant value, None when the scheduler
+        has none or popcornn cannot tell.
+    scheduler : torch.optim.lr_scheduler.LRScheduler or None
+        The scheduler, or None for a constant value.
     """
 
     def __init__(self, value, scheduler=None):
+        """Store the starting value and build its scheduler.
+
+        Parameters
+        ----------
+        value : float
+            The starting value, for example a configured scale. It may be
+            negative.
+        scheduler : dict, optional
+            The scheduler's settings (see ``build_scheduler``). None keeps
+            the value constant.
+
+        Raises
+        ------
+        ValueError
+            If ``value`` is not a finite number, or ``build_scheduler``
+            rejects ``scheduler``.
+        TypeError
+            If ``value`` is not a number, or ``build_scheduler`` rejects
+            ``scheduler``.
+        """
         value = float(value)
         if not math.isfinite(value):
             raise ValueError(f"A scheduled value must be finite; got {value!r}.")
-        # SGD rejects a negative learning rate, but a scale may be negative:
-        # set the value after construction.
+        # SGD rejects a negative learning rate, but a scale may be negative,
+        # so the value is set after construction.
         self._optimizer = SGD([torch.zeros(0, requires_grad=True)], lr=0.0)
         self._optimizer.param_groups[0]["lr"] = value
         self.scheduler = (
@@ -360,10 +410,12 @@ class ScheduledValue:
         return self._optimizer.param_groups[0]["lr"]
 
     def step(self):
-        """Advance the scheduler by one step; nothing once the value has
-        reached its ``finish_step``, after which it never changes (so
-        ``onecyclelr``, which raises if stepped past ``total_steps``, holds
-        its last value)."""
+        """Advance the scheduler by one step.
+
+        Does nothing once ``finish_step`` steps have been taken, since the
+        value no longer changes; so ``onecyclelr``, which raises if stepped
+        past ``total_steps``, holds its last value.
+        """
         if self.finish_step is not None and self._steps >= self.finish_step:
             return
         self._steps += 1

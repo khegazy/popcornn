@@ -1,3 +1,5 @@
+"""The optimizer of one stage, ``PathOptimizer``, and the losses of one step."""
+
 from __future__ import annotations
 
 import logging
@@ -14,30 +16,35 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class StepLosses:
-    """Losses of one ``PathOptimizer.optimization_step``.
+    r"""The losses of one optimizer step, and the norms of their gradients.
 
-    Adam steps on the gradient of ``total``, but only ``path_grad_norm`` decides
-    convergence.
+    ``PathOptimizer.optimization_step`` returns one. The optimizer steps on
+    the sum of the gradients of all the losses that are on, but only
+    ``path_grad_norm`` decides convergence. All tensors are detached.
 
-    Attributes
+    Parameters
     ----------
     path : torch.Tensor or None
-        The path integral of the loss, ``∫L dt``, a detached 0-d tensor. None
-        unless the integrator's ``track_loss`` is on.
+        The path integral $\int_0^1 L\,dt$ (the loss), a 0-d tensor in the
+        units of the integrands, since ``t`` is unitless. None unless the
+        integrator's ``track_loss`` is on.
     path_grad_norm : torch.Tensor
-        The norm, taken with the integrator's ``norm``, of the path integral's
-        gradient: the convergence signal.
-    ts_time_loss : TSLossResult or None
-        The TS loss ``L_TS = sum_j w_j l_j(x(t_TS))`` and the norm of its
-        gradient (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note
-        B.5, Eq. B47). None when no TS loss is set, when all its weights are
-        0, or when the path has no TS.
-    ts_region_loss : TSLossResult or None
-        The TS region loss ``L_TSR``, the integral of the weighted integrands
-        over the window ``[t_i, t_f]`` around the TS (Eq. B48 of the same
-        paper), the norm of its gradient, and the window's bounds. None in
-        the same cases as ``ts_time_loss``; its ``value`` is also None unless
-        ``track_loss`` is on.
+        The norm of the path integral's gradient with respect to the path's
+        parameters, a 0-d tensor, taken with the integrator's ``norm``. This
+        is the number the convergence check compares with ``threshold``.
+    ts_time_loss : TSLossResult or None, optional
+        The TS loss $L_\mathrm{TS} = \sum_j w_j\, \ell_j(x(t_\mathrm{TS}))$
+        and the norm of its gradient (Hegazy et al., 2026,
+        [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
+        Note B.5, Eq. B47, which has a single $\ell$). None when no TS loss
+        is set, when all its weights are 0 at this step, or when the path
+        has no TS.
+    ts_region_loss : TSLossResult or None, optional
+        The TS region loss $L_\mathrm{TSR}$, the weighted integrands
+        integrated over a window $[t_i, t_f]$ around the TS (Eq. B48 of the
+        same paper), the norm of its gradient, and the window's bounds. None
+        in the same cases as ``ts_time_loss``; its ``value`` is also None
+        unless ``track_loss`` is on.
     """
 
     path: torch.Tensor | None
@@ -47,11 +54,15 @@ class StepLosses:
 
     @property
     def total(self) -> torch.Tensor | None:
-        """The sum of the losses that are on, which Adam steps on; None when
-        ``path`` is None (``track_loss`` off)."""
+        """The sum of the losses that are on, whose gradient the optimizer steps on.
+
+        None when ``path`` is None (``track_loss`` off). A TS region loss
+        whose ``value`` is None is left out.
+        """
         if self.path is None:
             return None
-        # Left to right: ((path + ts_time_loss) + ts_region_loss).
+        # Summed left to right, ((path + ts_time_loss) + ts_region_loss), so
+        # that the rounding is the same on every step.
         others = (
             result.value
             for result in (self.ts_time_loss, self.ts_region_loss)
@@ -60,8 +71,12 @@ class StepLosses:
         return sum(others, self.path)
 
     def metrics(self) -> dict[str, float | None]:
-        """The losses as Python floats, under their names in the progress
-        table and the metrics file; None for a loss, or a value, that is None."""
+        """Return the losses as Python floats, keyed by their names in the metrics file.
+
+        The keys are ``loss``, ``grad_norm``, ``ts_loss``, ``ts_grad_norm``,
+        ``tsr_loss``, ``tsr_grad_norm``, ``tsr_t_i`` and ``tsr_t_f``. A loss,
+        or a value, that is None gives None.
+        """
         return {
             "loss": None if self.path is None else self.path.item(),
             "grad_norm": self.path_grad_norm.item(),
@@ -97,15 +112,22 @@ class StepLosses:
 
 
 class PathOptimizer:
-    """
-    Single-stage path optimizer.
+    """Take the optimizer steps of one stage on the path's parameters.
 
-    Owns the underlying ``torch.optim`` optimizer, the (optional) LR
-    scheduler, the convergence-trigger state, and the optional
-    transition-state (TS) losses (see ``popcornn.optimization.ts_losses``).
-    It steps every scheduled value of the stage (see
-    ``popcornn.tools.scheduler``) once per optimizer step. One instance per
-    ``Popcornn._optimize`` stage, so every schedule restarts with each stage.
+    It holds the ``torch.optim`` optimizer (for example Adam), the optional
+    learning-rate scheduler, the convergence check and the optional
+    transition-state (TS) losses (see
+    [Transition-state losses][transition-state-losses]). Each call of
+    ``optimization_step`` integrates the path, adds the gradients of the TS
+    losses, takes one optimizer step and advances every scheduled value of
+    the stage by one step (see [Schedulers][schedulers]). ``Popcornn``
+    builds one per stage, so every schedule restarts with each stage. Its
+    settings are the stage's ``optimizer_params`` (see
+    [`optimizer_params`][optimizer_params]).
+
+    After each step, ``converged`` tells whether the convergence check has
+    fired, and ``ts_loss_skips`` counts the steps on which the TS losses
+    were skipped because the path had no TS.
     """
 
     def __init__(
@@ -121,67 +143,83 @@ class PathOptimizer:
         ts_time_loss=None,
         ts_region_loss=None,
     ):
-        """
+        """Build the stage's optimizer, schedules and TS losses.
+
         Parameters
         ----------
         path : BasePath
             The path whose parameters this optimizer steps.
         integrator : PathIntegrator
-            The stage's integrator: every step integrates the path with it,
-            and the TS region loss builds its own integrator from its
-            settings.
+            The stage's integrator. Every step integrates the path with it,
+            the TS region loss builds its own integrator from its settings,
+            and its terms' scales and integration envelope are scheduled
+            here.
         optimizer : dict
-            ``{"name": <torch.optim class>, ...kwargs}``. Required.
-        track_ts : bool, default=False
-            Run ``path.ts_search`` every step on the integrator's samples
-            (the integrator must be built with ``track_ts=True`` too).
-            Required by the TS losses.
+            The optimizer, required: ``{"name": <torch.optim class>,
+            <argument>: <value>, ...}``, for example ``{"name": "adam",
+            "lr": 5e-3}``. The name is matched case-insensitively against
+            the classes of ``torch.optim``; the other keys are passed to the
+            class. The learning rate is the size of each step in the path's
+            parameters.
+        track_ts : bool, default False
+            Run the TS search (``path.ts_search``) at every step on the
+            integrator's samples. The integrator must be built with
+            ``track_ts=True`` too. Required by the TS losses.
         lr_scheduler : dict, optional
-            ``{"name": <scheduler class>, ...kwargs}``: settings of
-            ``popcornn.tools.scheduler.build_scheduler``, for example
-            ``{"name": "cosineannealinglr", "T_max": 1000}``.
+            A scheduler of the learning rate (a rule that changes it once
+            per step), for example ``{"name": "cosineannealinglr",
+            "T_max": 1000}``; see [Schedulers][schedulers]. None keeps the
+            learning rate constant.
         threshold : float, optional
-            Convergence trigger on the path integral's gradient norm
-            (``grad_norm``, with the integrator's ``norm``): the stage stops
-            once the norm is below ``threshold`` for ``patience`` consecutive
-            iterations, counted from iteration ``start_threshold_after``. The
-            TS losses are optimized but never enter this check. ``None``
-            disables it.
-        patience : int, default=1
-            Number of consecutive iterations the trigger must hold.
+            The convergence threshold on ``grad_norm``, the norm of the path
+            integral's gradient (taken with the integrator's ``norm``): the
+            stage ends once that norm is below ``threshold`` on ``patience``
+            consecutive steps, counted from step ``start_threshold_after``.
+            The TS losses never enter this check. None turns the check off.
+            See [Convergence][convergence].
+        patience : int, default 1
+            The number of consecutive steps the norm must stay below
+            ``threshold``.
         start_threshold_after : int, optional
-            The iteration (counting from 0) from which the ``threshold`` check
-            runs; earlier iterations never count toward convergence. ``None``
-            (default) starts it once every scheduled loss weight and
-            integration-envelope parameter has stopped changing: the latest
-            ``finish_step`` of ``scheduled_values`` (0 without schedules),
-            since until then the loss the stage minimizes is still changing
-            (the TS losses' weights count too: they are not in the gradient
-            the check reads, but they steer the path). A schedule with no
-            finish step (for example ``cosineannealinglr``, which is periodic)
-            needs it given. The learning-rate scheduler does not count: it
-            changes the step size, not the loss. Not used when ``threshold``
-            is None.
+            The step (counting from 0) from which the ``threshold`` check
+            runs; earlier steps never count toward convergence. None starts
+            it once every scheduled loss weight and integration-envelope
+            parameter has stopped changing: the latest finish step of
+            ``scheduled_values`` (0 without schedules), since until then the
+            loss is still changing. The TS losses' weights count too: they
+            are not in the gradient the check reads, but they steer the
+            path. The learning-rate scheduler does not count: it changes the
+            step size, not the loss. A schedule with no finish step (for
+            example ``cosineannealinglr``, which is periodic) needs this set
+            when ``threshold`` is set. Not used when ``threshold`` is None.
         ts_time_loss : dict, optional
-            The TS loss: the arguments of ``TSTimeLoss``, for example
-            ``{"names": ["F_mag"], "scales": [1.0]}``, with optional
-            ``schedulers`` of the scales. ``None`` (default) sets no TS loss.
+            The TS loss: the arguments of
+            [`TSTimeLoss`][popcornn.optimization.ts_losses.TSTimeLoss], for
+            example ``{"names": ["F_mag"], "scales": [1.0]}``. None sets no
+            TS loss.
         ts_region_loss : dict, optional
-            The TS region loss: the arguments of ``TSRegionLoss``, for example
-            ``{"names": ["E"], "window": {"name": "fixed", "half_width":
-            0.02}}``. ``None`` (default) sets no region loss.
+            The TS region loss: the arguments of
+            [`TSRegionLoss`][popcornn.optimization.ts_losses.TSRegionLoss]
+            other than ``integrator``, for example ``{"names": ["E"],
+            "window": {"name": "fixed", "half_width": 0.02}}``. None sets no
+            region loss.
 
         Raises
         ------
         TypeError
-            If ``ts_time_loss`` or ``ts_region_loss`` is not a dict, or holds
-            a key that is not an argument of its class, or lacks a required
-            one (``names``; ``window`` for the region loss).
+            If ``ts_time_loss`` or ``ts_region_loss`` is not a dict, holds a
+            key that is not an argument of its class, or lacks a required
+            one (``names``, and ``window`` for the region loss).
         ValueError
-            If a TS loss is set while ``track_ts`` is False, or if its class
+            If a TS loss is set while ``track_ts`` is False, or its class
             rejects its settings; if ``start_threshold_after`` is not an
-            integer >= 0; or if ``threshold`` is set, ``start_threshold_after``
-            is None and a scheduled value has no finish step.
+            integer >= 0; if ``threshold`` is set, ``start_threshold_after``
+            is None and a scheduled value has no finish step; if
+            ``optimizer`` is None; or if a scheduler's settings are rejected
+            (see [`build_scheduler`][popcornn.tools.scheduler.build_scheduler],
+            which also raises ``TypeError``).
+        KeyError
+            If ``optimizer["name"]`` is not a class of ``torch.optim``.
         """
         super().__init__()
 
@@ -193,10 +231,10 @@ class PathOptimizer:
         self._below_threshold_count = 0
 
         #####  Initialize the transition-state losses  #####
-        # Each loss is built from its settings dict, plus the arguments the
+        # Each loss is built from its settings dict plus the arguments the
         # stage supplies (the region loss builds its integrator from the
-        # stage's); every one is evaluated at this stage's ts_search, so each
-        # needs track_ts.
+        # stage's). Both are evaluated at the TS of this stage's ts_search, so
+        # each needs track_ts.
         losses = {}
         for key, loss_class, settings, arguments in (
             ("ts_time_loss", TSTimeLoss, ts_time_loss, {}),
@@ -228,10 +266,11 @@ class PathOptimizer:
         self.ts_loss_skips = 0
 
         #####  Initialize schedulers  #####
-        # Every scheduled value of the stage, under its name in the metrics
-        # file: the scales of the path integral's terms and of each TS loss's
-        # terms (the region integrator's terms are the region loss's), and the
-        # integration envelope's parameters. Constant ones step as no-ops.
+        # Every value of the stage that a scheduler can change, under its name
+        # in the metrics file: the scales of the path integral's terms and of
+        # each TS loss's terms (the region integrator's terms are the region
+        # loss's own objects), and the integration envelope's parameters.
+        # Stepping a constant one does nothing.
         prefixes = {"ts_time_loss": "ts_scale", "ts_region_loss": "tsr_scale"}
         self.scheduled_values = {
             f"{prefix}_{term.name}": term.scale
@@ -294,12 +333,18 @@ class PathOptimizer:
         self.converged = False
 
     def set_optimizer(self, name, **config):
-        """
-        Build and attach a ``torch.optim`` optimizer by class name.
+        """Build the ``torch.optim`` optimizer of the path's parameters by class name.
 
-        ``name`` matches against ``dir(torch.optim)`` case-insensitively
-        — i.e. ``"adam"`` finds ``torch.optim.Adam``, ``"lbfgs"`` finds
-        ``torch.optim.LBFGS``. Extra kwargs forward to the constructor.
+        ``name`` is matched case-insensitively against the names in
+        ``torch.optim``: ``"adam"`` gives ``torch.optim.Adam`` and
+        ``"lbfgs"`` gives ``torch.optim.LBFGS``. The other keyword arguments
+        are passed to the class. The optimizer is stored as
+        ``self.optimizer``.
+
+        Raises
+        ------
+        KeyError
+            If ``name`` is not a name in ``torch.optim``.
         """
         optimizer_dict = {
             key.lower(): key for key in dir(optim) if not key.startswith("_")
@@ -309,44 +354,53 @@ class PathOptimizer:
         self.optimizer = optimizer_class(self.path.parameters(), **config)
 
     def optimization_step(self, path, t_init=0.0, t_final=1.0, update_path=True):
-        """
-        Run one optimizer step.
+        r"""Run one optimizer step and return its losses.
 
-        Steps:
-
-        1. Zero the gradients, then hand the path to the stage integrator's
-           ``integrate_path``, which writes ``∫∂L/∂θ dt`` into
-           ``param.grad``.
+        1. Clear the gradients, then integrate the path with the
+           stage's integrator, which writes the path integral's gradient
+           $\int \partial L/\partial\theta\,dt$ ($\theta$: the path's
+           parameters) into each parameter's ``.grad``.
         2. With ``track_ts``, run ``path.ts_search`` on the integrator's
            samples.
-        3. With a TS loss or a TS region loss in use: if the path has no TS,
-           skip both, count one skip in ``ts_loss_skips``, and warn on the
-           first skip of the stage. Otherwise the TS loss, then the TS region
-           loss, adds its gradient into ``param.grad`` (see
-           ``popcornn.optimization.ts_losses``).
-        4. Update the convergence trigger from the path integral's gradient
-           norm alone, from iteration ``start_threshold_after`` on.
-        5. Step the optimizer (unless converged or ``update_path`` is False),
-           then the LR scheduler and every scheduled value, so step ``k``
-           uses each schedule's value at ``k``, starting from ``k = 0``.
+        3. With a TS loss or a TS region loss in use (some weight not 0): if
+           the path has no TS, skip both, count one skip in
+           ``ts_loss_skips``, and log a warning on the first skip of the
+           stage. Otherwise the TS loss, then the TS region loss, adds its
+           gradient into ``.grad``.
+        4. Update the convergence check from the path integral's gradient
+           norm alone, from step ``start_threshold_after`` on.
+        5. Take the optimizer step (unless the check has fired or
+           ``update_path`` is False), then advance the learning-rate
+           scheduler and every scheduled value, so that step ``k`` uses each
+           schedule's value at ``k``, starting from ``k = 0``.
+
+        Parameters
+        ----------
+        path : BasePath
+            The path, the same one the optimizer was built with.
+        t_init, t_final : float, default 0.0 and 1.0
+            The bounds of the path integral in the path parameter ``t``.
+        update_path : bool, default True
+            Take the optimizer step. If False, everything else still runs,
+            schedules included.
 
         Returns
         -------
         StepLosses
-            Every loss of the step and the norm of its gradient. The full
-            path integration result stays in ``self.integrator.integral_output``.
+            The losses of the step and the norms of their gradients. The
+            integrator's full result stays in
+            ``self.integrator.integral_output``.
 
         Raises
         ------
         ValueError
-            If a TS loss is in use but the integrator returned no samples (it
-            was built with ``track_ts=False``), so this step ran no TS search;
-            or if a TS loss raises.
+            If a TS loss is in use but the integrator returned no samples
+            (it was built with ``track_ts=False``), or if a TS loss raises.
         """
         self.optimizer.zero_grad()
 
-        # 1. The path integral. integrate_path scatters dL/dθ into
-        # path.parameters().grad directly; no .backward() call here.
+        # 1. The path integral. integrate_path writes its gradient into the
+        # parameters' .grad itself, so there is no .backward() call here.
         integral_output = self.integrator.integrate_path(
             path,
             t_init=t_init,
@@ -354,18 +408,18 @@ class PathOptimizer:
         )
         samples = integral_output.samples
 
-        # 2. The TS search. It reads the per-quadrature-point (t, E, dE/dt)
-        # cache the integrator collected during the gradient pass, brackets
-        # the peaks of E between the endpoints, linearly interpolates t at
-        # each, and does one batched fresh path.forward to keep the highest
-        # peak that is above both endpoints (or no TS).
+        # 2. The TS search. It reads the (t, E, dE/dt) samples the integrator
+        # recorded at its quadrature points, brackets the peaks of E between
+        # the endpoints, interpolates t linearly at each, and evaluates the
+        # path once at all peaks and both endpoints to keep the highest peak
+        # that is above both endpoints (or no TS).
         if self.track_ts and samples is not None:
             path.ts_search(samples)
 
         # 3. The TS losses (Eqs. B47 and B48 of arXiv:2611.22272). Both read
-        # the TS of the search above, which is held fixed (no gradient flows
-        # through ts_search); so both need this step's search, and on a step
-        # whose path has no TS both are skipped, as one skip.
+        # the TS of the search above, which is held fixed: no gradient flows
+        # through ts_search. So both need this step's search, and on a step
+        # whose path has no TS both are skipped, counted as one skip.
         use_ts_time_loss = self.ts_time_loss is not None and self.ts_time_loss.is_used
         use_ts_region_loss = (
             self.ts_region_loss is not None and self.ts_region_loss.is_used
@@ -407,8 +461,8 @@ class PathOptimizer:
         # 4. Convergence: the path integral's gradient norm alone (never a TS
         # loss's) below threshold for `patience` consecutive iterations, from
         # iteration start_threshold_after on, once the schedules have settled.
-        # Patience guards against single-step dips driven by
-        # adaptive-quadrature error wiggling around the threshold.
+        # Patience guards against a single step that dips below the threshold
+        # only because of the integration error of the adaptive quadrature.
         if self.threshold is not None and self.iteration >= self.start_threshold_after:
             if losses.path_grad_norm.item() < self.threshold:
                 self._below_threshold_count += 1
@@ -417,10 +471,9 @@ class PathOptimizer:
             else:
                 self._below_threshold_count = 0
 
-        # 5. Path update step
+        # 5. The optimizer step, then every schedule advances by one step.
         if not self.converged and update_path:
             self.optimizer.step()
-        # Update schedulers
         if self.lr_scheduler is not None:
             self.lr_scheduler.step()
         for value in self.scheduled_values.values():

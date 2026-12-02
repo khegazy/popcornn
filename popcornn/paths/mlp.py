@@ -1,3 +1,5 @@
+"""The neural-network path, popcornn's default path representation, and the activation functions it can use."""
+
 from __future__ import annotations
 
 import torch
@@ -6,9 +8,10 @@ from torch import nn
 from .base_path import BasePath
 from .linear import LinearPath
 
-# Bounded-output activations need σ(κz) (no outer 1/κ) to preserve their
-# ±C saturation at large |z|. Unbounded/linear-asymptote activations need
-# (1/κ)·σ(κz) so the κz·slope wing matches the original σ(z) ≈ z slope.
+# SharpActivation needs to know whether an activation saturates. A bounded
+# activation (one that levels off at a constant for large |z|) is sharpened
+# as σ(κz), which keeps its plateau values. An unbounded one that grows like
+# z for large z is sharpened as σ(κz)/κ, which keeps that slope of 1.
 _BOUNDED_ACTIVATION_TYPES = (
     nn.Tanh,
     nn.Sigmoid,
@@ -20,93 +23,105 @@ _BOUNDED_ACTIVATION_TYPES = (
 
 
 class TemperedSoftmax(nn.Module):
-    """``softmax(τ·z)`` along the last (hidden) dim.
+    r"""Softmax over the hidden units with a temperature factor, $h = \mathrm{softmax}(\tau z)$.
 
-    Competitive normalization: ``∑ᵢ hᵢ(t) = 1``. As τ grows, the highest-
-    scoring neuron at each t dominates → time-localized basis (one neuron
-    "wins" each t-region). At τ=1 the basis is nearly uniform; at τ ≳ 10
-    on Kaiming-default bias init it becomes peaky.
-
-    Use via ``MLPpath(activation='softmax', kappa=τ)`` — the existing
-    ``kappa`` knob is reinterpreted as softmax temperature.
-
-    σ_min note: the b₂ output-bias block alone gives σ_min(J_path, t=0.5)
-    ≥ (1-t)·t · 1 = 0.25, so σ_min is bias-floored at ~0.25 across all τ
-    (validated 2026-05-25, 1% match across MB/LJ13/rost50 × τ∈{1,3,10,30}).
-    Thresholds derive from σ ≈ 0.25, NOT from ‖h‖ scaling.
+    The outputs at each point sum to 1. The larger ``tau``, the more the
+    unit with the largest input dominates, so that each unit is active only
+    on its own range of the path parameter. No path in popcornn uses this
+    class: ``MLPpath(activation="softmax")`` uses
+    [`SquaredSoftmax`][popcornn.paths.mlp.SquaredSoftmax].
     """
 
     def __init__(self, tau: float = 1.0):
+        """Store the temperature factor.
+
+        Parameters
+        ----------
+        tau : float, default 1.0
+            Factor multiplying the inputs before the softmax.
+        """
         super().__init__()
         self.tau = float(tau)
 
     def forward(self, z):
+        """Apply the softmax along the last dimension of ``z``."""
         if self.tau == 1.0:
             return torch.softmax(z, dim=-1)
         return torch.softmax(self.tau * z, dim=-1)
 
     def extra_repr(self):
+        """Show ``tau`` when the module is printed."""
         return f"tau={self.tau}"
 
 
 class SquaredSoftmax(nn.Module):
-    """``softmax(τ·z)`` along the last (hidden) dim.
+    r"""Softmax of the negative squared inputs over the hidden units, $h = \mathrm{softmax}(-\tau z^2)$.
 
-    Competitive normalization: ``∑ᵢ hᵢ(t) = 1``. As τ grows, the highest-
-    scoring neuron at each t dominates → time-localized basis (one neuron
-    "wins" each t-region). At τ=1 the basis is nearly uniform; at τ ≳ 10
-    on Kaiming-default bias init it becomes peaky.
-
-    Use via ``MLPpath(activation='softmax', kappa=τ)`` — the existing
-    ``kappa`` knob is reinterpreted as softmax temperature.
-
-    σ_min note: the b₂ output-bias block alone gives σ_min(J_path, t=0.5)
-    ≥ (1-t)·t · 1 = 0.25, so σ_min is bias-floored at ~0.25 across all τ
-    (validated 2026-05-25, 1% match across MB/LJ13/rost50 × τ∈{1,3,10,30}).
-    Thresholds derive from σ ≈ 0.25, NOT from ‖h‖ scaling.
+    This is the activation of ``MLPpath(activation="softmax")``. The outputs
+    at each point sum to 1, and the unit whose input is closest to zero gets
+    the largest weight. Since each hidden unit's input is a linear function
+    of the path parameter, each unit is strongest near the ``t`` where its
+    input crosses zero, so the units act as bumps placed along the path. The
+    larger ``tau``, the narrower the bumps.
     """
 
     def __init__(self, tau: float = 1.0):
+        """Store the sharpness factor.
+
+        Parameters
+        ----------
+        tau : float, default 1.0
+            Factor multiplying the squared inputs; larger values give
+            narrower bumps.
+        """
         super().__init__()
         self.tau = float(tau)
 
     def forward(self, z):
+        """Apply the activation along the last dimension of ``z``."""
         if self.tau == 1.0:
             return torch.softmax(-(z**2), dim=-1)
         return torch.softmax(-self.tau * z**2, dim=-1)
 
     def extra_repr(self):
+        """Show ``tau`` when the module is printed."""
         return f"tau={self.tau}"
 
 
 class SharpActivation(nn.Module):
-    """Sharpens a base activation ``σ`` while preserving its large-|z|
-    behavior. Two forms, picked by whether ``σ`` saturates to a constant
-    or grows linearly:
+    r"""A sharpened version of an activation function $\sigma$, with the same behavior far from zero.
 
-    - **Bounded** σ (tanh, sigmoid, …): ``Sharp_κ[σ](z) = σ(κ·z)`` —
-      preserves the ±C plateau; slope at z=0 becomes ``κ·σ'(0)``.
-    - **Unbounded** σ with linear wing (GELU, SiLU, ReLU, Softplus, …):
-      ``Sharp_κ[σ](z) = (1/κ)·σ(κ·z)`` — preserves the asymptotic
-      slope ``σ(z) ≈ z`` at large +z; transition zone shrinks by 1/κ.
+    The sharpening factor $\kappa$ narrows the range of inputs over which the
+    activation changes shape, to about $1/\kappa$ of its original width,
+    which lets the network represent sharper features along the path. The
+    form depends on whether $\sigma$ levels off for large inputs:
 
-    Auto-detects boundedness from the base class; pass ``bounded`` to
-    override.
+    - bounded $\sigma$ (tanh, sigmoid, ...): $\sigma(\kappa z)$, which keeps
+      the plateau values;
+    - unbounded $\sigma$ that grows like $z$ for large $z$ (GELU, SiLU,
+      ReLU, Softplus, ...): $\sigma(\kappa z)/\kappa$, which keeps that
+      slope.
 
-    Both forms narrow the transition zone to ~1/κ, giving the MLP finer
-    t-resolution. The default Kaiming init for W₁, b₁ is *not* touched, so
-    switching points -b/W stay at default distribution.
-
-    Used on gg-series NN paths (2026-05-22, F11): unbounded form with
-    GELU at κ=10 collapses the multi-crossing IBP-cancellation trap on
-    rxn 1929 (fmax 0.211 → 0.035). For tanh see ``project_popcornn_gg1929``
-    — bounded form needed; broken form ``(1/κ)·tanh(κz)`` shrinks the
-    saturated magnitude to ±1/κ and pins the path to the linear base.
+    The weights and their initialization are unchanged.
+    ``MLPpath(kappa=...)`` uses this class when ``kappa`` is not 1.
     """
 
     def __init__(
         self, base_activation: nn.Module, kappa: float, bounded: bool | None = None
     ):
+        r"""Wrap an activation.
+
+        Parameters
+        ----------
+        base_activation : torch.nn.Module
+            The activation $\sigma$ to sharpen, for example ``nn.GELU()``.
+        kappa : float
+            Sharpening factor $\kappa$; 1 leaves $\sigma$ unchanged.
+        bounded : bool or None, default None
+            Which form to use. If None, it is True when ``base_activation``
+            is one of ``Tanh``, ``Sigmoid``, ``Hardtanh``, ``Softsign``,
+            ``Threshold`` or ``Hardsigmoid``, and False otherwise.
+        """
         super().__init__()
         self.base = base_activation
         self.kappa = float(kappa)
@@ -115,6 +130,7 @@ class SharpActivation(nn.Module):
         self.bounded = bool(bounded)
 
     def forward(self, z):
+        """Apply the sharpened activation elementwise."""
         if self.kappa == 1.0:
             return self.base(z)
         if self.bounded:
@@ -122,63 +138,35 @@ class SharpActivation(nn.Module):
         return self.base(self.kappa * z) / self.kappa
 
     def extra_repr(self):
+        """Show ``kappa`` and ``bounded`` when the module is printed."""
         return f"kappa={self.kappa}, bounded={self.bounded}"
 
 
 class MLPpath(BasePath):
-    """
-    Neural-network path: linear base + learned correction.
+    r"""The neural-network path: a straight line plus a learned correction that vanishes at both ends.
 
-    The configuration at time ``t`` is
+    The configuration at path parameter ``t`` is
 
-    .. math::
-        x(t) = x_\\text{base}(t) + (1 - t)\\, t \\cdot \\text{MLP}(2t - 1;\\, \\theta)
+    $$x(t) = x_\text{base}(t) + (1 - t)\, t \cdot \text{MLP}(2t - 1;\, \theta),$$
 
-    Two design choices keep the path well-behaved:
+    where $x_\text{base}$ is the straight line from reactant to product and
+    MLP is a small fully connected neural network (multi-layer perceptron)
+    with trainable parameters $\theta$, one input and ``D`` outputs. The
+    factor $(1 - t)\,t$ is zero at ``t = 0`` and ``t = 1``, so the path
+    starts at the reactant and ends at the product whatever the network
+    outputs. The network's input is rescaled from ``[0, 1]`` to ``[-1, 1]``
+    so that it is centered on the midpoint of the path. Coordinates of fixed
+    atoms get no correction, so they follow the straight line.
 
-    1. ``(1 - t) * t`` envelope pins both endpoints. Whatever the MLP
-       outputs, the path equals the base path (reactant at ``t=0``,
-       product at ``t=1``).
-    2. MLP input is rescaled to ``t' = 2t - 1`` so the input domain is
-       centered (``t' ∈ [-1, 1]``). At the midpath ``t=0.5``, the MLP
-       pre-activation ``z = w·t' + b`` reduces to ``z = b`` (bias only),
-       giving the smallest and most-Gaussian pre-activation distribution
-       at the point of physical interest. This makes σ_min(J_path) at the
-       saddle a clean, system-independent function of ``width`` (see the
-       ``width`` parameter docstring).
+    This is popcornn's standard representation, used by the example
+    configurations, and is selected with ``name: mlp``. See
+    [the mlp path][mlp-default].
 
-    Parameters
+    References
     ----------
-    width : int, default=128
-        Hidden layer width ``M``. Default chosen so
-
-        .. math::
-            \\sigma_\\text{min}(J_\\text{path}, t=\\tfrac{1}{2}, \\text{fresh init}) \\approx 1
-
-        which makes the standard threshold derivation
-        ``thr_2 = δ · 2 · σ_min · fmax_target`` *system-independent*.
-    depth : int, default=2
-        Number of ``Linear`` layers (default: input + hidden + output).
-    activation : str, default="gelu"
-        Any nonlinearity in ``torch.nn`` (case-insensitive), OR the special
-        value ``"softmax"`` for a competitive-normalized basis via
-        ``TemperedSoftmax`` (requires ``depth=2``). For ``softmax``, the
-        ``kappa`` knob is reinterpreted as softmax temperature τ.
-    kappa : float, default=1.0
-        Elementwise activations: sharpening factor.  ``kappa=1`` is the
-        unmodified activation. ``kappa>1`` wraps it with
-        ``Sharp_κ[σ](z) = (1/κ)·σ(κ·z)`` (see ``SharpActivation``),
-        shrinking the transition zone by ``1/κ`` without touching weights.
-        Empirically (2026-05-22 F11 sweep on gg-series chem-13 NN paths)
-        ``kappa = 10`` with the default GELU collapses the multi-crossing
-        IBP-cancellation trap that pop_off_saddle rxns get stuck in.
-        ``kappa ≥ 100`` is too sharp and destabilizes the optimizer.
-
-        Softmax activation: temperature τ. ``kappa=1`` (default) gives
-        near-uniform basis; ``kappa ≳ 10`` gives time-localized "one
-        neuron per t" basis.
-    base : BasePath, optional
-        Base path the MLP corrects. Defaults to ``LinearPath``.
+    Hegazy et al., 2026, "Neural Network Path Optimization for Finding
+    Transition States on a Machine Learned Potential",
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Eq. 2.
     """
 
     def __init__(
@@ -190,11 +178,59 @@ class MLPpath(BasePath):
         base: BasePath = None,
         **kwargs,
     ):
+        r"""Build the network.
+
+        Parameters
+        ----------
+        width : int, default 128
+            Number of units in each hidden layer. With the default depth and
+            activation, a width of 128 makes the smallest singular value of
+            the path Jacobian (the derivative of the midpoint configuration
+            with respect to the network's parameters) close to 1 for a newly
+            initialized network, whatever the system; the recipe for the
+            convergence threshold assumes this value. Change it only together
+            with the threshold; see
+            [why width=128][sigma_min-calibration-why-width128].
+        depth : int, default 2
+            Number of linear layers. The default, 2, is one hidden layer:
+            ``Linear(1, width)``, the activation, ``Linear(width, D)``.
+        activation : str, default "gelu"
+            The activation between the linear layers: the name of any class in
+            ``torch.nn`` that can be built without arguments (``"gelu"``,
+            ``"tanh"``, ``"silu"``, ...), case-insensitive. The special value
+            ``"softmax"`` uses
+            [`SquaredSoftmax`][popcornn.paths.mlp.SquaredSoftmax] and needs
+            ``depth=2``.
+        kappa : float, default 1.0
+            Sharpness of the activation. For an ordinary activation, a value
+            other than 1 wraps it in
+            [`SharpActivation`][popcornn.paths.mlp.SharpActivation], which
+            narrows its transition region by ``1/kappa``. In the developers'
+            tests, ``kappa = 10`` with GELU helped on reactions where the
+            default stalled, and ``kappa`` of 100 or more made the
+            optimization unstable. For ``"softmax"`` it is the factor
+            ``tau`` of ``SquaredSoftmax``: 1 gives nearly uniform weights,
+            about 10 or more gives each hidden unit its own range of ``t``.
+        base : BasePath or None, default None
+            The path the correction is added to. If None, the straight line,
+            [`LinearPath`][popcornn.paths.linear.LinearPath].
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePath`][popcornn.paths.base_path.BasePath] (and to the
+            default base path).
+
+        Raises
+        ------
+        ValueError
+            If ``activation="softmax"`` and ``depth`` is not 2.
+        KeyError
+            If ``activation`` is not a name in ``torch.nn``.
+        """
         super().__init__(**kwargs)
 
         if activation.lower() == "softmax":
-            # Special case: competitive-normalized basis. ``kappa`` is
-            # reinterpreted as softmax temperature τ. See ``TemperedSoftmax``.
+            # Special case: a normalized basis of bumps along the path, with
+            # kappa used as the softmax's sharpness. See SquaredSoftmax.
             if depth != 2:
                 raise ValueError(
                     f"activation='softmax' requires depth=2 (softmax in interior "
@@ -213,9 +249,13 @@ class MLPpath(BasePath):
             else:
                 self.activation = base_activation
         self.kappa = float(kappa)
-        # Hidden width is `width` (default 128). System-independent.
+        # Layer sizes: one input (the rescaled t), depth - 1 hidden layers of
+        # `width` units, and D outputs. The size does not depend on the system
+        # except for the output layer.
         input_sizes = [1] + [width] * (depth - 1)
         output_sizes = [*input_sizes[1:], self.final_position.shape[-1]]
+        # Linear layers at even positions, the (shared) activation module
+        # between them.
         self.layers = [
             nn.Linear(
                 input_sizes[i // 2], output_sizes[i // 2], dtype=self.dtype, bias=True
@@ -240,25 +280,24 @@ class MLPpath(BasePath):
         self.base = base if base is not None else LinearPath(**kwargs)
 
     def get_positions(self, time: float):
-        """
-        Evaluate the path at ``time``.
+        """Compute the configuration at each value of the path parameter.
 
         Parameters
         ----------
         time : torch.Tensor
-            Times in [0, 1]; shape ``[N, 1]``.
+            Values of the path parameter ``t`` in ``[0, 1]``, shape
+            ``[N, 1]``.
 
         Returns
         -------
         torch.Tensor
-            Positions of shape ``[N, D]``.
+            Configurations of shape ``[N, D]``.
         """
-        # (1 - time) * time pins the endpoints — at t=0 and t=1 the
-        # learned correction vanishes so the path matches reactant /
-        # product exactly regardless of MLP weights.
-        # MLP input is rescaled to [-1, 1] (t' = 2t - 1) so pre-activations
-        # at midpath come from bias only (z = b), giving a symmetric σ_min(t)
-        # profile and a system-independent fresh-init σ_min calibration.
+        # The factor (1 - time) * time is zero at t = 0 and t = 1, so the
+        # learned correction vanishes there and the path matches the reactant
+        # and product exactly, whatever the network's weights.
+        # The network's input is rescaled to t' = 2t - 1 in [-1, 1], so at the
+        # midpoint t = 0.5 each first-layer unit's input is just its bias.
         out = self.mlp(2 * time - 1) * (1 - time) * time
         # mlp_out = (
         #     self.mlp(2 * time - 1)
@@ -267,6 +306,7 @@ class MLPpath(BasePath):
         # )
         # embed = self.embed(2 * time - 1) * (1 - time) * time
         # out = self.out(embed)
+        # Fixed atoms get no correction and follow the base path.
         if self.fix_positions is not None:
             out[:, self.fix_positions] = 0.0
         base_out = self.base.get_positions(time)

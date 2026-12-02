@@ -1,3 +1,5 @@
+"""Reading the input structures (the images) and holding them as tensors."""
+
 from __future__ import annotations
 
 import json
@@ -18,23 +20,42 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class Images:
-    """
-    Data class representing the images.
+    """The input structures (reactant, optional intermediates, product) as tensors on one device.
 
-    Attributes:
-    -----------
-    image_type: type
-        The data type of the images.
-    positions: torch.Tensor
-        The positions of the images.
-    atomic_numbers: torch.Tensor, optional
-        The atomic atomic_numbers of the images.
-    pbc: torch.Tensor, optional
-        The periodic boundary conditions of the images.
-    cell: torch.Tensor, optional
-        The cell dimensions of the images.
-    tags: torch.Tensor, optional
-        The tags of the atoms in the images.
+    Built by [`process_images`][popcornn.tools.images.process_images]. The
+    path and the potential both read from it. The fields after
+    ``fix_positions`` are set only when the images were given as
+    ``ase.Atoms``; for bare coordinates they are None.
+
+    Attributes
+    ----------
+    image_type : type
+        The type of the first input image: ``list``, ``numpy.ndarray``,
+        ``torch.Tensor`` or ``ase.Atoms`` (or a subclass). Popcornn returns
+        ``ase.Atoms`` from its results only when this is an ``ase.Atoms``
+        type.
+    positions : torch.Tensor
+        The configurations of all images, shape ``[n_images, D]``, in Å for
+        atoms. The first row is the reactant and the last the product.
+    fix_positions : torch.Tensor
+        Boolean mask of shape ``[D]``, True for each coordinate of an atom
+        fixed with ASE's ``FixAtoms`` constraint; all False otherwise.
+    atomic_numbers : torch.Tensor or None
+        Atomic numbers, shape ``[n_atoms]``, integer.
+    pbc : torch.Tensor or None
+        Periodic boundary conditions along the three cell vectors, shape
+        ``[3]``, boolean.
+    cell : torch.Tensor or None
+        Cell vectors as rows, shape ``[3, 3]``, in Å.
+    tags : torch.Tensor or None
+        ASE tags of the atoms, shape ``[n_atoms]``, integer.
+    charge : torch.Tensor or None
+        Total charge, a 0-dimensional integer tensor, from
+        ``atoms.info["charge"]`` (0 if missing).
+    spin : torch.Tensor or None
+        Spin, a 0-dimensional integer tensor, from ``atoms.info["spin"]``
+        (0 if missing), passed unchanged to potentials that use it, such as
+        UMA.
     """
 
     image_type: type
@@ -48,15 +69,11 @@ class Images:
     spin: torch.Tensor = None
 
     def __len__(self):
-        """
-        Return the number of images.
-        """
+        """Return the number of images."""
         return len(self.positions)
 
     def to(self, device):
-        """
-        Move the images to the specified device.
-        """
+        """Move every tensor field to ``device``, in place, and return ``self``."""
         self.positions = self.positions.to(device)
         if self.atomic_numbers is not None:
             self.atomic_numbers = self.atomic_numbers.to(device)
@@ -76,33 +93,53 @@ class Images:
 
 
 def process_images(raw_images, device, dtype, unwrap_positions=True):
-    """
-    Normalize raw inputs into an ``Images`` container.
+    """Read the input structures into an [`Images`][popcornn.tools.images.Images] container.
 
-    Accepts:
+    The first image is the reactant and the last the product; any images in
+    between are intermediate guesses that the path is later fitted through.
+    The images can be:
 
-    - a string path to an ``.xyz`` / ``.traj`` / ``.json`` / ``.npy`` /
-      ``.pt`` file,
-    - a list/array/tensor of bare coordinates (no chemistry metadata),
-    - a list of ASE ``Atoms`` (carries cell, pbc, charges, tags,
-      constraints).
+    - a file name ending in ``.xyz`` or ``.traj`` (read with ASE as a list of
+      ``ase.Atoms``), ``.json`` (a list of coordinate lists), ``.npy`` (an
+      array of coordinates) or ``.pt`` (a tensor of coordinates);
+    - a list of ``ase.Atoms``, which carries the atomic numbers, cell,
+      periodic boundary conditions, tags, ``FixAtoms`` constraints, and the
+      total charge and spin in ``atoms.info["charge"]`` and
+      ``atoms.info["spin"]``;
+    - a list or array of bare coordinate vectors, or a tensor of shape
+      ``[n_images, D]``, as for the two-dimensional analytic potentials.
 
     Parameters
     ----------
-    raw_images : str | list | np.ndarray | torch.Tensor
-        See above.
-    device : torch.device
+    raw_images : str, list, numpy.ndarray or torch.Tensor
+        The images, in one of the forms above. At least two are needed.
+    device : torch.device or str
+        Device on which the tensors are stored.
     dtype : torch.dtype
-    unwrap_positions : bool, default=True
-        For periodic systems, unwrap the product (and any
-        intermediate frames) against the reactant using the
-        minimum-image convention. Disable when atoms legitimately
-        move more than half a cell.
+        Floating-point type of the positions and cell.
+    unwrap_positions : bool, default True
+        For periodic ``ase.Atoms`` images: move each image's atoms, one image
+        after the other, to the periodic copy closest to their position in
+        the previous image (the minimum-image convention), so that no atom
+        jumps across the cell between images. This assumes no atom moves more
+        than half a cell between consecutive images; if one does, unwrap the
+        images yourself and set this to False. The given ``ase.Atoms`` are
+        modified in place.
 
     Returns
     -------
     Images
-        Validated, on-device, with consistent shape across frames.
+        The images on ``device``.
+
+    Raises
+    ------
+    AssertionError
+        If fewer than two images are given.
+    ValueError
+        If the file type is not supported, the images are of an unsupported
+        type, the ``ase.Atoms`` images differ in number of atoms, atomic
+        numbers, periodic boundary conditions, cell, constraints, tags,
+        charge or spin, or a constraint other than ``FixAtoms`` is set.
     """
     if isinstance(raw_images, str):
         if raw_images.endswith(".json"):
@@ -170,6 +207,7 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         require_same("cell", lambda image: image.get_cell().array)
         cell = torch.tensor(raw_images[0].get_cell().array, device=device, dtype=dtype)
         require_same("constraints", lambda image: repr(image.constraints))
+        # Per-coordinate mask: FixAtoms fixes all three coordinates of an atom.
         fix_positions = torch.zeros_like(positions[0], dtype=torch.bool)
         fix_positions = fix_positions.view(-1, 3)
         for constraint in raw_images[0].constraints:

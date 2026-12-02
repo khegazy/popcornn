@@ -1,3 +1,5 @@
+"""Helpers for atomic systems: conversion of path output to ``ase.Atoms``, periodic wrapping and unwrapping, and atom-pair lists."""
+
 from __future__ import annotations
 
 import ase
@@ -6,27 +8,34 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.geometry import find_mic
 
-# fairchem is lazy-imported when radius_graph_fairchem is called to keep `import popcornn`
-# off the Ray Serve / FSDP / wandb cold-import path (~5s on login, ~35s on compute).
+# fairchem is imported inside _radius_graph_fairchem rather than here, because
+# importing it is slow and most uses of this module do not need it.
 # from popcornn.paths.base_path import PathOutput
 # from popcornn.tools.preprocess import Images
 
 
 def output_to_atoms(output, ref_images):
-    """
-    Convert output to ase.Atoms.
+    """Convert each point of a path evaluation into an ``ase.Atoms`` object.
 
-    Parameters:
-    -----------
-    output : paths.PathOutput
-        Path output.
-    ref_images : tools.Images
-        Reference images.
+    Parameters
+    ----------
+    output : PathOutput
+        The path evaluated at ``N`` points, with ``positions`` and optionally
+        ``velocities``, ``energies`` and ``forces``.
+    ref_images : Images
+        The images the path was built from; they must be ``ase.Atoms``-based,
+        since their atomic numbers, cell, periodic boundary conditions, fixed
+        atoms, tags, charge and spin are copied to every output structure.
 
-    Returns:
-    --------
-    list[ase.Atoms]
-        List of Atoms objects.
+    Returns
+    -------
+    list of ase.Atoms
+        One structure per point. Its energy (eV) and forces (eV/Å), when
+        present in ``output``, are attached through a
+        ``SinglePointCalculator``. When ``output`` has velocities they are
+        stored as the structure's ASE velocities; note that they are the
+        derivative of the positions with respect to the path parameter, not
+        physical velocities.
     """
     images = []
     n_atoms = len(ref_images.atomic_numbers)
@@ -71,22 +80,45 @@ def wrap_positions(
     pbc: torch.Tensor,
     center: torch.Tensor = 0.5,
 ) -> torch.Tensor:
-    """
-    PyTorch implementation of ase.geometry.wrap_positions function.
-    This function is also used for interatomic distances under minimum image convention.
+    """Wrap positions into the periodic cell, in PyTorch and differentiably.
 
-    Parameters:
-    -----------
-    positions: float tensor of shape (n, 3)
-        Positions of the atoms
-    cell: float tensor of shape (3, 3)
-        Unit cell vectors.
-    pbc: one or 3 bool
-        For each axis in the unit cell decides whether the positions
-        will be moved along this axis.
-    center: float tensor of shape (3,)
-        The positons in fractional coordinates that the new positions
-        will be nearest possible to.
+    Along each periodic cell vector, the fractional coordinate (the position
+    in units of that cell vector) is shifted by a whole number into the range
+    ``[0.5 - center, 1.5 - center)``. With the default ``center=0.5`` this is
+    ``[0, 1)``, which puts the atoms inside the cell, as
+    ``ase.geometry.wrap_positions`` does by default. With ``center=1.0`` it
+    is ``[-0.5, 0.5)``; applied to a displacement between two atoms, this
+    gives the minimum-image displacement (the one to the nearest periodic
+    copy) for cells that are not strongly skewed. Coordinates along
+    non-periodic directions are unchanged.
+
+    Note that ``center`` has the opposite sense to ASE's argument of the same
+    name: ASE wraps into ``[center - 0.5, center + 0.5)``, so the two agree
+    only at 0.5.
+
+    Parameters
+    ----------
+    positions : torch.Tensor
+        Positions in Å, of any shape whose total size is a multiple of 3,
+        for example ``[N, D]`` or ``[n, 3]``.
+    cell : torch.Tensor
+        Cell vectors as rows, shape ``[3, 3]``, in Å.
+    pbc : torch.Tensor or bool
+        Periodic boundary conditions along the three cell vectors, shape
+        ``[3]``; a single bool applies to all three.
+    center : float or torch.Tensor, default 0.5
+        Sets the wrapping range as described above; a tensor of shape ``[3]``
+        gives one value per cell vector.
+
+    Returns
+    -------
+    torch.Tensor
+        The wrapped positions, with the shape of ``positions``.
+
+    Raises
+    ------
+    AssertionError
+        If a periodic direction has a zero cell vector.
     """
 
     if not isinstance(center, torch.Tensor):
@@ -103,6 +135,7 @@ def wrap_positions(
 
     assert cell[pbc].any(dim=1).all(), (cell, pbc)
 
+    # Fractional coordinates f solve f @ cell = x for each row x.
     fractional = (
         torch.linalg.solve(cell.T, positions.view(-1, cell.shape[-1]).T).T - shift
     )
@@ -115,10 +148,22 @@ def wrap_positions(
 def unwrap_atoms(
     images: list[Atoms],
 ) -> list[Atoms]:
-    """
-    Unwrap atoms in a list of ASE Atoms objects.
-    This function ensures that the positions of atoms in consecutive images
-    are consistent by applying the minimum image convention (MIC).
+    """Make the atoms move continuously from image to image in a periodic system.
+
+    For each pair of consecutive images, every atom of the later image is
+    moved to the periodic copy closest to its position in the earlier image
+    (the minimum-image convention, using ``ase.geometry.find_mic``). This
+    assumes no atom moves more than half a cell between consecutive images.
+
+    Parameters
+    ----------
+    images : list of ase.Atoms
+        The images, in path order. They are modified in place.
+
+    Returns
+    -------
+    list of ase.Atoms
+        The same list, with unwrapped positions.
     """
     for i in range(len(images) - 1):
         positions_i = images[i].get_positions()
@@ -140,29 +185,43 @@ def radius_graph(
     max_neighbors: int | None = None,
     method: str = "mic",
 ) -> torch.Tensor:
-    """
-    Create a graph of atom pairs within a cutoff distance.
+    """List the atom pairs closer than a cutoff, with their distances, for a batch of configurations.
 
-    Parameters:
-    -----------
-    positions: float tensor of shape (n_data, n_atoms, 3)
-        Positions of the atoms.
-    cell: float tensor of shape (3, 3)
-        Unit cell vectors.
-    pbc: one or 3 bool
-        For each axis in the unit cell decides whether the positions
-        will be moved along this axis.
-    cutoff: float
-        Cutoff distance for the graph.
-    max_neighbors: int
-        Maximum number of neighbors for each atom. If -1, no limit is applied.
-    method: str
-        Method to use for creating the graph. Options are "mic" and "fairchem".
+    Parameters
+    ----------
+    positions : torch.Tensor
+        Positions in Å, shape ``[N, n_atoms, 3]``.
+    cell : torch.Tensor
+        Cell vectors as rows, shape ``[3, 3]``, in Å.
+    pbc : torch.Tensor
+        Periodic boundary conditions along the three cell vectors, shape
+        ``[3]``, boolean.
+    cutoff : float or None, default None
+        Pair distance in Å below which a pair is kept. With ``method="mic"``,
+        None keeps every pair.
+    max_neighbors : int or None, default None
+        Largest number of neighbors per atom, used only by
+        ``method="fairchem"``; -1 means no limit.
+    method : str, default "mic"
+        ``"mic"`` lists each pair ``i < j`` of every configuration once,
+        with the minimum-image distance (see ``wrap_positions``).
+        ``"fairchem"`` uses fairchem's ``generate_graph``.
 
-    Returns:
-    --------
-    torch.Tensor
-        Graph of atom pairs within the cutoff distance.
+    Returns
+    -------
+    dict
+        With ``method="mic"``: ``"edge_index"`` (``[2, n_pairs]``, integer;
+        atom indices run over the whole batch, configuration ``n`` owning
+        indices ``n * n_atoms`` to ``(n + 1) * n_atoms - 1``),
+        ``"edge_distance"`` (``[n_pairs]``, Å) and ``"edge_distance_vec"``
+        (``[n_pairs, 3]``, the vector from atom ``j`` to atom ``i``, in Å).
+        With ``method="fairchem"``: the dictionary returned by
+        ``fairchem.core.graph.compute.generate_graph``.
+
+    Raises
+    ------
+    ValueError
+        If ``method`` is neither ``"mic"`` nor ``"fairchem"``.
     """
     if method == "mic":
         return _radius_graph_mic(positions, cell, pbc, cutoff)
@@ -178,34 +237,19 @@ def _radius_graph_mic(
     pbc: torch.Tensor,
     cutoff: float | None = None,
 ) -> torch.Tensor:
-    """
-    Create a graph of atom pairs within a cutoff distance.
+    """List every atom pair ``i < j`` of every configuration, with minimum-image distances, optionally cut off.
 
-    Parameters:
-    -----------
-    positions: float tensor of shape (n_data, n_atoms, 3)
-        Positions of the atoms.
-    cell: float tensor of shape (3, 3)
-        Unit cell vectors.
-    pbc: one or 3 bool
-        For each axis in the unit cell decides whether the positions
-        will be moved along this axis.
-    cutoff: float
-        Cutoff distance for the graph.
-    n_data: int
-        Number of data points.
-    n_atoms: int
-        Number of atoms in each data point.
-
-    Returns:
-    --------
-    torch.Tensor
-        Graph of atom pairs within the cutoff distance.
+    Used by ``radius_graph(method="mic")``; arguments and returned dictionary
+    are described there. All ``n_atoms * (n_atoms - 1) / 2`` pairs per
+    configuration are formed before the cutoff is applied, so the cost grows
+    with the square of the number of atoms.
     """
     device = positions.device
     n_data, n_atoms, _ = positions.shape
 
-    # Create all-pairs distance matrix
+    # All pairs i < j of one configuration, then offset by n * n_atoms for
+    # configuration n, so the indices address the flattened [N * n_atoms, 3]
+    # positions.
     edge_index = torch.triu_indices(n_atoms, n_atoms, offset=1, device=device)
     edge_index = (
         edge_index[:, None, :]
@@ -215,7 +259,8 @@ def _radius_graph_mic(
     positions_flat = positions.view(-1, 3)
     disp = positions_flat[edge_index[0]] - positions_flat[edge_index[1]]
 
-    # Apply periodic boundary conditions if cell is provided
+    # For periodic systems, wrapping the displacement into [-0.5, 0.5) of the
+    # cell (center=1.0) gives the minimum-image displacement.
     if pbc.any():
         disp = wrap_positions(disp, cell, pbc, center=1.0)
 
@@ -244,39 +289,20 @@ def _radius_graph_fairchem(
     cutoff: float,
     max_neighbors: int,
 ) -> torch.Tensor:
-    """
-    Create a graph of atom pairs within a cutoff distance.
+    """Build the neighbor graph of every configuration with fairchem's ``generate_graph``.
 
-    Parameters:
-    -----------
-    positions: float tensor of shape (n_data, n_atoms, 3)
-        Positions of the atoms.
-    cell: float tensor of shape (3, 3)
-        Unit cell vectors.
-    pbc: bool tensor of shape (3,)
-        For each axis in the unit cell decides whether the positions
-        will be moved along this axis.
-    cutoff: float
-        Cutoff distance for the graph.
-    max_neighbors: int
-        Maximum number of neighbors for each atom. If -1, no limit is applied.
+    Used by ``radius_graph(method="fairchem")``. Each configuration becomes a
+    fairchem ``AtomicData`` with placeholder atomic numbers, charge, spin and
+    tags (all zero), since only the geometry matters for the graph.
+    fairchem is imported here rather than at the top of the module, so that
+    ``import popcornn`` stays fast.
 
-    Returns:
-    --------
-    graph_dict: dict
-        Dictionary containing the graph information.
-        - 'edge_index': int tensor of shape (2, n_edges)
-            Indices of the edges in the graph.
-        - 'edge_distance': float tensor of shape (n_edges,)
-            Distances between the atoms connected by the edges.
-        - 'edge_distance_vec': float tensor of shape (n_edges, 3)
-            Vectors representing the distances between the atoms connected by the edges.
-        - 'cell_offsets': float tensor of shape (n_edges, 3)
-            Offsets of the cell vectors for each edge.
-        - 'offset_distances': float tensor of shape (n_edges, 3)
-            Distances between the atoms connected by the edges, including the cell offsets.
-        - 'neighbors': int tensor of shape (n_graphs,)
-            Number of neighbors for each atom.
+    Returns
+    -------
+    dict
+        fairchem's graph dictionary, with keys ``"edge_index"``,
+        ``"edge_distance"``, ``"edge_distance_vec"``, ``"cell_offsets"``,
+        ``"offset_distances"`` and ``"neighbors"``.
     """
     from fairchem.core.datasets import data_list_collater  # noqa: PLC0415
     from fairchem.core.datasets.atomic_data import AtomicData  # noqa: PLC0415

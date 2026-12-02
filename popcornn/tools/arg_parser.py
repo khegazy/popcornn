@@ -1,15 +1,21 @@
+"""The command-line parser of the example run script."""
+
 from __future__ import annotations
 
 import argparse
 
 
 def build_default_arg_parser() -> argparse.ArgumentParser:
-    """
-    Argparse parser used by ``examples/run.py``.
+    """Return the command-line parser used by ``examples/run.py``.
 
-    Single ``--config`` / ``-c`` argument pointing at a YAML config
-    file. Kept as a function rather than a hard-coded ``main`` so a
-    user script can extend the parser with their own flags.
+    It has one option, ``--config`` (or ``-c``): the path to a YAML
+    configuration file, ``config.yaml`` by default. A script can add its own
+    options to the returned parser before calling ``parse_args``.
+
+    Returns
+    -------
+    argparse.ArgumentParser
+        The parser.
     """
     parser = argparse.ArgumentParser()
     parser.add_argument(
