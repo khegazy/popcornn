@@ -180,6 +180,7 @@ threshold derivation is closed-form.
 ## Combining terms with schedulers
 
 The `loss_example.yaml` config combines `pvre` and `vre` with fixed
-scales (`path_integrand_scales: [1.0, 0.1]`). Ramping the scales with
-`path_integrand_schedulers` (syntax in [Advanced](advanced.md)) is
-currently disabled in `PathOptimizer`, so that config no longer uses it.
+scales (`path_integrand_scales: [1.0, 0.1]`). `path_integrand_schedulers`
+changes the scales during a stage, for example to add `vre` near its end;
+`growing_string` weights the integral in time, a curriculum that works on
+the ends of the path first. See [Advanced](advanced.md#schedulers).

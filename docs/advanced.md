@@ -76,61 +76,150 @@ When you might want a separate warm-up:
 
 ## Schedulers
 
-Three independent scheduler families are available per stage. Each is
-a dict whose keys name what's being scheduled and whose values
-configure the scheduler.
+A scheduler changes a value once per optimizer step. One mechanism
+schedules every value popcornn can change during a stage:
 
-### `lr_scheduler` — learning rate
+| Value | Where its schedulers go |
+| --- | --- |
+| The learning rate | `optimizer_params.lr_scheduler` |
+| The scale of each path-integral term | `integrator_params.path_integrand_schedulers`, keyed by integrand name |
+| The scale of each TS-loss term | `schedulers` inside `optimizer_params.ts_time_loss`, keyed by name |
+| The scale of each TS-region-loss term | `schedulers` inside `optimizer_params.ts_region_loss`, keyed by name |
+| The growing-string weight's parameters | `schedulers` inside `integrator_params.growing_string`, keyed by parameter |
 
-Any class from `torch.optim.lr_scheduler` (case-insensitive). Steps
-once per optimization iteration.
+Each scheduler is a dict `{name: <class>, <argument>: <value>, ...}`.
+`name` is any class of
+[`torch.optim.lr_scheduler`](https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate),
+case-insensitive (`cosineannealinglr`, `steplr`, `sequentiallr`, …),
+or popcornn's `anneal` (below); the other keys are the class's
+arguments. A scheduled value starts from its configured value, the
+scale or the parameter, and changes the way a learning rate would: for
+example `{name: cosineannealinglr, T_max: 100}` takes a scale from its
+configured value to 0 over 100 steps. A loss weight is held as the
+learning rate of a stand-in optimizer with no parameters, which is how
+every torch class can drive it.
 
-```yaml
-optimizer_params:
-  optimizer:
-    name: adam
-    lr: 5.0e-3
-  lr_scheduler:
-    name: cosineannealinglr
-    T_max: 1000
-    eta_min: 1.0e-5
-```
+Details:
 
-### `path_integrand_schedulers` — per-loss-term weights
+- **When values change.** Iteration $k$ of a stage uses each value at
+  step $k$, starting from $k = 0$ (the configured value); all schedulers
+  step after the optimizer step, also on iterations where a TS loss is
+  skipped.
+- **Each stage restarts its schedules**, from the stage's own settings.
+- **`anneal`** goes from the configured value to `end_value` in
+  `total_iters` steps, then holds: `{name: anneal, end_value: 1.0,
+  total_iters: 100, shape: linear}` (`shape` is `linear`, the default,
+  or `cosine`). It fills two gaps in torch: `linearlr` only scales by
+  factors in (0, 1], so it cannot ramp a weight up from 0, and
+  `cosineannealinglr` rises again after `T_max`.
+- **`sequentiallr` and `chainedscheduler`** take `schedulers` as a list
+  of scheduler dicts.
+- **Not supported:** `reducelronplateau`, which steps on a measured
+  loss rather than once per step. `lambdalr` and `multiplicativelr` need
+  a Python function, so they work only from Python, not from YAML.
+- **`constantlr` with `factor: 0`** raises `ZeroDivisionError` inside
+  torch when it ends. To turn a weight off and then on, put it inside
+  `sequentiallr`, which hands over before it ends (example below).
+- **Convergence does not wait for the schedules.** The `threshold` check
+  can end a stage before its schedules finish; while a schedule is still
+  shrinking part of the loss, the gradient norm is smaller than it will
+  be. Use `threshold: null`, or a `num_optimizer_iterations` that ends
+  with the schedule, when the schedule must run to its end.
 
-Multiplies entries of `path_integrand_scales` (in `integrator_params`)
-by a schedule. Useful for ramping one term down while another ramps up.
+### Examples
+
+Ramp `vre` in alongside `pvre` near the end of a 500-iteration stage,
+which keeps `pvre`'s speed but resolves local minima along the path
+(Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D):
 
 ```yaml
 integrator_params:
-  path_integrand_names: ['pvre', 'vre']
-  path_integrand_scales: [1.0, 0.1]
-
-optimizer_params:
+  path_integrand_names: [pvre, vre]
+  path_integrand_scales: [1.0, 0.0]
   path_integrand_schedulers:
-    pvre:
-      value: 1.0
-      name: cosine
-      start_value: 1.0
-      end_value: 0.0
-      last_step: 99
     vre:
-      value: 1.0
-      name: cosine
-      start_value: 0.0
-      end_value: 1.0
-      last_step: 99
+      name: sequentiallr
+      milestones: [400]
+      schedulers:
+        - {name: constantlr, factor: 1.0, total_iters: 1}
+        - {name: anneal, end_value: 0.1, total_iters: 100}
 ```
 
-This config ramps the pVRE term from full weight to zero, and VRE
-from zero to full weight, over the first 100 iterations.
+Leave the TS loss off for the first 3/4 of the stage, to avoid steering
+toward an inferior path, then turn it on (same note):
 
-Available scheduler types:
+```yaml
+optimizer_params:
+  ts_time_loss:
+    names: [F_mag]
+    scales: [1.0]
+    schedulers:
+      F_mag:
+        name: sequentiallr
+        milestones: [750]
+        schedulers:
+          - {name: constantlr, factor: 0.0, total_iters: 750}
+          - {name: constantlr, factor: 1.0, total_iters: 1}
+```
 
-| `name` | Behavior |
-| --- | --- |
-| `linear` | Linear interpolation from `start_value` to `end_value` over `last_step`. |
-| `cosine` | Cosine-anneal from `start_value` to `end_value` over `last_step`. |
+A cosine learning-rate decay:
+
+```yaml
+optimizer_params:
+  optimizer: {name: adam, lr: 5.0e-3}
+  lr_scheduler: {name: cosineannealinglr, T_max: 1000, eta_min: 1.0e-5}
+```
+
+## Growing-string weight
+
+The growing-string weight is a curriculum on the path integral (Hegazy
+et al., arXiv:2611.22272 (2026), Supplementary Note D). It first
+weights the path near its endpoints more than its middle, then, as its
+`strength` is scheduled to 0, weights every point evenly. Like the
+growing string method, the optimization works on the ends of the path
+first. The path integral becomes
+
+$$
+\mathcal{L} = \int_{t_0}^{t_1} w(t)\, L(t)\, dt, \qquad
+w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
+s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2},
+\tag{1}
+$$
+
+where $L(t)$ is the weighted sum of the path integrands, $t_0, t_1$ are
+the integration bounds (0 and 1), $t_m = (t_0 + t_1)/2$ their midpoint,
+$\lambda$ the `strength`, and $s$ runs from 0 at the bounds to 1 at
+$t_m$. The envelope $e$ is 0 at $s = 0$ and 1 at $s = 1$, so $w$ is 1 at
+the bounds and $1/(1 + \lambda)$ at $t_m$:
+
+| `envelope` | $e(s)$ | Parameters |
+| --- | --- | --- |
+| `sine` | $(1 - \cos \pi s)/2$ | none |
+| `poly` | $s^p$ | `order` $p > 0$, default 1 |
+| `gauss` | $\exp(-16 (1 - s)^2/\sigma) - (1 - s)\exp(-16/\sigma)$ | `variance` $\sigma > 0$, required |
+| `sine_gauss` | the product of `sine` and `gauss` | `variance`, required |
+
+`sine` is smooth at $t_m$. `poly` has a corner there (and `gauss` a tiny
+one, of size $e^{-16/\sigma}$), which costs the adaptive quadrature
+extra refinement. The weight depends on $t$ alone, so the gradient is
+$\int w(t)\, \partial L/\partial\theta\, dt$. It weights only the
+path integral, not the TS losses.
+
+```yaml
+integrator_params:
+  path_integrand_names: pvre_pseudo_huber
+  growing_string:
+    envelope: sine
+    strength: 1000.0
+    schedulers:
+      strength: {name: anneal, end_value: 0.0, total_iters: 100, shape: cosine}
+```
+
+`strength`, `order` and `variance` can each be scheduled. A schedule
+that takes `strength` below 0, or `order` or `variance` to 0 or below,
+raises `ValueError` at the next integral. With `track_loss` on, the
+reported loss is the weighted integral (1), and the convergence check
+reads the gradient of (1), so see the note on convergence above.
 
 ## Transition-state losses
 
@@ -141,7 +230,8 @@ Note B.5, Eq. B47):
 $$L_\text{TS} = \sum_j w_j\, \ell_j\big(x(t_\text{TS})\big),$$
 
 where $\ell_j$ are integrands, built-in or
-[your own](custom-integrands.md), and $w_j$ their constant weights. Set
+[your own](custom-integrands.md), and $w_j$ their weights (constant unless
+scheduled). Set
 them with the `ts_time_loss` dict of a stage's `optimizer_params`:
 
 ```yaml
@@ -151,6 +241,7 @@ optimizer_params:
     names: [F_mag]  # or [E], or [E, F_mag]
     scales: [1.0]  # default: all 1.0
     kwargs: {}  # default: none; constructor arguments per name
+    schedulers: {}  # default: none; a scheduler per name, see Schedulers
 ```
 
 The TS loss's integrands can also read `reactant_energy` and
@@ -175,8 +266,9 @@ before the Adam step. Details:
 - **No TS, no loss.** On an iteration whose path has no TS, the TS loss
   is skipped. The first skip of a stage logs a warning; every skip is
   counted in the metrics field `ts_loss_skips`.
-- Weights are constant; there are no schedulers for them. With every
-  weight 0, the loss is not evaluated.
+- **Weights can be scheduled** with `schedulers`, keyed by name (see
+  [Schedulers](#schedulers)). On an iteration where every weight is 0,
+  the loss is not evaluated.
 
 ### TS region loss
 
@@ -201,6 +293,7 @@ optimizer_params:
     scales: [1.0]  # default: all 1.0
     window: {name: fixed, half_width: 0.02}  # required
     kwargs: {}  # default: none; constructor arguments per name
+    schedulers: {}  # default: none; a scheduler per name, see Schedulers
     rtol: 1.0e-2  # default
     atol: 0.0  # default
 ```
@@ -242,7 +335,9 @@ Details:
 - **It needs `track_ts`** on in the stage; otherwise building the stage
   raises `ValueError`. On an iteration whose path has no TS, both TS
   losses are skipped, and the skip is counted once in `ts_loss_skips`.
-- Weights are constant; with every weight 0, the loss is not evaluated.
+- Weights can be scheduled with `schedulers`, keyed by name (see
+  [Schedulers](#schedulers)); on an iteration where every weight is 0,
+  the loss is not evaluated.
   On Müller-Brown the region integral took 7 to 77 extra quadrature
   points per iteration, against about 77 for the path integral.
 

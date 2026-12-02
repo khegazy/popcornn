@@ -61,7 +61,8 @@ class _StageLogger:
         self.stage_idx = stage_idx
         self.n_iter = n_iter
         terms_str = (
-            " + ".join(f"{t.name}×{t.scale:g}" for t in integrand_terms) or "<none>"
+            " + ".join(f"{t.name}×{t.scale.value:g}" for t in integrand_terms)
+            or "<none>"
         )
         thr = "—" if threshold is None else f"{threshold:.1e}"
         logger.info(

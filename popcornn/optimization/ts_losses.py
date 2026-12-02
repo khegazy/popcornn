@@ -65,27 +65,37 @@ class TSLoss:
         Constructor arguments per name, as the path integral's
         ``path_integrand_kwargs``, for example ``{"pvre_huber": {"delta":
         0.5}}``.
+    schedulers : dict, optional
+        Schedulers of the weights per name, as the path integral's
+        ``path_integrand_schedulers``; each starts from the name's scale.
+        ``PathOptimizer`` steps them once per optimizer step, also on steps
+        where the loss is skipped.
 
     Raises
     ------
     ValueError
-        If ``build_integrand_terms`` rejects the names, scales or kwargs, or
-        an integrand requires a variable this loss does not provide.
+        If ``build_integrand_terms`` rejects the names, scales, kwargs or
+        schedulers, or an integrand requires a variable this loss does not
+        provide.
     """
 
     # Variables this loss gives its integrands beyond INTEGRAND_VARIABLES.
     EXTRA_VARIABLES: ClassVar[tuple[str, ...]] = ()
 
-    def __init__(self, names, scales=None, kwargs=None):
+    def __init__(self, names, scales=None, kwargs=None, schedulers=None):
         self.terms = build_integrand_terms(
-            names, scales, kwargs, extra_variables=self.EXTRA_VARIABLES
+            names,
+            scales,
+            kwargs,
+            extra_variables=self.EXTRA_VARIABLES,
+            schedulers=schedulers,
         )
 
     @property
     def is_used(self) -> bool:
-        """True when some weight is not 0. A loss whose weights are all 0 is
-        skipped: it adds no gradient and reports no result."""
-        return any(term.scale != 0 for term in self.terms)
+        """True when some weight is not 0 at this step. A loss whose weights
+        are all 0 is skipped: it adds no gradient and reports no result."""
+        return any(term.scale.value != 0 for term in self.terms)
 
     def add_gradient(
         self, path: BasePath, integrator: PathIntegrator, samples: SamplesCache
@@ -159,14 +169,15 @@ class TSRegionLoss(TSLoss):
 
     Parameters
     ----------
-    names, scales, kwargs
+    names, scales, kwargs, schedulers
         As for ``TSLoss``.
     integrator : PathIntegrator
         The stage's integrator, the one ``PathOptimizer`` holds. The region
         integrator, built here, takes every setting from it (device, dtype
         and ``max_batch`` included) except its integrands, which are this
-        loss's own ``terms`` (the same objects, so a change to a term's scale
-        reaches both ``is_used`` and the integral), its tolerances ``rtol``
+        loss's own ``terms`` (the same objects, so a scheduled scale reaches
+        both ``is_used`` and the integral), no growing-string weight (it
+        belongs to the path integral), its tolerances ``rtol``
         and ``atol``, and ``track_ts``, which is False. These are the settings it is built
         with; each ``add_gradient`` call then adopts the settings the step's
         integral learned at run time, such as its batch size (see
@@ -208,9 +219,17 @@ class TSRegionLoss(TSLoss):
     }
 
     def __init__(
-        self, names, window, integrator, scales=None, kwargs=None, rtol=1e-2, atol=0.0
+        self,
+        names,
+        window,
+        integrator,
+        scales=None,
+        kwargs=None,
+        schedulers=None,
+        rtol=1e-2,
+        atol=0.0,
     ):
-        super().__init__(names, scales, kwargs)
+        super().__init__(names, scales, kwargs, schedulers)
         forms = ", ".join(
             f"{{'name': {name!r}, {parameter!r}: {values}}}"
             for name, (parameter, values) in self.WINDOWS.items()

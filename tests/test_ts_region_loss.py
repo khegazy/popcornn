@@ -26,7 +26,6 @@ import math
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-import numpy as np
 import pytest
 import torch
 
@@ -46,6 +45,7 @@ from tests import (
     TS_LOSS_SKIP_WARNING,
     WINDOWS,
     flat_grad,
+    gauss_legendre,
     integrand_reference,
     make_path,
     mb_popcornn,
@@ -62,9 +62,6 @@ from tests import (
 
 if TYPE_CHECKING:
     from popcornn.optimization.optimizer import StepLosses
-
-# Gauss-Legendre nodes of the reference on each side of the TS.
-GL_NODES = 200
 
 # Test 1, fresh path: (window, names, scales, norm) per case.
 FRESH_CASES = {
@@ -106,25 +103,13 @@ def region_reference(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The region loss and its gradient over the step's window, by hand.
 
-    Gauss-Legendre quadrature with ``GL_NODES`` nodes on each of ``[t_i,
-    t_TS]`` and ``[t_TS, t_f]``, with the bounds the step reports. Splitting at
-    the TS puts the corner of |F| on a converged path at a boundary.
+    Gauss-Legendre quadrature on ``[t_i, t_TS]`` and ``[t_TS, t_f]``, with
+    the bounds the step reports. Splitting at the TS puts the corner of |F| on
+    a converged path at a boundary.
     """
     t_i, t_f = (t.item() for t in losses.ts_region_loss.bounds)
-    t_ts = path.ts_time.item()
-    x, w = np.polynomial.legendre.leggauss(GL_NODES)
-    times, weights = [], []
-    for lo, hi in ((t_i, t_ts), (t_ts, t_f)):
-        times.append(0.5 * (hi - lo) * x + 0.5 * (hi + lo))
-        weights.append(0.5 * (hi - lo) * w)
-    as_tensor = {"dtype": path.dtype, "device": path.device}
-    return integrand_reference(
-        path,
-        names,
-        scales,
-        torch.tensor(np.concatenate(times), **as_tensor)[:, None],
-        torch.tensor(np.concatenate(weights), **as_tensor),
-    )
+    times, weights = gauss_legendre([t_i, path.ts_time.item(), t_f], path)
+    return integrand_reference(path, names, scales, times, weights)
 
 
 def region_step(
@@ -778,7 +763,11 @@ _FORMS = r"ts_region_loss\.window must be one of"
             for key in ("rtol", "atol")
             for value in (-1e-2, math.nan, math.inf, True, "1e-2", None)
         ],
-        ({"schedulers": {}}, TypeError, "unexpected keyword"),
+        (
+            {"schedulers": {"E": {"name": "anneal"}}},
+            ValueError,
+            "schedulers have keys not in names",
+        ),
         ({"ts_range_loss_names": ["E"]}, TypeError, "unexpected keyword"),
     ],
 )
@@ -871,7 +860,8 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         assert getattr(region_integrator, setting) == getattr(main, setting), setting
     assert torch.equal(region_integrator.initial_mesh, main.initial_mesh)
     assert region_integrator.terms is optimizer.ts_region_loss.terms
-    assert [(t.name, t.scale) for t in region_integrator.terms] == [
+    assert region_integrator.growing_string is None
+    assert [(t.name, t.scale.value) for t in region_integrator.terms] == [
         ("E", 0.5),
         ("F_mag", 2.0),
     ]

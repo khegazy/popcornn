@@ -13,11 +13,15 @@ themselves stay pure and never reach into the path object. The docs page
 from __future__ import annotations
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
+
+from popcornn.tools.scheduler import ScheduledValue
 
 logger = logging.getLogger(__name__)
 
@@ -302,15 +306,19 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
 
 @dataclass
 class IntegrandTerm:
-    """One ``(name, integrand, scale)`` entry in an integrand sum."""
+    """One ``(name, integrand, scale)`` entry in an integrand sum.
+
+    ``scale`` is a ``ScheduledValue``: its ``value`` is the weight at the
+    current optimizer step, constant unless the term has a scheduler.
+    """
 
     name: str
     integrand: PathIntegrand
-    scale: float
+    scale: ScheduledValue
 
 
 def build_integrand_terms(
-    names, scales=None, kwargs=None, extra_variables=()
+    names, scales=None, kwargs=None, extra_variables=(), schedulers=None
 ) -> list[IntegrandTerm]:
     """Look ``names`` up in ``PATH_INTEGRANDS``, instantiate, pair with scales.
 
@@ -330,12 +338,17 @@ def build_integrand_terms(
     extra_variables : tuple of str, default ()
         Variables the caller provides beyond ``INTEGRAND_VARIABLES`` (the TS
         loss's ``reactant_energy`` and ``product_energy``).
+    schedulers : dict[str, dict] or None
+        Per-term schedulers of the scale, keyed by name: settings of
+        ``popcornn.tools.scheduler.build_scheduler``, which start from the
+        term's scale. A term without an entry keeps its scale constant.
 
     Raises
     ------
     ValueError
         On unknown names, duplicate names, scale-length mismatch, ``kwargs``
-        keys that don't appear in ``names``, an integrand whose ``requires``
+        or ``schedulers`` keys that don't appear in ``names``, a scheduler
+        that ``build_scheduler`` rejects, an integrand whose ``requires``
         is a string instead of a tuple of names, or an integrand that requires
         a variable outside ``INTEGRAND_VARIABLES`` and ``extra_variables``.
     """
@@ -357,14 +370,15 @@ def build_integrand_terms(
             f"number of scales ({len(scales)})."
         )
 
-    if kwargs is None:
-        kwargs = {}
-    stray = set(kwargs) - set(names)
-    if stray:
-        raise ValueError(
-            f"The integrand kwargs have keys not in names: {sorted(stray)}; "
-            f"names = {names}."
-        )
+    kwargs = kwargs or {}
+    schedulers = schedulers or {}
+    for label, per_term in (("kwargs", kwargs), ("schedulers", schedulers)):
+        stray = set(per_term) - set(names)
+        if stray:
+            raise ValueError(
+                f"The integrand {label} have keys not in names: {sorted(stray)}; "
+                f"names = {names}."
+            )
 
     available = (*INTEGRAND_VARIABLES, *extra_variables)
     seen: set[str] = set()
@@ -394,7 +408,13 @@ def build_integrand_terms(
                     f"{list(available)}; the docs page 'Custom integrands' "
                     "says where each variable is available."
                 )
-        terms.append(IntegrandTerm(name=name, integrand=integrand, scale=float(scale)))
+        terms.append(
+            IntegrandTerm(
+                name=name,
+                integrand=integrand,
+                scale=ScheduledValue(scale, schedulers.get(name)),
+            )
+        )
     return terms
 
 
@@ -477,6 +497,137 @@ def resolve_variables(
     }
 
 
+class GrowingStringWeight:
+    r"""The growing-string weight of the path integral, a function of time.
+
+    A curriculum that first weights the path near its endpoints more than its
+    middle, then, as the scheduled ``strength`` goes to 0, weights every point
+    evenly (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D,
+    "Curriculum Optimization and Popcornn GSM"). Like the growing string
+    method, the optimization works on the ends of the path first. The path
+    integral becomes :math:`\int_{t_0}^{t_1} w(t)\, L(t)\, dt` with
+
+    .. math::
+        w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
+        s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2}, \qquad
+        t_m = \frac{t_0 + t_1}{2},
+
+    where :math:`t_0, t_1` are the integration bounds, :math:`\lambda` is
+    ``strength`` and :math:`s` runs from 0 at the bounds to 1 at their
+    midpoint :math:`t_m`. The envelope :math:`e` is 0 at :math:`s = 0` and 1
+    at :math:`s = 1`, so :math:`w` is 1 at the bounds and
+    :math:`1/(1 + \lambda)` at :math:`t_m`:
+
+    - ``"sine"``: :math:`e = (1 - \cos \pi s)/2`;
+    - ``"poly"``: :math:`e = s^p`, with :math:`p` = ``order``;
+    - ``"gauss"``: :math:`e = \exp(-16 (1 - s)^2/\sigma) - (1 - s)\exp(-16/\sigma)`,
+      with :math:`\sigma` = ``variance``; the linear term makes it 0 at
+      :math:`s = 0`;
+    - ``"sine_gauss"``: the product of ``"sine"`` and ``"gauss"``.
+
+    The weight depends on :math:`t` alone, so the gradient of the weighted
+    integral is :math:`\int w(t)\, \partial L/\partial\theta\, dt`.
+
+    Parameters
+    ----------
+    envelope : {"sine", "poly", "gauss", "sine_gauss"}
+        The envelope :math:`e`.
+    strength : float
+        :math:`\lambda \geq 0`, the starting value; schedule it to 0 to end
+        the curriculum with an even weight.
+    order : float, optional
+        :math:`p > 0` of ``"poly"``, default 1; only for ``"poly"``.
+    variance : float, optional
+        :math:`\sigma > 0` of ``"gauss"`` and ``"sine_gauss"``, required by
+        them and only for them.
+    schedulers : dict[str, dict], optional
+        Schedulers of ``strength``, ``order`` or ``variance``, keyed by
+        parameter: settings of ``popcornn.tools.scheduler.build_scheduler``,
+        which start from the parameter's value.
+
+    Raises
+    ------
+    ValueError
+        If ``envelope`` is unknown, a parameter is given to an envelope that
+        does not use it (or ``variance`` is missing), a scheduler names a
+        parameter the envelope does not use, or a parameter is outside its
+        range, here or (after scheduling) when the weight is evaluated.
+    """
+
+    # Each envelope's parameters beyond strength.
+    ENVELOPES: ClassVar[dict[str, tuple[str, ...]]] = {
+        "sine": (),
+        "poly": ("order",),
+        "gauss": ("variance",),
+        "sine_gauss": ("variance",),
+    }
+
+    def __init__(self, envelope, strength, order=None, variance=None, schedulers=None):
+        if envelope not in self.ENVELOPES:
+            raise ValueError(
+                f"growing_string.envelope must be one of {list(self.ENVELOPES)}; "
+                f"got {envelope!r}."
+            )
+        if envelope == "poly" and order is None:
+            order = 1.0
+        given = {"order": order, "variance": variance}
+        for name, value in given.items():
+            if (value is not None) != (name in self.ENVELOPES[envelope]):
+                raise ValueError(
+                    f"The {envelope!r} growing-string envelope "
+                    f"{'needs' if value is None else 'does not use'} {name}."
+                )
+        self.envelope = envelope
+        schedulers = schedulers or {}
+        # The scheduled parameters: strength and the envelope's own.
+        self.settings = {
+            name: ScheduledValue(value, schedulers.get(name))
+            for name, value in {"strength": strength, **given}.items()
+            if value is not None
+        }
+        stray = set(schedulers) - set(self.settings)
+        if stray:
+            raise ValueError(
+                f"growing_string.schedulers has keys {sorted(stray)}, which are not "
+                f"parameters of the {envelope!r} envelope: {list(self.settings)}."
+            )
+        self.check_settings()
+
+    def check_settings(self):
+        """Raise ``ValueError`` if a parameter's current value is out of range:
+        ``strength >= 0``, ``order > 0``, ``variance > 0``."""
+        for name, setting in self.settings.items():
+            if setting.value < 0 or (name != "strength" and setting.value == 0):
+                raise ValueError(
+                    f"growing_string.{name} must be "
+                    f"{'>= 0' if name == 'strength' else '> 0'}; it is "
+                    f"{setting.value} (scheduled values included)."
+                )
+
+    def __call__(self, time, t_init, t_final):
+        """The weight ``w(t)``, ``[N, 1]``, at ``time`` (``[N, 1]``) for the
+        integration bounds ``t_init`` and ``t_final``."""
+        self.check_settings()
+        value = {name: setting.value for name, setting in self.settings.items()}
+        s = 1 - (time - (t_init + t_final) / 2).abs() / ((t_final - t_init) / 2)
+        # Rounding can put s slightly below 0 at a bound (padaquad evaluates
+        # panel ends), where s ** order is NaN for a non-integer order.
+        s = s.clamp(0.0, 1.0)
+        if self.envelope == "poly":
+            envelope = s ** value["order"]
+        else:
+            envelope = 1
+            if self.envelope in ("sine", "sine_gauss"):
+                envelope = (1 - torch.cos(torch.pi * s)) / 2
+            if self.envelope in ("gauss", "sine_gauss"):
+                sigma = value["variance"]
+                envelope = envelope * (
+                    torch.exp(-16 * (1 - s) ** 2 / sigma)
+                    - (1 - s) * math.exp(-16 / sigma)
+                )
+        return 1 / (1 + value["strength"] * envelope)
+
+
 # TODO: A sum of integrands could have its own class that handles this logic
 # internally. Its callers are PathIntegrator and the TS loss.
 def evaluate_integrand_sum(
@@ -487,8 +638,9 @@ def evaluate_integrand_sum(
     cache=None,
     also_resolve=(),
     extra_variables=None,
+    weight=None,
 ):
-    """Resolve variables once, then return ``Σ scale_i · integrand_i(variables)``.
+    """Resolve variables once, then return ``w(t) Σ scale_i · integrand_i(variables)``.
 
     Each term's ``evaluate`` receives only the variables in its ``requires``,
     so reading an undeclared variable raises ``KeyError``.
@@ -503,6 +655,10 @@ def evaluate_integrand_sum(
     extra_variables : dict, optional
         Variables beyond ``INTEGRAND_VARIABLES``, added to the resolved ones
         (the TS loss's ``reactant_energy`` and ``product_energy``).
+    weight : callable, optional
+        ``w(t)``: a function of ``eval_time`` returning ``[N, 1]`` weights that
+        multiply the sum (the path integral's ``GrowingStringWeight``). None
+        weights every time by 1.
 
     Returns
     -------
@@ -533,6 +689,8 @@ def evaluate_integrand_sum(
                 f"Integrand {term.name!r} returned shape {tuple(value.shape)}; "
                 f"integrands must return shape {expected} here, one value per time."
             )
-        total = total + term.scale * value
+        total = total + term.scale.value * value
+    if weight is not None:
+        total = total * weight(eval_time)
 
     return total, variables

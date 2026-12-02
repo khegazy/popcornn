@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import torch
 
 from popcornn import Popcornn
@@ -338,6 +340,28 @@ def integrand_reference(
     )
     grads = torch.autograd.grad(value, trainable_params(path))
     return value.detach(), torch.cat([g.reshape(-1) for g in grads])
+
+
+# Gauss-Legendre nodes per interval of gauss_legendre.
+GL_NODES = 200
+
+
+def gauss_legendre(
+    edges: list[float], path: BasePath
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Gauss-Legendre nodes and weights, ``GL_NODES`` on each interval between
+    consecutive ``edges``, in the path's dtype and device: the ``times``
+    (``[K, 1]``) and ``weights`` (``[K]``) of ``integrand_reference``."""
+    x, w = np.polynomial.legendre.leggauss(GL_NODES)
+    times, weights = [], []
+    for lo, hi in itertools.pairwise(edges):
+        times.append(0.5 * (hi - lo) * x + 0.5 * (hi + lo))
+        weights.append(0.5 * (hi - lo) * w)
+    as_tensor = {"dtype": path.dtype, "device": path.device}
+    return (
+        torch.tensor(np.concatenate(times), **as_tensor)[:, None],
+        torch.tensor(np.concatenate(weights), **as_tensor),
+    )
 
 
 def mb_stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:

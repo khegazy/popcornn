@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 import torch
 from padaquad import adaptive_quadrature
 
-from .integrand import build_integrand_terms, evaluate_integrand_sum
+from .integrand import (
+    GrowingStringWeight,
+    build_integrand_terms,
+    evaluate_integrand_sum,
+)
 
 
 @dataclass(frozen=True)
@@ -50,7 +55,8 @@ class PathIntegrator:
       size) back to padaquad, which skips most adaptive-refinement cost when
       the integrand changes only slightly between optimizer steps, and finds
       the batch size only once per integrator,
-    - per-iteration ``integrand_scales`` updates so schedulers take effect,
+    - per-term scale schedulers and the growing-string weight, whose values
+      ``PathOptimizer`` steps once per optimizer step,
     - direct scatter of ``∂L/∂θ`` into ``path.parameters().grad``
       (no separate ``.backward()`` call — we integrate the gradient itself
       with ``take_gradient=False`` and write the result into ``.grad``),
@@ -73,6 +79,8 @@ class PathIntegrator:
         path_integrand_names=None,
         path_integrand_scales=None,
         path_integrand_kwargs=None,
+        path_integrand_schedulers=None,
+        growing_string=None,
         rtol=1.0,
         atol=0.0,
         norm="2",
@@ -134,6 +142,17 @@ class PathIntegrator:
             parameterized integrands (e.g. ``pvre_huber``'s ``delta``)
             need an entry; unparameterized terms ignore ``kwargs`` even
             when present.
+        path_integrand_schedulers : dict[str, dict], optional
+            Per-term schedulers of the scales, keyed by integrand name, for
+            example ``{"vre": {"name": "anneal", "end_value": 1.0,
+            "total_iters": 100}}``; each starts from the term's scale. See
+            ``popcornn.tools.scheduler`` and ``docs/advanced.md``.
+        growing_string : dict, optional
+            The growing-string weight ``w(t)`` of the path integral: the
+            arguments of ``GrowingStringWeight``, for example
+            ``{"envelope": "sine", "strength": 1000.0, "schedulers":
+            {"strength": {"name": "anneal", "end_value": 0.0, "total_iters":
+            100}}}``. ``None`` (default) weights every time by 1.
         rtol, atol : float
             Adaptive-quadrature tolerances on the gradient integral.
         norm : str, default='2'
@@ -308,7 +327,11 @@ class PathIntegrator:
                 path_integrand_names,
                 path_integrand_scales,
                 path_integrand_kwargs,
+                schedulers=path_integrand_schedulers,
             )
+        self.growing_string = (
+            None if growing_string is None else GrowingStringWeight(**growing_string)
+        )
 
         # padaquad rejects dtype=None in _set_dtype — coalesce to float64 (on
         # each call, set_dtype_by_input then switches to the dtype of the mesh
@@ -349,24 +372,9 @@ class PathIntegrator:
                 device=self.device,
             )
 
-    def update_integrand_scales(self, **kwargs):
-        """Replace one or more per-term scales. Used by schedulers to ramp
-        terms up/down between iterations."""
-        for name, scale in kwargs.items():
-            for term in self.terms:
-                if term.name == name:
-                    term.scale = float(scale)
-                    break
-            else:
-                raise KeyError(
-                    f"No integrand named {name!r} in this integrator "
-                    f"(have: {[t.name for t in self.terms]})."
-                )
-
     def integrate_path(
         self,
         path,
-        integrand_scales=None,
         t_init=0.0,
         t_final=1.0,
         settings_from=None,
@@ -400,8 +408,6 @@ class PathIntegrator:
         ----------
         path : BasePath
             Holds the trainable parameters and potential.
-        integrand_scales : dict, optional
-            Updated values for per-term scales (from schedulers).
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0
             Integration bounds, in [0, 1]. Passed to padaquad as 1-D
             ``[1]`` mesh bounds, together with the previous call's state:
@@ -418,9 +424,6 @@ class PathIntegrator:
             need not know what it is. Ignored when ``settings_from`` has not
             integrated yet. The TS region loss passes the stage's integrator.
         """
-        if integrand_scales:
-            self.update_integrand_scales(**integrand_scales)
-
         # padaquad wants 1-D ``[T]`` mesh bounds (T=1 here), not 0-d. On the
         # first call their dtype sets the solver's working precision; later calls
         # follow the mesh passed, which has that dtype (see __init__).
@@ -441,6 +444,13 @@ class PathIntegrator:
         sizes = [p.numel() for p in params]
 
         also_resolve = ("energies", "forces", "velocities") if self.track_ts else ()
+        weight = (
+            None
+            if self.growing_string is None
+            else functools.partial(
+                self.growing_string, t_init=t_init_1d, t_final=t_final_1d
+            )
+        )
 
         def _loss_and_tracked(t):
             """Evaluate the graph-live weighted integrand sum (``[N]``) and,
@@ -453,6 +463,7 @@ class PathIntegrator:
                 t,
                 path,
                 also_resolve=also_resolve,
+                weight=weight,
             )
             tracked = None
             if self.track_ts:
@@ -606,7 +617,7 @@ class PathIntegrator:
             # The main pass integrated the gradient, not the loss, so run a
             # separate detached loss integral on its own solver (own tolerances).
             def fval(t):
-                loss, _ = evaluate_integrand_sum(self.terms, t, path)
+                loss, _ = evaluate_integrand_sum(self.terms, t, path, weight=weight)
                 return loss.reshape(t.shape[0], -1).detach()  # [N, 1], bare tensor
 
             # Warm start from this solver's own state. Its first call finds its
