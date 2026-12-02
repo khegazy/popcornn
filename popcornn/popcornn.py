@@ -510,6 +510,7 @@ class Popcornn:
         # Gradient descent path optimizer
         optimizer = PathOptimizer(
             path=self.path,
+            integrator=integrator,
             **(optimizer_params or {}),
             track_ts=track_ts,
         )
@@ -557,7 +558,7 @@ class Popcornn:
         for optim_idx in range(num_optimizer_iterations):
             lr = optimizer.optimizer.param_groups[0]["lr"]
             t_step = time.perf_counter()
-            losses = optimizer.optimization_step(self.path, integrator)
+            losses = optimizer.optimization_step(self.path)
             step_s = time.perf_counter() - t_step
 
             # One dict for the progress-table row and the metrics file. The

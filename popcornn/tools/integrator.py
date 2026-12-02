@@ -270,6 +270,8 @@ class PathIntegrator:
         self.loss_rtol = loss_rtol
         self.loss_atol = loss_atol
         self.track_ts = track_ts
+        # Read by the solvers at construction only; the TS region loss copies it.
+        self.max_batch = max_batch
         self.max_iter = max_iter
         self.trade_speed_for_memory = trade_speed_for_memory
         self.evaluation_buffer = evaluation_buffer
@@ -298,7 +300,7 @@ class PathIntegrator:
         self._loss_state = None
 
         # The weighted integrand terms. Public: the TS region loss gives its
-        # integrator its own terms (see TSRegionLoss.add_gradient).
+        # integrator its own terms (see TSRegionLoss.__init__).
         if path_integrand_names is None:
             self.terms = []
         else:

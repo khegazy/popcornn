@@ -209,12 +209,14 @@ def scheduler_test(path, config, schedule_fxn, device):
 
     # Run optimizer and get integration values with scheduler
     integrator = PathIntegrator(**config["integrator_params"], device=device)
-    optimizer = PathOptimizer(path=path, **config["optimizer_params"])
+    optimizer = PathOptimizer(
+        path=path, integrator=integrator, **config["optimizer_params"]
+    )
 
     time = None
     scheduled_evals = []
     for _ in range(scheduler_config[fxn2_name]["last_step"]):
-        optimizer.optimization_step(path, integrator, time=time, update_path=False)
+        optimizer.optimization_step(path, time=time, update_path=False)
         integral_output = integrator.integral_output
         scheduled_evals.append(torch.flatten(integral_output.y, start_dim=0, end_dim=1))
         time = torch.concatenate(

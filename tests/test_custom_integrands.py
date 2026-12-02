@@ -150,7 +150,7 @@ def test_positions_reach_a_ts_loss(mb_path_cpu, integrate_gradient):
     )
     assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
     value, reference = ts_reference(mb_path_cpu, lambda out: (out.positions**2).sum())
-    assert torch.equal(losses.ts.value, value)
+    assert torch.equal(losses.ts_time_loss.value, value)
     assert torch.equal(grad, reference)
 
 
@@ -179,12 +179,16 @@ def test_registered_integrand_works_in_all_three_places(
         )
         return losses, grad
 
-    mine, grad_mine = run("my_E")
-    builtin, grad_builtin = run("E")
+    losses_mine, grad_mine = run("my_E")
+    losses_builtin, grad_builtin = run("E")
     assert path.ts_time is not None, "the test needs a path with a TS"
-    assert torch.equal(mine.path, builtin.path)
-    assert torch.equal(mine.ts.value, builtin.ts.value)
-    assert torch.equal(mine.ts_region.value, builtin.ts_region.value)
+    assert torch.equal(losses_mine.path, losses_builtin.path)
+    assert torch.equal(
+        losses_mine.ts_time_loss.value, losses_builtin.ts_time_loss.value
+    )
+    assert torch.equal(
+        losses_mine.ts_region_loss.value, losses_builtin.ts_region_loss.value
+    )
     assert torch.equal(grad_mine, grad_builtin)
 
 
@@ -210,9 +214,9 @@ def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
     losses = run(3.0)
     assert path.ts_time is not None, "the test needs a path with a TS"
     value, _ = ts_reference(path, lambda out: 3.0 * out.energies)
-    assert torch.equal(losses.ts.value, value)
+    assert torch.equal(losses.ts_time_loss.value, value)
 
-    t_i, t_f = losses.ts_region.bounds
+    t_i, t_f = losses.ts_region_loss.bounds
     reference = ts_integrator(
         CPU,
         integrate_gradient,
@@ -223,12 +227,16 @@ def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
         track_ts=False,
         track_loss=True,
     ).integrate_path(path, t_init=t_i, t_final=t_f)
-    assert torch.equal(losses.ts_region.value, reference.loss.reshape(()))
+    assert torch.equal(losses.ts_region_loss.value, reference.loss.reshape(()))
 
     # Guard: the factor changes both values, so the checks above see it.
-    unscaled = run(1.0)
-    assert not torch.equal(unscaled.ts.value, losses.ts.value)
-    assert not torch.equal(unscaled.ts_region.value, losses.ts_region.value)
+    losses_unscaled = run(1.0)
+    assert not torch.equal(
+        losses_unscaled.ts_time_loss.value, losses.ts_time_loss.value
+    )
+    assert not torch.equal(
+        losses_unscaled.ts_region_loss.value, losses.ts_region_loss.value
+    )
 
 
 @pytest.mark.parametrize(
@@ -249,7 +257,7 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, endpoint, index):
     register_integrand("barrier", Barrier)
     path = make_path(MB_IMAGES, "muller_brown", device, dtype)
     integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
-    barrier, grad_barrier = step_without_update(
+    losses, grad_barrier = step_without_update(
         path,
         integrator,
         ts_time_loss={
@@ -259,7 +267,7 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, endpoint, index):
     )
     assert path.ts_time is not None, "the test needs a path with a TS"
     expected = (path.ts_energy - path.endpoint_energies[index]).reshape(())
-    error = (barrier.ts.value.cpu() - expected).abs()
+    error = (losses.ts_time_loss.value.cpu() - expected).abs()
     assert error <= REFERENCE_TOL[dtype] * expected.abs()
     integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
     _, grad_energy = step_without_update(
@@ -308,8 +316,8 @@ def test_bond_length_example(integrate_gradient):
         **region_loss(names=["E", "bond_length"], kwargs=kwargs),
     )
     assert path.ts_time is not None, "the test needs a path with a TS"
-    assert losses.ts.value > 0
-    assert losses.ts_region.grad_norm > 0
+    assert losses.ts_time_loss.value > 0
+    assert losses.ts_region_loss.grad_norm > 0
     assert not torch.equal(grad_on, grad_off)
 
 

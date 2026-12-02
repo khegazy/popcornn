@@ -79,8 +79,8 @@ def test_ts_gradient_matches_autograd_reference(
 ):
     """Test 1. With pvre at scale 0 the path integral adds exactly zero, so
     ``param.grad`` is the TS term alone, ``sum_j w_j dl_j/dtheta`` at the TS
-    time held fixed. It, ``losses.ts.value`` and ``losses.ts.grad_norm`` match a
-    reference taken by hand. Runs on CUDA and in float32 too: the TS time
+    time held fixed. It, ``losses.ts_time_loss.value`` and
+    ``losses.ts_time_loss.grad_norm`` match a reference taken by hand. Runs on CUDA and in float32 too: the TS time
     must stay on the path's device and in its dtype. Measured worst in
     float32 over starting_mesh(0..9), both modes, CPU and A100: 0
     (2026-11-30), as in float64."""
@@ -98,9 +98,9 @@ def test_ts_gradient_matches_autograd_reference(
 
     tol = REFERENCE_TOL[dtype]
     assert (grad - reference).abs().max() <= tol * reference.abs().max()
-    assert losses.ts.value.shape == ()
-    assert abs(losses.ts.value - value) <= tol * abs(value)
-    assert abs(losses.ts.grad_norm - reference_norm) <= tol * reference_norm
+    assert losses.ts_time_loss.value.shape == ()
+    assert abs(losses.ts_time_loss.value - value) <= tol * abs(value)
+    assert abs(losses.ts_time_loss.grad_norm - reference_norm) <= tol * reference_norm
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
@@ -124,7 +124,7 @@ def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
     assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
     assert torch.equal(losses_on.path, losses_off.path)
     assert torch.equal(losses_off.total, losses_off.path)
-    assert torch.equal(losses_on.total, losses_on.path + losses_on.ts.value)
+    assert torch.equal(losses_on.total, losses_on.path + losses_on.ts_time_loss.value)
     error = (grad_on - grad_off - reference).abs().max()
     assert error <= ADDITION_ROUNDING_LIMIT * grad_off.abs().max()
 
@@ -139,23 +139,23 @@ def test_no_ts_skips_the_loss(caplog, integrate_gradient):
     path = make_path(NO_TS_IMAGES, "sphere", device, torch.float64)
     integrator_off = ts_integrator(device, integrate_gradient, **CHEAP_TOLERANCES)
     integrator_on = ts_integrator(device, integrate_gradient, **CHEAP_TOLERANCES)
-    optimizer_off = ts_optimizer(path)
-    optimizer_on = ts_optimizer(path, ts_time_loss={"names": ["F_mag"]})
+    optimizer_off = ts_optimizer(path, integrator_off)
+    optimizer_on = ts_optimizer(path, integrator_on, ts_time_loss={"names": ["F_mag"]})
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         for _ in range(3):
-            optimizer_off.optimization_step(path, integrator_off, update_path=False)
+            optimizer_off.optimization_step(path, update_path=False)
             grad_off = flat_grad(path)
-            losses = optimizer_on.optimization_step(
-                path, integrator_on, update_path=False
-            )
+            losses = optimizer_on.optimization_step(path, update_path=False)
             assert path.ts_time is None
             assert torch.equal(flat_grad(path), grad_off)
-            assert losses.ts is None
+            assert losses.ts_time_loss is None
         assert optimizer_on.ts_loss_skips == 3
         assert optimizer_off.ts_loss_skips == 0
 
-        next_stage = ts_optimizer(path, ts_time_loss={"names": ["F_mag"]})
-        next_stage.optimization_step(path, integrator_on, update_path=False)
+        next_stage = ts_optimizer(
+            path, integrator_on, ts_time_loss={"names": ["F_mag"]}
+        )
+        next_stage.optimization_step(path, update_path=False)
         assert next_stage.ts_loss_skips == 1
 
     warnings = [r for r in caplog.records if TS_LOSS_SKIP_WARNING in r.getMessage()]
@@ -173,10 +173,14 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
     device = path.device
 
     def step_converged(threshold: float, **ts_loss) -> bool:
-        optimizer = ts_optimizer(path, threshold=threshold, patience=1, **ts_loss)
-        optimizer.optimization_step(
-            path, ts_integrator(device, integrate_gradient), update_path=False
+        optimizer = ts_optimizer(
+            path,
+            ts_integrator(device, integrate_gradient),
+            threshold=threshold,
+            patience=1,
+            **ts_loss,
         )
+        optimizer.optimization_step(path, update_path=False)
         return optimizer.converged
 
     # The path gradient alone, and the TS gradients of F_mag and E at weight 1.
@@ -220,7 +224,7 @@ def test_ts_entries_none_when_loss_off_or_zero_weight(mb_path_cpu, integrate_gra
     )
     assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
     for losses in (losses_off, losses_zero):
-        assert losses.ts is None
+        assert losses.ts_time_loss is None
         assert losses.path is None
         assert losses.total is None
     assert torch.equal(grad_zero, grad_off)
@@ -282,9 +286,9 @@ def test_ts_loss_refuses_a_stale_ts(mb_path_cpu):
     """Test 6. An integrator without samples runs no TS search, so the TS
     loss would read a TS left over from an earlier step: it raises."""
     integrator = ts_integrator(mb_path_cpu.device, True, track_ts=False)
-    optimizer = ts_optimizer(mb_path_cpu, ts_time_loss={"names": ["F_mag"]})
+    optimizer = ts_optimizer(mb_path_cpu, integrator, ts_time_loss={"names": ["F_mag"]})
     with pytest.raises(ValueError, match="build it with track_ts=True"):
-        optimizer.optimization_step(mb_path_cpu, integrator, update_path=False)
+        optimizer.optimization_step(mb_path_cpu, update_path=False)
 
 
 # ---------------------------------------------------------------------------
@@ -492,14 +496,14 @@ def test_metrics_name_each_value(mb_path_cpu):
     def scalar(x):
         return torch.tensor(x, dtype=torch.float64)
 
-    region = TSLossResult(
-        value=scalar(5.0), grad_norm=scalar(6.0), bounds=(scalar(0.25), scalar(0.75))
-    )
+    bounds = (scalar(0.25), scalar(0.75))
     losses = StepLosses(
         path=scalar(1.0),
         path_grad_norm=scalar(2.0),
-        ts=TSLossResult(value=scalar(3.0), grad_norm=scalar(4.0)),
-        ts_region=region,
+        ts_time_loss=TSLossResult(value=scalar(3.0), grad_norm=scalar(4.0)),
+        ts_region_loss=TSLossResult(
+            value=scalar(5.0), grad_norm=scalar(6.0), bounds=bounds
+        ),
     )
     assert losses.metrics() == {
         "loss": 1.0,
@@ -515,7 +519,7 @@ def test_metrics_name_each_value(mb_path_cpu):
     untracked = StepLosses(
         path=None,
         path_grad_norm=scalar(2.0),
-        ts_region=TSLossResult(value=None, grad_norm=scalar(6.0), bounds=region.bounds),
+        ts_region_loss=TSLossResult(value=None, grad_norm=scalar(6.0), bounds=bounds),
     )
     metrics = untracked.metrics()
     assert [

@@ -6,7 +6,7 @@ al., arXiv:2611.22272 (2026), Supplementary Note B.5, Eq. B48). A second
 ``PathIntegrator``, owned by the ``TSRegionLoss`` that ``PathOptimizer`` builds
 from the ``ts_region_loss`` setting, integrates it. Adam steps on its gradient
 plus the others', but only the path integral's gradient norm decides
-convergence. ``StepLosses.ts_region`` holds its value, gradient norm and
+convergence. ``StepLosses.ts_region_loss`` holds its value, gradient norm and
 window.
 
 The tests are numbered 1-9 in their docstrings. They
@@ -109,7 +109,7 @@ def region_reference(
     t_TS]`` and ``[t_TS, t_f]``, with the bounds the step reports. Splitting at
     the TS puts the corner of |F| on a converged path at a boundary.
     """
-    t_i, t_f = (t.item() for t in losses.ts_region.bounds)
+    t_i, t_f = (t.item() for t in losses.ts_region_loss.bounds)
     t_ts = path.ts_time.item()
     x, w = np.polynomial.legendre.leggauss(GL_NODES)
     times, weights = [], []
@@ -134,10 +134,13 @@ def region_step(
     Returns the step's losses, the flat ``param.grad`` it left, and the
     region integrator's gradient integral.
     """
-    optimizer = ts_optimizer(path, **optimizer_kwargs)
-    losses = optimizer.optimization_step(path, integrator, update_path=False)
-    region = optimizer.ts_region_loss.integrator.integral_output
-    return losses, flat_grad(path), region.grad_integral
+    optimizer = ts_optimizer(path, integrator, **optimizer_kwargs)
+    losses = optimizer.optimization_step(path, update_path=False)
+    return (
+        losses,
+        flat_grad(path),
+        optimizer.ts_region_loss.integrator.integral_output.grad_integral,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -149,10 +152,10 @@ def converged_weights() -> dict[str, torch.Tensor]:
     path = make_path(MB_IMAGES, "muller_brown", CPU, torch.float64)
     integrator = ts_integrator(CPU, True)
     optimizer = ts_optimizer(
-        path, optimizer={"name": "adam", "lr": 1e-2}, threshold=0.1
+        path, integrator, optimizer={"name": "adam", "lr": 1e-2}, threshold=0.1
     )
     for _ in range(1000):
-        optimizer.optimization_step(path, integrator)
+        optimizer.optimization_step(path)
         if optimizer.converged:
             break
     assert optimizer.converged, "the converged path did not converge"
@@ -185,7 +188,9 @@ def _check_region_gradient(
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
     assert (grad - reference).abs().max() <= limit * reference.abs().max()
-    assert abs(losses.ts_region.grad_norm - reference_norm) <= limit * reference_norm
+    assert (
+        abs(losses.ts_region_loss.grad_norm - reference_norm) <= limit * reference_norm
+    )
 
 
 @pytest.mark.parametrize("dtype", [torch.float64])
@@ -244,8 +249,11 @@ def test_terms_add_and_path_entry_is_unchanged(
         integrator_off.integral_output.grad_integral,
     )
     assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
-    ts = losses_on.ts.value if with_ts_loss else 0.0
-    assert torch.equal(losses_on.total, losses_on.path + ts + losses_on.ts_region.value)
+    ts_time_loss_value = losses_on.ts_time_loss.value if with_ts_loss else 0.0
+    assert torch.equal(
+        losses_on.total,
+        losses_on.path + ts_time_loss_value + losses_on.ts_region_loss.value,
+    )
     error = (grad_on - grad_off - g_ts - g_region).abs().max()
     scale = torch.stack([grad_off, g_ts, g_region]).abs().max()
     assert error <= ADDITION_ROUNDING_LIMIT * scale
@@ -270,7 +278,7 @@ def test_window_follows_the_one_ts_search(mb_path_cpu, monkeypatch):
     assert len(calls) == 1
     h = WINDOWS["fixed"]["half_width"]
     expected = torch.tensor(sentinel, dtype=torch.float64)
-    t_i, t_f = losses.ts_region.bounds
+    t_i, t_f = losses.ts_region_loss.bounds
     assert torch.equal(t_i, expected - h)
     assert torch.equal(t_f, expected + h)
 
@@ -295,7 +303,9 @@ def test_fixed_window_bounds(mb_path_cpu, half_width):
     losses, _ = _window_step(mb_path_cpu, {"name": "fixed", "half_width": half_width})
     t_ts = mb_path_cpu.ts_time
     expected = (max(t_ts - half_width, 0.0), min(t_ts + half_width, 1.0))
-    assert [t.item() for t in losses.ts_region.bounds] == [float(t) for t in expected]
+    assert [t.item() for t in losses.ts_region_loss.bounds] == [
+        float(t) for t in expected
+    ]
 
 
 @pytest.mark.parametrize("n_samples", [3, 1000])
@@ -308,7 +318,7 @@ def test_samples_window_bounds(mb_path_cpu, n_samples):
     time = samples.time
     t_ts = mb_path_cpu.ts_time
     below, above = time[time < t_ts], time[time > t_ts]
-    t_i, t_f = losses.ts_region.bounds
+    t_i, t_f = losses.ts_region_loss.bounds
     if n_samples == 3:
         assert torch.equal(t_i, below[-3])
         assert torch.equal(t_f, above[2])
@@ -339,8 +349,8 @@ def _check_energy_window(
     t_ts = path.ts_time
     e_ts = path.ts_energy.item()
     for bound, side, outward in (
-        (losses.ts_region.bounds[0], time < t_ts, -1.0),
-        (losses.ts_region.bounds[1], time > t_ts, 1.0),
+        (losses.ts_region_loss.bounds[0], time < t_ts, -1.0),
+        (losses.ts_region_loss.bounds[1], time > t_ts, 1.0),
     ):
         distance = (time - t_ts) * outward
         bound_distance = (bound - t_ts) * outward
@@ -384,7 +394,7 @@ def test_wide_energy_window_reaches_the_endpoints(mb_path_cpu):
     """Test 4. With no sample below E* on a side, the bound is that side's
     endpoint: with dE far above both barriers, the window is [0, 1]."""
     losses, _ = _window_step(mb_path_cpu, {"name": "energy", "delta_energy": 1e4})
-    assert [t.item() for t in losses.ts_region.bounds] == [0.0, 1.0]
+    assert [t.item() for t in losses.ts_region_loss.bounds] == [0.0, 1.0]
 
 
 # Hand-built samples for test 4's exact bounds: times 0.05, 0.10, ..., 0.95 and
@@ -497,22 +507,20 @@ def test_no_ts_skips_both_losses_once_per_step(caplog, integrate_gradient):
     path = make_path(NO_TS_IMAGES, "sphere", CPU, torch.float64)
     integrator_off = ts_integrator(CPU, integrate_gradient, **CHEAP_TOLERANCES)
     integrator_on = ts_integrator(CPU, integrate_gradient, **CHEAP_TOLERANCES)
-    optimizer_off = ts_optimizer(path)
+    optimizer_off = ts_optimizer(path, integrator_off)
     optimizer_on = ts_optimizer(
-        path, ts_time_loss={"names": ["F_mag"]}, **region_loss("fixed")
+        path, integrator_on, ts_time_loss={"names": ["F_mag"]}, **region_loss("fixed")
     )
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         for _ in range(3):
-            optimizer_off.optimization_step(path, integrator_off, update_path=False)
+            optimizer_off.optimization_step(path, update_path=False)
             grad_off = flat_grad(path)
-            losses = optimizer_on.optimization_step(
-                path, integrator_on, update_path=False
-            )
+            losses = optimizer_on.optimization_step(path, update_path=False)
             assert path.ts_time is None
             assert path.endpoint_energies is None
             assert torch.equal(flat_grad(path), grad_off)
-            assert losses.ts is None
-            assert losses.ts_region is None
+            assert losses.ts_time_loss is None
+            assert losses.ts_region_loss is None
     assert optimizer_on.ts_loss_skips == 3
     warnings = [r for r in caplog.records if TS_LOSS_SKIP_WARNING in r.getMessage()]
     assert [r.levelno for r in warnings] == [logging.WARNING]
@@ -531,8 +539,8 @@ def test_zero_weight_region_loss_is_off(mb_path_cpu, integrate_gradient):
         **region_loss("fixed", ["E", "F_mag"], [0.0, 0.0]),
     )
     assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
-    assert losses_off.ts_region is None
-    assert losses_zero.ts_region is None
+    assert losses_off.ts_region_loss is None
+    assert losses_zero.ts_region_loss is None
     assert torch.equal(grad_zero, grad_off)
 
 
@@ -561,9 +569,11 @@ def _check_convergence_ignores_region(path: BasePath, integrate_gradient: bool):
     def integrator() -> PathIntegrator:
         return ts_integrator(path.device, integrate_gradient)
 
-    def step_converged(threshold: float, **region) -> bool:
-        optimizer = ts_optimizer(path, threshold=threshold, patience=1, **region)
-        optimizer.optimization_step(path, integrator(), update_path=False)
+    def step_converged(threshold: float, **settings) -> bool:
+        optimizer = ts_optimizer(
+            path, integrator(), threshold=threshold, patience=1, **settings
+        )
+        optimizer.optimization_step(path, update_path=False)
         return optimizer.converged
 
     # The path gradient alone, and the region gradients of F_mag and E at
@@ -578,15 +588,15 @@ def _check_convergence_ignores_region(path: BasePath, integrate_gradient: bool):
     w_up = 10 * grad_path.norm().item() / grad_f.norm().item()
     w_star = -(grad_path @ grad_e).item() / (grad_e @ grad_e).item()
     for name, weight, total_is_larger in [("F_mag", w_up, True), ("E", w_star, False)]:
-        region = region_loss("fixed", [name], [weight])
-        losses, grad = step_without_update(path, integrator(), **region)
+        settings = region_loss("fixed", [name], [weight])
+        losses, grad = step_without_update(path, integrator(), **settings)
         path_norm, total_norm = losses.path_grad_norm.item(), grad.norm().item()
         assert (total_norm > path_norm) is total_is_larger, (
             name,
             path_norm,
             total_norm,
         )
-        converged = step_converged(math.sqrt(path_norm * total_norm), **region)
+        converged = step_converged(math.sqrt(path_norm * total_norm), **settings)
         assert converged is total_is_larger, name
 
 
@@ -806,20 +816,20 @@ def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
     loss would read a TS left over from an earlier step: the shared check
     raises."""
     integrator = ts_integrator(CPU, True, track_ts=False)
-    optimizer = ts_optimizer(mb_path_cpu, **region_loss("fixed"))
+    optimizer = ts_optimizer(mb_path_cpu, integrator, **region_loss("fixed"))
     with pytest.raises(ValueError, match="build it with track_ts=True"):
-        optimizer.optimization_step(mb_path_cpu, integrator, update_path=False)
+        optimizer.optimization_step(mb_path_cpu, update_path=False)
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
-    """The region integrator has the
-    region's integrands and tolerances, ``track_ts`` off, and every other
-    setting from the main integrator, including the batch size the main
-    integrator used. Each copied setting differs from ``PathIntegrator``'s
-    default here, so leaving one out fails. Its terms are the loss's own term
-    objects, not a second set built from the same settings. It is built once
-    per optimizer."""
+    """The region integrator is built with the optimizer, before any step. It
+    has the region's integrands and tolerances, ``track_ts`` off, and every
+    other setting from the main integrator, ``max_batch`` included. Each
+    copied setting differs from ``PathIntegrator``'s default here, so leaving
+    one out fails. Its terms are the loss's own term objects, not a second set
+    built from the same settings. Steps use it and do not replace it, and its
+    batch size matches the main integrator's after a step."""
     main = ts_integrator(
         CPU,
         integrate_gradient,
@@ -836,14 +846,14 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         loss_atol=1e-6,
     )
     optimizer = ts_optimizer(
-        mb_path_cpu, **region_loss("fixed", ["E", "F_mag"], [0.5, 2.0])
+        mb_path_cpu, main, **region_loss("fixed", ["E", "F_mag"], [0.5, 2.0])
     )
-    optimizer.optimization_step(mb_path_cpu, main, update_path=False)
-    region = optimizer.ts_region_loss.integrator
+    region_integrator = optimizer.ts_region_loss.integrator
     for setting in (
         "method",
         "integrate_gradient",
         "norm",
+        "max_batch",
         "max_iter",
         "trade_speed_for_memory",
         "evaluation_buffer",
@@ -856,14 +866,22 @@ def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
         "device",
         "dtype",
     ):
-        assert getattr(region, setting) == getattr(main, setting), setting
-    assert torch.equal(region.initial_mesh, main.initial_mesh)
-    assert region._state.max_batch == main._state.max_batch == 300
-    assert region.terms is optimizer.ts_region_loss.terms
-    assert [(t.name, t.scale) for t in region.terms] == [("E", 0.5), ("F_mag", 2.0)]
-    assert (region.rtol, region.atol, region.track_ts) == (1e-2, 0.0, False)
-    optimizer.optimization_step(mb_path_cpu, main, update_path=False)
-    assert optimizer.ts_region_loss.integrator is region
+        assert getattr(region_integrator, setting) == getattr(main, setting), setting
+    assert torch.equal(region_integrator.initial_mesh, main.initial_mesh)
+    assert region_integrator.terms is optimizer.ts_region_loss.terms
+    assert [(t.name, t.scale) for t in region_integrator.terms] == [
+        ("E", 0.5),
+        ("F_mag", 2.0),
+    ]
+    assert (
+        region_integrator.rtol,
+        region_integrator.atol,
+        region_integrator.track_ts,
+    ) == (1e-2, 0.0, False)
+    for _ in range(2):
+        optimizer.optimization_step(mb_path_cpu, update_path=False)
+        assert optimizer.ts_region_loss.integrator is region_integrator
+    assert region_integrator._state.max_batch == main._state.max_batch == 300
 
 
 @pytest.mark.parametrize("track_loss", [True, False])

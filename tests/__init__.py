@@ -247,11 +247,20 @@ def ts_integrator(
     )
 
 
-def ts_optimizer(path: BasePath, **kwargs) -> PathOptimizer:
-    """Adam on ``path`` with ``track_ts`` on; ``kwargs`` add or replace settings."""
+def ts_optimizer(
+    path: BasePath, integrator: PathIntegrator | None = None, **kwargs
+) -> PathOptimizer:
+    """Adam on ``path`` with ``track_ts`` on; ``kwargs`` add or replace settings.
+
+    ``integrator`` defaults to ``ts_integrator(path.device, True)``, for tests
+    that only build the optimizer.
+    """
+    if integrator is None:
+        integrator = ts_integrator(path.device, True)
     return PathOptimizer(
         **{
             "path": path,
+            "integrator": integrator,
             "optimizer": {"name": "adam", "lr": 1e-3},
             "track_ts": True,
             **kwargs,
@@ -276,8 +285,8 @@ def step_without_update(
 
     Returns the step's losses and the flat ``param.grad`` it left.
     """
-    losses = ts_optimizer(path, **optimizer_kwargs).optimization_step(
-        path, integrator, update_path=False
+    losses = ts_optimizer(path, integrator, **optimizer_kwargs).optimization_step(
+        path, update_path=False
     )
     return losses, flat_grad(path)
 

@@ -161,6 +161,15 @@ class TSRegionLoss(TSLoss):
     ----------
     names, scales, kwargs
         As for ``TSLoss``.
+    integrator : PathIntegrator
+        The stage's integrator, the one ``PathOptimizer`` holds. The region
+        integrator, built here, takes every setting from it (device, dtype
+        and ``max_batch`` included) except its integrands, which are this
+        loss's own ``terms`` (the same objects, so a change to a term's scale
+        reaches both ``is_used`` and the integral), its tolerances ``rtol``
+        and ``atol``, and ``track_ts``, which is False. With ``max_batch``
+        None, it finds its own batch size on its first integral, as the
+        ``track_loss`` integral does.
     window : dict
         The window, required: ``{"name": <definition>, <parameter>: <value>}``
         with one of
@@ -178,7 +187,7 @@ class TSRegionLoss(TSLoss):
           with ``dE = a * (E_TS - max(E_R, E_P))`` and ``0 < a <= 1``.
     rtol, atol : float, default 1e-2 and 0.0
         Tolerances of the region integral. Every other setting of the region
-        integrator comes from the step's integrator (see ``add_gradient``).
+        integrator comes from ``integrator``.
 
     Raises
     ------
@@ -197,7 +206,9 @@ class TSRegionLoss(TSLoss):
         "barrier_fraction": ("fraction", "a number in (0, 1]"),
     }
 
-    def __init__(self, names, window, scales=None, kwargs=None, rtol=1e-2, atol=0.0):
+    def __init__(
+        self, names, window, integrator, scales=None, kwargs=None, rtol=1e-2, atol=0.0
+    ):
         super().__init__(names, scales, kwargs)
         forms = ", ".join(
             f"{{'name': {name!r}, {parameter!r}: {values}}}"
@@ -230,8 +241,7 @@ class TSRegionLoss(TSLoss):
                 f"The {window['name']!r} TS region window needs {parameter} "
                 f"to be {values}; got {value!r}."
             )
-        # padaquad makes the same check, but only when the region integrator
-        # is built, at the first step with a TS.
+        # padaquad checks them too, but accepts a bool or a string.
         for key, tol in (("rtol", rtol), ("atol", atol)):
             if isinstance(tol, bool) or not (
                 isinstance(tol, int | float) and math.isfinite(tol) and tol >= 0
@@ -240,68 +250,59 @@ class TSRegionLoss(TSLoss):
                     f"ts_region_loss.{key} must be a finite number >= 0; got {tol!r}."
                 )
         self.window = window
-        self.rtol = rtol
-        self.atol = atol
-        # Built at the first step that evaluates the loss, from the integrator
-        # that step receives (see add_gradient).
-        self.integrator = None
+        # The region integrator: integrator's settings, with no integrand
+        # names, as its terms are this loss's own (set below).
+        self.integrator = PathIntegrator(
+            method=integrator.method,
+            integrate_gradient=integrator.integrate_gradient,
+            rtol=rtol,
+            atol=atol,
+            norm=integrator.norm,
+            max_batch=integrator.max_batch,
+            trade_speed_for_memory=integrator.trade_speed_for_memory,
+            evaluation_buffer=integrator.evaluation_buffer,
+            result_device=integrator.result_device,
+            record_evaluations=integrator.record_evaluations,
+            runtime_checks=integrator.runtime_checks,
+            max_iter=integrator.max_iter,
+            track_loss=integrator.track_loss,
+            loss_rtol=integrator.loss_rtol,
+            loss_atol=integrator.loss_atol,
+            track_ts=False,
+            device=integrator.device,
+            dtype=integrator.dtype,
+            initial_mesh=integrator.initial_mesh,
+        )
+        # This loss's terms themselves, not a second set built from the same
+        # names, scales and kwargs: one set of integrand objects, each
+        # constructed once.
+        self.integrator.terms = self.terms
 
-    def add_gradient(self, path, integrator, samples):
+    # integrator is unused: the region integrator was built from it in
+    # __init__, and both losses share add_gradient's signature.
+    def add_gradient(self, path, integrator, samples):  # noqa: ARG002
         """Integrate the loss's gradient over the window into ``param.grad``.
 
-        The region integrator is built at the first call. Its integrands are
-        this loss's own ``terms`` (the same objects, so a change to a term's
-        scale reaches both ``is_used`` and the integral) and its tolerances
-        ``rtol`` and ``atol``; its ``max_batch`` is the batch size
-        ``integrator`` settled on in this step's call, and ``track_ts`` is
-        False; every other setting, device and dtype included, is read from
-        ``integrator``. It adds its gradient to ``param.grad`` out of place,
-        and reports its own gradient norm.
+        The region integrator adds its gradient to ``param.grad`` out of
+        place, and reports its own gradient norm.
 
         Raises
         ------
         ValueError
             If the window's bounds are not increasing.
         """
-        if self.integrator is None:
-            self.integrator = PathIntegrator(
-                method=integrator.method,
-                integrate_gradient=integrator.integrate_gradient,
-                # No integrand names: its terms are this loss's (below).
-                rtol=self.rtol,
-                atol=self.atol,
-                norm=integrator.norm,
-                # The batch size the main integrator settled on in this
-                # step's call, so this one runs no memory search mid-run.
-                max_batch=integrator._state.max_batch,
-                trade_speed_for_memory=integrator.trade_speed_for_memory,
-                evaluation_buffer=integrator.evaluation_buffer,
-                result_device=integrator.result_device,
-                record_evaluations=integrator.record_evaluations,
-                runtime_checks=integrator.runtime_checks,
-                max_iter=integrator.max_iter,
-                track_loss=integrator.track_loss,
-                loss_rtol=integrator.loss_rtol,
-                loss_atol=integrator.loss_atol,
-                track_ts=False,
-                device=integrator.device,
-                dtype=integrator.dtype,
-                initial_mesh=integrator.initial_mesh,
-            )
-            # This loss's terms themselves, not a second set built from the
-            # same names, scales and kwargs: one set of integrand objects,
-            # each constructed once.
-            self.integrator.terms = self.terms
         t_i, t_f = self.bounds(path, samples)
         if not bool(t_i < t_f):
             raise ValueError(
                 f"The TS region window {self.window!r} gave the bounds "
                 f"[{float(t_i)}, {float(t_f)}], which are not increasing."
             )
-        region = self.integrator.integrate_path(path, t_init=t_i, t_final=t_f)
+        region_integral = self.integrator.integrate_path(path, t_init=t_i, t_final=t_f)
         return TSLossResult(
-            value=None if region.loss is None else region.loss.reshape(()),
-            grad_norm=region.grad_norm,
+            value=None
+            if region_integral.loss is None
+            else region_integral.loss.reshape(()),
+            grad_norm=region_integral.grad_norm,
             bounds=(t_i, t_f),
         )
 

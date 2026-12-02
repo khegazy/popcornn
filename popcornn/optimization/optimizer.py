@@ -27,23 +27,23 @@ class StepLosses:
     path_grad_norm : torch.Tensor
         The norm, taken with the integrator's ``norm``, of the path integral's
         gradient: the convergence signal.
-    ts : TSLossResult or None
+    ts_time_loss : TSLossResult or None
         The TS loss ``L_TS = sum_j w_j l_j(x(t_TS))`` and the norm of its
         gradient (Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note
         B.5, Eq. B47). None when no TS loss is set, when all its weights are
         0, or when the path has no TS.
-    ts_region : TSLossResult or None
+    ts_region_loss : TSLossResult or None
         The TS region loss ``L_TSR``, the integral of the weighted integrands
         over the window ``[t_i, t_f]`` around the TS (Eq. B48 of the same
         paper), the norm of its gradient, and the window's bounds. None in
-        the same cases as ``ts``; its ``value`` is also None unless
+        the same cases as ``ts_time_loss``; its ``value`` is also None unless
         ``track_loss`` is on.
     """
 
     path: torch.Tensor | None
     path_grad_norm: torch.Tensor
-    ts: TSLossResult | None = None
-    ts_region: TSLossResult | None = None
+    ts_time_loss: TSLossResult | None = None
+    ts_region_loss: TSLossResult | None = None
 
     @property
     def total(self) -> torch.Tensor | None:
@@ -51,10 +51,10 @@ class StepLosses:
         ``path`` is None (``track_loss`` off)."""
         if self.path is None:
             return None
-        # Left to right: ((path + ts) + ts_region).
+        # Left to right: ((path + ts_time_loss) + ts_region_loss).
         others = (
             result.value
-            for result in (self.ts, self.ts_region)
+            for result in (self.ts_time_loss, self.ts_region_loss)
             if result is not None and result.value is not None
         )
         return sum(others, self.path)
@@ -62,18 +62,37 @@ class StepLosses:
     def metrics(self) -> dict[str, float | None]:
         """The losses as Python floats, under their names in the progress
         table and the metrics file; None for a loss, or a value, that is None."""
-        ts, region = self.ts, self.ts_region
         return {
             "loss": None if self.path is None else self.path.item(),
             "grad_norm": self.path_grad_norm.item(),
-            "ts_loss": None if ts is None else ts.value.item(),
-            "ts_grad_norm": None if ts is None else ts.grad_norm.item(),
-            "tsr_loss": (
-                None if region is None or region.value is None else region.value.item()
+            "ts_loss": (
+                None if self.ts_time_loss is None else self.ts_time_loss.value.item()
             ),
-            "tsr_grad_norm": None if region is None else region.grad_norm.item(),
-            "tsr_t_i": None if region is None else region.bounds[0].item(),
-            "tsr_t_f": None if region is None else region.bounds[1].item(),
+            "ts_grad_norm": (
+                None
+                if self.ts_time_loss is None
+                else self.ts_time_loss.grad_norm.item()
+            ),
+            "tsr_loss": (
+                None
+                if self.ts_region_loss is None or self.ts_region_loss.value is None
+                else self.ts_region_loss.value.item()
+            ),
+            "tsr_grad_norm": (
+                None
+                if self.ts_region_loss is None
+                else self.ts_region_loss.grad_norm.item()
+            ),
+            "tsr_t_i": (
+                None
+                if self.ts_region_loss is None
+                else self.ts_region_loss.bounds[0].item()
+            ),
+            "tsr_t_f": (
+                None
+                if self.ts_region_loss is None
+                else self.ts_region_loss.bounds[1].item()
+            ),
         }
 
 
@@ -90,6 +109,7 @@ class PathOptimizer:
     def __init__(
         self,
         path,
+        integrator,
         optimizer=None,
         track_ts=False,
         lr_scheduler=None,
@@ -104,6 +124,10 @@ class PathOptimizer:
         ----------
         path : BasePath
             The path whose parameters this optimizer steps.
+        integrator : PathIntegrator
+            The stage's integrator: every step integrates the path with it,
+            and the TS region loss builds its own integrator from its
+            settings.
         optimizer : dict
             ``{"name": <torch.optim class>, ...kwargs}``. Required.
         track_ts : bool, default=False
@@ -141,6 +165,7 @@ class PathOptimizer:
         """
         super().__init__()
 
+        self.integrator = integrator
         self.track_ts = track_ts
         self.iteration = 0
         self.threshold = threshold
@@ -148,12 +173,19 @@ class PathOptimizer:
         self._below_threshold_count = 0
 
         #####  Initialize the transition-state losses  #####
-        # Each loss is built from its settings dict; every one is evaluated at
-        # this stage's ts_search, so each needs track_ts.
+        # Each loss is built from its settings dict, plus the arguments the
+        # stage supplies (the region loss builds its integrator from the
+        # stage's); every one is evaluated at this stage's ts_search, so each
+        # needs track_ts.
         losses = {}
-        for key, loss_class, settings in (
-            ("ts_time_loss", TSTimeLoss, ts_time_loss),
-            ("ts_region_loss", TSRegionLoss, ts_region_loss),
+        for key, loss_class, settings, arguments in (
+            ("ts_time_loss", TSTimeLoss, ts_time_loss, {}),
+            (
+                "ts_region_loss",
+                TSRegionLoss,
+                ts_region_loss,
+                {"integrator": integrator},
+            ),
         ):
             if settings is None:
                 continue
@@ -162,7 +194,7 @@ class PathOptimizer:
                     f"{key} must be a dict of its settings, such as "
                     f"{{'names': ['E']}}; got {settings!r}."
                 )
-            losses[key] = loss_class(**settings)
+            losses[key] = loss_class(**settings, **arguments)
         self.ts_time_loss = losses.get("ts_time_loss")
         self.ts_region_loss = losses.get("ts_region_loss")
         if losses and not track_ts:
@@ -224,16 +256,14 @@ class PathOptimizer:
         scheduler_class = getattr(lr_scheduler, name)
         self.lr_scheduler = scheduler_class(self.optimizer, **config)
 
-    def optimization_step(
-        self, path, integrator, t_init=0.0, t_final=1.0, update_path=True
-    ):
+    def optimization_step(self, path, t_init=0.0, t_final=1.0, update_path=True):
         """
         Run one optimizer step.
 
         Steps:
 
-        1. Zero the gradients, then hand the path to
-           ``integrator.integrate_path``, which writes ``∫∂L/∂θ dt`` into
+        1. Zero the gradients, then hand the path to the stage integrator's
+           ``integrate_path``, which writes ``∫∂L/∂θ dt`` into
            ``param.grad``.
         2. With ``track_ts``, run ``path.ts_search`` on the integrator's
            samples.
@@ -251,7 +281,7 @@ class PathOptimizer:
         -------
         StepLosses
             Every loss of the step and the norm of its gradient. The full
-            path integration result stays in ``integrator.integral_output``.
+            path integration result stays in ``self.integrator.integral_output``.
 
         Raises
         ------
@@ -267,7 +297,7 @@ class PathOptimizer:
 
         # 1. The path integral. integrate_path scatters dL/dθ into
         # path.parameters().grad directly; no .backward() call here.
-        integral_output = integrator.integrate_path(
+        integral_output = self.integrator.integrate_path(
             path,
             # integrand_scales=integrand_scales,
             t_init=t_init,
@@ -287,10 +317,12 @@ class PathOptimizer:
         # the TS of the search above, which is held fixed (no gradient flows
         # through ts_search); so both need this step's search, and on a step
         # whose path has no TS both are skipped, as one skip.
-        use_ts_time = self.ts_time_loss is not None and self.ts_time_loss.is_used
-        use_ts_region = self.ts_region_loss is not None and self.ts_region_loss.is_used
-        ts = ts_region = None
-        if use_ts_time or use_ts_region:
+        use_ts_time_loss = self.ts_time_loss is not None and self.ts_time_loss.is_used
+        use_ts_region_loss = (
+            self.ts_region_loss is not None and self.ts_region_loss.is_used
+        )
+        ts_time_loss_result = ts_region_loss_result = None
+        if use_ts_time_loss or use_ts_region_loss:
             if samples is None:
                 raise ValueError(
                     "The TS losses need this step's ts_search, but the integrator "
@@ -306,19 +338,21 @@ class PathOptimizer:
                         "ts_loss_skips, not logged."
                     )
             else:
-                if use_ts_time:
-                    ts = self.ts_time_loss.add_gradient(path, integrator, samples)
-                if use_ts_region:
-                    ts_region = self.ts_region_loss.add_gradient(
-                        path, integrator, samples
+                if use_ts_time_loss:
+                    ts_time_loss_result = self.ts_time_loss.add_gradient(
+                        path, self.integrator, samples
+                    )
+                if use_ts_region_loss:
+                    ts_region_loss_result = self.ts_region_loss.add_gradient(
+                        path, self.integrator, samples
                     )
 
         path_loss = integral_output.loss
         losses = StepLosses(
             path=None if path_loss is None else path_loss.reshape(()),
             path_grad_norm=integral_output.grad_norm,
-            ts=ts,
-            ts_region=ts_region,
+            ts_time_loss=ts_time_loss_result,
+            ts_region_loss=ts_region_loss_result,
         )
 
         # 4. Convergence: the path integral's gradient norm alone (never a TS
