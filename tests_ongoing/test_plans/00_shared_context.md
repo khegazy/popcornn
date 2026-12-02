@@ -20,7 +20,7 @@ Plans 05 and 06 cover features that are currently commented out of `PathOptimize
 - #89: `PathIntegrator`'s per-point gradient uses O(N²) memory. This is relevant to test cost (see "Cost" below).
 - #90: `PathOptimizer` silently ignores unknown `optimizer_params` keys. It blocks plans 05 and 06.
 - #91: `initialize_path` returns silently when the fit does not converge. It is plan 03's error-path test.
-- #92: `popcornn/tools/tests.py` is shipped and broken.
+- #92: `popcornn/tools/tests.py` was shipped and broken; it has been removed.
 - #93: Size of `tests_ongoing/`.
 - #94: Morse and harmonic return float64 energies in float32 runs. Test 02 exposes it.
 - #95: `get_schedulers` modifies its config dict, and `last_step=1` divides by zero. Relevant to test 05.
@@ -74,8 +74,7 @@ These all come from the 0.2.0 CHANGELOG ("Changed" and "Removed") and the curren
 
 ## What `tests_ongoing/` contains (corrected)
 
-- **What is left (2026-11-30).** Only tests of features that were removed and may return are kept, as a record: the scheduler tests in `optimization/` (plan 05) and the `growing_string` loss test in `metrics/losses.py`. Tests whose replacements are in `tests/` were deleted.
-- **Benchmark JSONs.** The 8 files in `optimization/benchmarks/` (13 MB) hold reference trajectories from the pre-0.2.0 torchpathdiffeq integrator. They can't serve as references for the padaquad integrator.
+- **What is left (2026-12-02).** No tests: the scheduler tests in `optimization/` (plan 05), their 8 benchmark JSONs (13 MB, from the pre-0.2.0 torchpathdiffeq integrator) and the `growing_string` loss test in `metrics/losses.py` were remade in `tests/test_schedulers.py`, with new benchmarks in `tests/benchmarks/`, and deleted.
 - **Small input to keep.** `hard.xyz` (17 atoms, C5H10O2, 2 frames) was the one small input worth keeping; it now lives in `tests/images/hard.xyz` (moved from `configs/xyz/`), and plan 04 uses it.
 - **Code changes to schedulers and the TS loss.** The commented-out scheduler and TS-time-loss code in `optimizer.py` was disabled in commit `aaec76a` (#82). The pre-migration version is `popcornn/optimization/path_optimizer.py` at `aaec76a^`, which is the reference for plans 05 and 06.
 

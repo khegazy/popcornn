@@ -551,10 +551,10 @@ def register_envelope(name: str, envelope) -> None:
         tensor of the shape of ``s``. Its arguments after ``s`` are its
         parameters: each is set in ``growing_string`` by name, can be
         scheduled, and is required unless it has a default. A parameter
-        cannot be named ``envelope``, ``strength`` or ``schedulers``. To
-        reject a parameter value, raise ``ValueError``. ``GrowingStringWeight``
-        checks ``e(0) = 0`` and ``e(1) = 1`` whenever it is built or
-        evaluated.
+        cannot be named ``envelope``, ``strength`` or ``schedulers``, and
+        there can be no ``*args`` or ``**kwargs``. To reject a parameter
+        value, raise ``ValueError``. ``GrowingStringWeight`` checks the shape,
+        ``e(0) = 0`` and ``e(1) = 1`` whenever it is built or evaluated.
 
     Raises
     ------
@@ -564,18 +564,26 @@ def register_envelope(name: str, envelope) -> None:
         If ``name`` is a built-in envelope's name.
     """
     arguments = (
-        list(inspect.signature(envelope).parameters)
+        list(inspect.signature(envelope).parameters.values())
         if inspect.isfunction(envelope)
         else []
     )
+    # s is passed by position and the parameters by name, so *args and
+    # **kwargs could never be set.
+    named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     register(
         GROWING_STRING_ENVELOPES,
         BUILTIN_ENVELOPES,
         name,
         envelope,
-        valid=bool(arguments) and not _RESERVED_PARAMETERS & set(arguments[1:]),
+        valid=bool(arguments)
+        and arguments[0].kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        and all(argument.kind in named for argument in arguments[1:])
+        and not _RESERVED_PARAMETERS & {argument.name for argument in arguments[1:]},
         expected="envelope must be a Python function e(s, ...) whose other "
-        "arguments are its parameters, none named envelope, strength or schedulers",
+        "arguments are its parameters, named (no *args or **kwargs) and none "
+        "named envelope, strength or schedulers",
         caller="register_envelope",
         kind="envelope",
         logger=logger,
@@ -631,8 +639,9 @@ class GrowingStringWeight:
         If ``envelope`` is unknown, a parameter is given to an envelope that
         does not use it or a required one is missing, a scheduler names a
         parameter the envelope does not use, ``strength`` is below 0, or the
-        envelope rejects its parameters or is not 0 at s = 0 and 1 at s = 1,
-        here or (after scheduling) when the weight is evaluated.
+        envelope rejects its parameters or does not return a tensor of the
+        shape of s that is 0 at s = 0 and 1 at s = 1, here or (after
+        scheduling) when the weight is evaluated.
     """
 
     def __init__(self, envelope, strength, schedulers=None, **parameters):
@@ -684,8 +693,9 @@ class GrowingStringWeight:
         Raises
         ------
         ValueError
-            If ``strength`` is below 0, or the envelope rejects its parameters
-            or is not 0 at s = 0 and 1 at s = 1 (to 1e-10).
+            If ``strength`` is below 0, or the envelope rejects its parameters,
+            does not return a tensor of the shape of ``s``, or is not 0 at
+            s = 0 and 1 at s = 1 (to 1e-10).
         """
         parameters = {name: setting.value for name, setting in self.settings.items()}
         strength = parameters.pop("strength")
@@ -694,13 +704,19 @@ class GrowingStringWeight:
                 f"growing_string.strength must be >= 0; it is {strength} "
                 "(scheduled values included)."
             )
-        ends = self.envelope(
-            torch.tensor([0.0, 1.0], dtype=torch.float64), **parameters
-        )
-        if not torch.allclose(ends, ends.new_tensor([0.0, 1.0]), rtol=0.0, atol=1e-10):
+        # s = 0 and s = 1, of shape [N, 1] like the s of __call__, where an
+        # envelope of another shape would broadcast w(t) L(t) to [N, N].
+        s = torch.tensor([[0.0], [1.0]], dtype=torch.float64)
+        ends = self.envelope(s, **parameters)
+        if not (
+            isinstance(ends, torch.Tensor)
+            and ends.shape == s.shape
+            and torch.allclose(ends.to(s.dtype), s, rtol=0.0, atol=1e-10)
+        ):
             raise ValueError(
-                f"The {self.name!r} growing-string envelope must be 0 at s = 0 and "
-                f"1 at s = 1; with {parameters} it gives {ends.tolist()}."
+                f"The {self.name!r} growing-string envelope must return a tensor of "
+                f"the shape of s, 0 at s = 0 and 1 at s = 1; at s = {s.tolist()} "
+                f"with {parameters} it gives {ends!r}."
             )
         return strength, parameters
 

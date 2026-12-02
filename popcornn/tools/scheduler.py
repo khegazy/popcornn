@@ -183,7 +183,9 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     ValueError
         If the name is not in ``SCHEDULERS``, a ``SequentialLR`` holds a
         ``SequentialLR`` or ``ChainedScheduler`` after its first scheduler,
-        or a ``ChainedScheduler`` holds an ``Anneal``.
+        or a ``ChainedScheduler`` holds a scheduler that sets the value
+        outright (``Anneal``, ``OneCycleLR``, ``CyclicLR``,
+        ``CosineAnnealingWarmRestarts`` or ``LambdaLR``).
     """
     if not isinstance(settings, dict) or not isinstance(settings.get("name"), str):
         raise TypeError(
@@ -210,8 +212,10 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
         # restarts each later scheduler with step(0), which SequentialLR and
         # ChainedScheduler do not take: TypeError at the milestone, mid-stage.
         # ChainedScheduler composes schedulers that each change the value of
-        # the previous step; Anneal sets the value from its closed form, which
-        # undoes the others.
+        # the previous step. These five set the value from their own closed
+        # form, ignoring the value of the previous step, so they undo the
+        # others (and onecyclelr raises once the others outlast its
+        # total_steps).
         for position, inner in enumerate(arguments["schedulers"]):
             if (
                 name == "sequentiallr"
@@ -219,13 +223,24 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
                 and isinstance(
                     inner, lr_scheduler.SequentialLR | lr_scheduler.ChainedScheduler
                 )
-            ) or (name == "chainedscheduler" and isinstance(inner, Anneal)):
+            ) or (
+                name == "chainedscheduler"
+                and isinstance(
+                    inner,
+                    Anneal
+                    | lr_scheduler.OneCycleLR
+                    | lr_scheduler.CyclicLR
+                    | lr_scheduler.CosineAnnealingWarmRestarts
+                    | lr_scheduler.LambdaLR,
+                )
+            ):
                 raise ValueError(
                     f"{settings['name']} cannot hold {type(inner).__name__} at "
                     f"position {position} of its schedulers: sequentiallr can hold "
                     "sequentiallr or chainedscheduler only first, and "
-                    "chainedscheduler cannot hold anneal (put anneal in "
-                    "sequentiallr instead)."
+                    "chainedscheduler cannot hold anneal, onecyclelr, cycliclr, "
+                    "cosineannealingwarmrestarts or lambdalr, which set the value "
+                    "outright (put them in sequentiallr instead)."
                 )
     return SCHEDULERS[name](optimizer=optimizer, **arguments)
 
@@ -243,8 +258,8 @@ def finish_step(settings) -> int | None:
       ``total_iters``;
     - ``multisteplr``: its last milestone;
     - ``onecyclelr``: ``total_steps - 1``;
-    - ``sequentiallr``: its last milestone plus the finish step of its last
-      scheduler, which restarts at that milestone;
+    - ``sequentiallr``: its last milestone (0 if it has one scheduler) plus
+      the finish step of its last scheduler, which restarts at that milestone;
     - ``chainedscheduler``: the latest finish step of its schedulers.
 
     Every other scheduler has none: ``cosineannealinglr`` (periodic, with
@@ -287,8 +302,11 @@ def finish_step(settings) -> int | None:
             total = argument("epochs") * argument("steps_per_epoch")
         return total - 1
     if cls is lr_scheduler.SequentialLR:
+        # The last scheduler starts at the last milestone; a single scheduler
+        # (no milestones) starts at step 0.
         last = finish_step(settings["schedulers"][-1])
-        return None if last is None else settings["milestones"][-1] + last
+        start = settings["milestones"][-1] if settings["milestones"] else 0
+        return None if last is None else start + last
     if cls is lr_scheduler.ChainedScheduler:
         steps = [finish_step(inner) for inner in settings["schedulers"]]
         return None if None in steps else max(steps)

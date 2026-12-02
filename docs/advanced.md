@@ -133,13 +133,16 @@ Details:
   behavior), and a nested `sequentiallr` or `chainedscheduler` can only
   come first: torch cannot hand over to one. `chainedscheduler` applies
   every scheduler to the value of the previous step, so it cannot hold
-  `anneal`, which sets the value outright. Building the stage raises
-  `ValueError` for either.
+  `anneal`, `onecyclelr`, `cycliclr`, `cosineannealingwarmrestarts` or
+  `lambdalr`, which set the value outright and so undo the others.
+  Building the stage raises `ValueError` for either.
 - **`cycliclr` and `onecyclelr`** set the value from their own
   `base_lr` and `max_lr` and ignore the configured one. A scheduled loss
   weight stops stepping at its finish step, so `onecyclelr` then holds
-  its last value (torch's own `onecyclelr` raises if stepped past
-  `total_steps`, which still applies to a learning-rate scheduler).
+  its last value. torch's own `onecyclelr` raises if stepped past
+  `total_steps`, which still applies to a learning-rate scheduler and to
+  a `onecyclelr` that is not last in a `sequentiallr`: give each at least
+  as many steps as it runs.
 - **Not supported:** `reducelronplateau`, which steps on a measured
   loss rather than once per step.
 - **Arguments that are Python functions** (`lr_lambda` of `lambdalr` and
@@ -162,14 +165,16 @@ Details:
   the norm is small without the path having converged. So iterations
   count toward convergence only from the step at which every scheduled
   loss weight and growing-string parameter has stopped changing, its
-  *finish step*:
+  *finish step*. The weights of the TS losses count too: they are not
+  in the gradient the check reads, but they steer the path.
+  The finish steps are:
 
   | Scheduler | Finish step |
   | --- | --- |
   | `anneal`, `constantlr`, `linearlr`, `polynomiallr` | `total_iters` |
   | `multisteplr` | its last milestone |
   | `onecyclelr` | `total_steps` − 1 |
-  | `sequentiallr` | its last milestone + the finish step of its last scheduler |
+  | `sequentiallr` | its last milestone (0 with one scheduler) + the finish step of its last scheduler |
   | `chainedscheduler` | the latest finish step of its schedulers |
   | none (constant value) | 0 |
 
@@ -182,8 +187,8 @@ Details:
   iteration (counting from 0) from which the check runs; building the
   stage raises `ValueError` without it. `start_threshold_after` can also
   be given with finish steps known, and then wins. The learning-rate
-  scheduler does not count: it changes the step size, not the gradient
-  norm. The stage-start line shows the check's start, for example
+  scheduler does not count: it changes the step size, not the loss. The
+  stage-start line shows the check's start, for example
   `threshold=1.0e-01 from iter 100`.
 
 ### Examples
@@ -329,6 +334,22 @@ extra refinement. The weight depends on $t$ alone, so the gradient is
 $\int w(t)\, \partial L/\partial\theta\, dt$. It weights only the
 path integral, not the TS losses.
 
+```yaml
+integrator_params:
+  path_integrand_names: pvre_pseudo_huber
+  growing_string:
+    envelope: sine
+    strength: 1000.0
+    schedulers:
+      strength: {name: anneal, end_value: 0.0, total_iters: 100, shape: cosine}
+```
+
+`strength`, `order` and `variance` can each be scheduled. A schedule
+that takes `strength` below 0, or `order` or `variance` to 0 or below,
+raises `ValueError` at the next integral. With `track_loss` on, the
+reported loss is the weighted integral (2), and the convergence check
+reads the gradient of (2), so see the note on convergence above.
+
 ### Custom envelopes
 
 An envelope is a Python function `e(s, ...)` of the tensor `s` in
@@ -362,30 +383,16 @@ integrator_params:
       strength: {name: anneal, end_value: 0.0, total_iters: 100}
 ```
 
-popcornn checks $e(0) = 0$ and $e(1) = 1$ (to $10^{-10}$) whenever the
-weight is built or evaluated, so a wrong envelope, or a schedule that
-takes a parameter out of range, raises `ValueError`. A parameter cannot
-be named `envelope`, `strength` or `schedulers`, and a built-in name
-cannot be registered; registering one of your names again replaces it
-and logs a warning. The built-in envelopes are the functions
-`sine_envelope`, `poly_envelope`, `gauss_envelope` and
-`sine_gauss_envelope` in `popcornn.tools.integrand`.
-
-```yaml
-integrator_params:
-  path_integrand_names: pvre_pseudo_huber
-  growing_string:
-    envelope: sine
-    strength: 1000.0
-    schedulers:
-      strength: {name: anneal, end_value: 0.0, total_iters: 100, shape: cosine}
-```
-
-`strength`, `order` and `variance` can each be scheduled. A schedule
-that takes `strength` below 0, or `order` or `variance` to 0 or below,
-raises `ValueError` at the next integral. With `track_loss` on, the
-reported loss is the weighted integral (2), and the convergence check
-reads the gradient of (2), so see the note on convergence above.
+Whenever the weight is built or evaluated, popcornn checks that the
+envelope returns a tensor of the shape of `s` with $e(0) = 0$ and
+$e(1) = 1$ (to $10^{-10}$), and raises `ValueError` if not; your
+envelope's own `ValueError` for a parameter value, scheduled values
+included, reaches you the same way. A parameter cannot be named
+`envelope`, `strength` or `schedulers`, an envelope cannot take `*args`
+or `**kwargs`, and a built-in name cannot be registered; registering one
+of your names again replaces it and logs a warning. The built-in
+envelopes are the functions `sine_envelope`, `poly_envelope`,
+`gauss_envelope` and `sine_gauss_envelope` in `popcornn.tools.integrand`.
 
 ## Transition-state losses
 

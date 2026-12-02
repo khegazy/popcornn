@@ -155,11 +155,13 @@ class PathOptimizer:
             (default) starts it once every scheduled loss weight and
             growing-string parameter has stopped changing: the latest
             ``finish_step`` of ``scheduled_values`` (0 without schedules),
-            since a schedule changes the gradient norm the check reads. A
-            schedule with no finish step (for example ``cosineannealinglr``,
-            which is periodic) needs it given. The learning-rate scheduler does
-            not count: it changes the step size, not the gradient norm. Not
-            used when ``threshold`` is None.
+            since until then the loss the stage minimizes is still changing
+            (the TS losses' weights count too: they are not in the gradient
+            the check reads, but they steer the path). A schedule with no
+            finish step (for example ``cosineannealinglr``, which is periodic)
+            needs it given. The learning-rate scheduler does not count: it
+            changes the step size, not the loss. Not used when ``threshold``
+            is None.
         ts_time_loss : dict, optional
             The TS loss: the arguments of ``TSTimeLoss``, for example
             ``{"names": ["F_mag"], "scales": [1.0]}``, with optional

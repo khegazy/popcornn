@@ -73,7 +73,7 @@ class _StageLogger:
             or "<none>"
         )
         thr = "—" if threshold is None else f"{threshold:.1e}"
-        if start_threshold_after:
+        if threshold is not None and start_threshold_after:
             thr += f" from iter {start_threshold_after}"
         logger.info(
             f"── stage {stage_idx} ──  integrand: {terms_str}   "

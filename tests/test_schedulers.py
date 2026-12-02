@@ -66,6 +66,7 @@ from tests import (
     make_path,
     mb_popcornn,
     mb_stage,
+    progress_table_rows,
     region_loss,
     stage_metrics,
     ts_integrator,
@@ -340,6 +341,14 @@ FINISH_CASES = [
         },
         5,
     ),
+    (
+        {
+            "name": "sequentiallr",
+            "milestones": [],
+            "schedulers": [{"name": "linearlr", "total_iters": 3}],
+        },
+        3,
+    ),
     ({"name": "sequentiallr", **TORCH_CASES["SequentialLR"]}, None),
     ({"name": "cosineannealinglr", "T_max": 4}, None),
     ({"name": "cosineannealingwarmrestarts", "T_0": 3}, None),
@@ -440,16 +449,30 @@ def test_constant_value_finishes_at_once():
             )
             for inner in ("SequentialLR", "ChainedScheduler")
         ),
-        (
-            {
-                "name": "chainedscheduler",
-                "schedulers": [
-                    {"name": "steplr", "step_size": 1},
-                    {"name": "anneal", "end_value": 0.0, "total_iters": 2},
-                ],
-            },
-            ValueError,
-            "cannot hold Anneal at position 1",
+        *(
+            (
+                {
+                    "name": "chainedscheduler",
+                    "schedulers": [
+                        {"name": "steplr", "step_size": 1},
+                        {"name": inner, **arguments},
+                    ],
+                },
+                ValueError,
+                f"cannot hold {inner} at position 1",
+            )
+            for inner, arguments in (
+                ("Anneal", {"end_value": 0.0, "total_iters": 2}),
+                *(
+                    (inner, TORCH_CASES[inner])
+                    for inner in (
+                        "OneCycleLR",
+                        "CyclicLR",
+                        "CosineAnnealingWarmRestarts",
+                        "LambdaLR",
+                    )
+                ),
+            )
         ),
     ],
 )
@@ -457,7 +480,10 @@ def test_bad_scheduler_settings_raise(settings, error, match):
     """Test 2. Each raises when it is built. Without the checks in
     ``build_scheduler``, a later ``SequentialLR`` or ``ChainedScheduler`` in
     a ``SequentialLR`` raised ``TypeError`` only at its milestone, mid-stage,
-    and ``Anneal`` in a ``ChainedScheduler`` undid the other schedulers."""
+    and a scheduler that sets the value outright (``Anneal``, ``OneCycleLR``,
+    ``CyclicLR``, ``CosineAnnealingWarmRestarts``, ``LambdaLR``) in a
+    ``ChainedScheduler`` undid the other schedulers; ``OneCycleLR`` raised
+    once they outlasted its ``total_steps``."""
     with pytest.raises(error, match=match):
         ScheduledValue(1.0, settings)
 
@@ -761,8 +787,21 @@ def test_registered_envelope_is_used_by_name(
         ("mine", lambda: 1.0, TypeError, "must be a Python function"),
         ("mine", lambda s, strength: s, TypeError, "none named envelope, strength"),
         ("mine", lambda s, schedulers: s, TypeError, "none named envelope, strength"),
+        ("mine", lambda s, **kw: s, TypeError, r"no \*args or \*\*kwargs"),
+        ("mine", lambda s, *a: s, TypeError, r"no \*args or \*\*kwargs"),
+        ("mine", lambda *, s: s, TypeError, "must be a Python function"),
     ],
-    ids=["builtin", "name-not-str", "a-str", "no-s", "strength", "schedulers"],
+    ids=[
+        "builtin",
+        "name-not-str",
+        "a-str",
+        "no-s",
+        "strength",
+        "schedulers",
+        "kwargs",
+        "args",
+        "keyword-s",
+    ],
 )
 def test_bad_envelope_registration_raises(
     envelope_registry, name, envelope, error, match
@@ -775,16 +814,27 @@ def test_bad_envelope_registration_raises(
 @pytest.mark.parametrize(
     ("envelope", "settings", "match"),
     [
-        (lambda s: 1 - s, {}, "must be 0 at s = 0 and 1 at s = 1"),
-        (lambda s: 2 * s, {}, "must be 0 at s = 0 and 1 at s = 1"),
+        (lambda s: 1 - s, {}, "0 at s = 0 and 1 at s = 1"),
+        (lambda s: 2 * s, {}, "0 at s = 0 and 1 at s = 1"),
+        (lambda s: s[:, 0], {}, "must return a tensor of the shape of s"),
+        (lambda s: 0.5, {}, "must return a tensor of the shape of s"),
         (smoothstep_envelope, {"sharpness": -1.0}, "sharpness must be > 0"),
         (smoothstep_envelope, {"width": 1.0}, "does not use width"),
     ],
-    ids=["reversed", "unnormalized", "rejected-parameter", "unknown-parameter"],
+    ids=[
+        "reversed",
+        "unnormalized",
+        "drops-a-dimension",
+        "not-a-tensor",
+        "rejected-parameter",
+        "unknown-parameter",
+    ],
 )
 def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, match):
     """Test 3. A registered envelope that is not 0 at s = 0 and 1 at s = 1,
-    or whose parameters are wrong, raises when the weight is built."""
+    does not return a tensor of the shape of ``s`` (one of shape [N] would
+    broadcast the weighted integrand to [N, N]), or whose parameters are
+    wrong, raises when the weight is built."""
     register_envelope("mine", envelope)
     with pytest.raises(ValueError, match=match):
         GrowingStringWeight("mine", 1.0, **settings)
@@ -1139,6 +1189,44 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
             ), (stage_idx, key)
 
 
+@pytest.mark.parametrize(
+    ("threshold", "start", "shown", "converged_at"),
+    [
+        (1e10, None, "1.0e+10 from iter 2", 2),
+        (1e10, 1, "1.0e+10 from iter 1", 1),
+        (None, 1, "—", None),
+    ],
+    ids=["from-the-schedule", "given", "no-threshold"],
+)
+def test_start_threshold_after_from_a_config(
+    capsys, cheap_integrator_params, threshold, start, shown, converged_at
+):
+    """Test 5. ``start_threshold_after`` reaches the stage from its
+    ``optimizer_params``, or comes from the path scale's schedule (2 steps);
+    the stage-start line shows it only when the stage has a threshold. With a
+    threshold every step passes (1e10), the stage converges at the check's
+    first iteration."""
+    stage = mb_stage(
+        {
+            **cheap_integrator_params,
+            "integrate_gradient": False,
+            "path_integrand_schedulers": {
+                "pvre": {"name": "anneal", "end_value": 0.5, "total_iters": 2}
+            },
+        },
+        n_iter=4,
+        track_ts=False,
+        optimizer={"threshold": threshold, "start_threshold_after": start},
+    )
+    flags = mb_popcornn().optimize_path(stage)
+    screen = capsys.readouterr().out.splitlines()
+    header = next(line for line in screen if "── stage 0 ──" in line)
+    assert f"threshold={shown}   n_iter=4" in header
+    assert flags == [converged_at is not None]
+    rows = progress_table_rows(screen)
+    assert len(rows) == (4 if converged_at is None else converged_at + 1)
+
+
 @pytest.mark.parametrize("case", list(GROWING_STRING_CASES))
 @pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
 def test_growing_string_runs_on_each_potential(
@@ -1213,7 +1301,10 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
     pvre is ramped from 1 to 0 and vre from 0 to 1 with ``anneal`` of
     ``shape`` over 124 steps (the removed schedulers' ``last_step: 125``),
     then held, for 150 Adam steps on ``potential``, in float64 on the CPU
-    with a fixed seed and starting mesh. Returns the final path at 101 times
+    with a fixed seed and starting mesh. The integrator has the coarse
+    ``cheap_integrator_settings()``: the benchmark checks that the trajectory
+    does not change, not that its integrals are accurate. Returns the final
+    path at 101 times
     (time, positions, velocities, energies, forces) and its TS
     (``Popcornn.get_ts``), as lists.
     """
