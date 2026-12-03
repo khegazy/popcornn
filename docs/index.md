@@ -13,7 +13,8 @@ MACE or Orb. The method is described in Hegazy et al., 2026,
 from popcornn import Popcornn
 
 adam = {"optimizer": {"name": "adam", "lr": 0.01}, "threshold": 0.1}
-# The reactant is the first structure in the file, the product the last.
+# The reactant is the first structure in the file, the product the last. For UMA
+# omol, each structure's atoms.info must hold its charge and spin multiplicity.
 run = Popcornn(images="reaction.xyz", path_params={"name": "mlp"})
 run.optimize_path(
     # Stage 1: bend the starting path so that no atoms overlap (cheap).
@@ -88,6 +89,9 @@ errors. Also the starting point for AI agents.
 
 ## Know these before your first run
 
+- **Set the charge and spin multiplicity** in each structure's `atoms.info`
+  when the energy model needs them, as UMA's `omol` task does; a missing
+  value is read as 0 ({ref}`tags-charge-and-spin`).
 - **Relax the reactant and product first**, on the same energy model and
   settings popcornn will use. popcornn does not relax them, and a run can
   converge without finding a transition state if they are not minima
@@ -117,8 +121,12 @@ errors. Also the starting point for AI agents.
 | Write my own integrand, potential, path or scheduler | {doc}`user_guide/extending` |
 | See the math behind the convergence recipe | {doc}`theory/derivation` |
 
-**For AI agents:** the site's root has [`llms.txt`](https://khegazy.github.io/popcornn/llms.txt), an index of
-these pages, and [`llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt), every page as plain text.
+**For AI agents:** the site's root has
+[`llms.txt`](https://khegazy.github.io/popcornn/llms.txt), an index of these
+pages, and two plain-text copies of them:
+[`llms-core.txt`](https://khegazy.github.io/popcornn/llms-core.txt) (what a
+run needs) and [`llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt)
+(every page, API reference included).
 Start with the {doc}`getting_started/quick_reference`.
 
 ```{toctree}

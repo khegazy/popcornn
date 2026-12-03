@@ -42,8 +42,8 @@ writing the output: 3.4 s for the 49 iterations of the `repel` stage and
 12.0 min for the 142 iterations of the UMA stage, about 5 s per iteration
 (see the {doc}`index` table).
 
-**On a CPU** it runs (set `device: cpu`, add `max_batch: 20` to the UMA
-stage's `integrator_params`, and add `trade_speed_for_memory: false` to the
+**On a CPU** it runs (set `device: cpu`, add `max_batch: 1000` to the `repel`
+stage's `integrator_params` and `max_batch: 20` to the UMA stage's, and add `trade_speed_for_memory: false` to the
 `integrator_params` of both stages), but slowly: with 8 CPU threads on a NERSC
 Perlmutter login node, its UMA stage took 105 to 366 s per iteration and
 over 14 GB of memory, so the 142 iterations it needed on the GPU would take

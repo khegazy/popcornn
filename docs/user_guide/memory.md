@@ -316,12 +316,9 @@ path_params:
 ```
 
 **Changing `width` changes the convergence threshold**, as any other change
-to the network does. The measured $\sigma_{\min}$ is 0.90 for the default
-network and 0.71 for `width: 64`, so Eq. (2) of {ref}`choosing-threshold`
-gives 0.090 and 0.071 at a target force norm of 0.05. The shipped
-`threshold: 0.1` is the 0.090 rounded up; for `width: 64` use
-`threshold: 0.07`. {ref}`sigma-min-other-settings` gives the measurements
-and shows how to compute the threshold for your settings.
+to the network does: for `width: 64` use `threshold: 0.07` instead of the
+shipped 0.1. {ref}`sigma-min-other-settings` gives the measurements and
+shows how to compute the threshold for your settings.
 
 (cpu-offload)=
 ## 5. Running on the CPU

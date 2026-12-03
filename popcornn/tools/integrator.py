@@ -231,7 +231,7 @@ class PathIntegrator:
             is the integration device, it saves nothing, and padaquad warns
             so at the first integral of each solver; set it to False there.
             See :ref:`Memory options <memory-options>`.
-        evaluation_buffer : int or None, default 5 * 2**30
+        evaluation_buffer : int or None, default 5368709120
             The bytes of integrand values (5 GiB by default) that may wait
             on the device before their quadrature is computed; None computes
             it after every call (padaquad's default). A pass whose values

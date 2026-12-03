@@ -148,8 +148,9 @@ coordinates at the TS, which is not fmax (see {ref}`force-norm`).
   The {confval}`initialization_params.device` defaults to the GPU when one
   is available.
 
-**On a CPU**, add {confval}`integrator_params.max_batch` to the UMA stage,
-starting at about 20 (enough for 13 atoms on UMA) and lowering it if the
+**On a CPU**, add {confval}`integrator_params.max_batch` to every stage, as
+{ref}`first-run-cpu` explains: 1000 for the `repel` stage, and for the UMA
+stage about 20 (enough for 13 atoms on UMA), lowering it if the
 process runs out of memory or is killed; each point needs second
 derivatives of the energy, so the memory of one call grows faster than the
 number of points in it (see {ref}`max-batch`). Also add

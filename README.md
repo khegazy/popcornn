@@ -59,7 +59,11 @@ run = Popcornn(
 converged = run.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
-        "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
+        "integrator_params": {
+            "path_integrand_names": "pvre",
+            "max_batch": 1000,  # on a CPU, cap the points per call
+            "trade_speed_for_memory": False,  # saves nothing on a CPU
+        },
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -70,6 +74,9 @@ ts = run.get_ts()  # the transition state (a dict; ase.Atoms for atoms)
 path = run.get_discrete_path()  # 101 points along the path
 ```
 
+padaquad, the package that computes the path integrals, may log that an
+integral "did not converge"; in this run that is expected
+([why](https://khegazy.github.io/popcornn/user_guide/output.html#normal-run-warnings)).
 The same run can be written as a YAML file and run with the script in the
 `examples/` folder of the repository, which also holds configurations up to a
 13-atom organic reaction on UMA:

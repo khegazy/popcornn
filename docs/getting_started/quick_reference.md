@@ -4,9 +4,11 @@ One page for readers who know what popcornn does and want the essentials:
 a minimal run, the keys that matter, what comes back, what the errors mean,
 and where each topic lives. Agents can also read the whole site as plain
 text: it provides [`/llms.txt`](https://khegazy.github.io/popcornn/llms.txt)
-(an index of the pages) and
+(an index of the pages),
+[`/llms-core.txt`](https://khegazy.github.io/popcornn/llms-core.txt) (getting
+started, this page, the configuration reference and the examples) and
 [`/llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt) (every
-page in one file).
+page, API reference included).
 
 ## CPU smoke test
 
@@ -54,9 +56,8 @@ Python ({class}`~popcornn.Popcornn`, then
 ```python
 from popcornn import Popcornn
 
-mep = Popcornn(
-    images="my_reaction.xyz", path_params={"name": "mlp"}
-)  # charge=0 spin=1 in each frame
+# For UMA omol, every frame's atoms.info holds charge and spin, e.g. 0 and 1.
+mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
 converged = mep.optimize_path(
     {
         "potential_params": {

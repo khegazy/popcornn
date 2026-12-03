@@ -27,6 +27,7 @@ from types import MethodType
 from typing import TYPE_CHECKING
 
 from sphinx.util.osutil import SEP
+from sphinx.writers import text as text_writer
 from sphinx.writers.text import TextTranslator
 
 if TYPE_CHECKING:
@@ -45,6 +46,11 @@ SECTIONS = (
 )
 CORE = ("getting_started", "configuration", "examples")
 NOT_IN_FULL = ("release_notes", "development")
+
+
+# Paragraphs are written as one line each: the text builder's wrapping at 70
+# columns would break link targets at their hyphens.
+_NO_WRAP = 10**6
 
 
 class _LinkedTextTranslator(TextTranslator):
@@ -126,7 +132,11 @@ def _write_llms_files(app: Sphinx, exception: Exception | None) -> None:
             setattr(visitor, f"visit_{name}", MethodType(visit, visitor))
             if depart:
                 setattr(visitor, f"depart_{name}", MethodType(depart, visitor))
-        doctree.walkabout(visitor)
+        maxwidth, text_writer.MAXWIDTH = text_writer.MAXWIDTH, _NO_WRAP
+        try:
+            doctree.walkabout(visitor)
+        finally:
+            text_writer.MAXWIDTH = maxwidth
         return visitor.body.strip()
 
     project, version = app.config.project, app.config.release

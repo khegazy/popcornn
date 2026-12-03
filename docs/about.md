@@ -2,7 +2,7 @@
 
 popcornn is developed at the University of California, Berkeley and Lawrence
 Berkeley National Laboratory; the package's authors are listed in its
-`pyproject.toml`, and the paper's authors in the citation below. The
+[`pyproject.toml`](https://github.com/khegazy/popcornn/blob/main/pyproject.toml), and the paper's authors in the citation below. The
 source code, issues and pull requests are at
 [https://github.com/khegazy/popcornn](https://github.com/khegazy/popcornn/).
 
