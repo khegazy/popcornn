@@ -58,6 +58,8 @@ class Images:
         UMA's ``omol`` task it is the spin multiplicity :math:`2S + 1`, so 0 is
         not a valid value there. The value, 0 included, is written into
         every structure popcornn returns.
+    template : ase.Atoms or None
+        A copy of the first image as given, without its calculator: its ``info``, per-atom arrays (such as initial magnetic moments) and constraints are kept as they are, with no defaults filled in. An ASE calculator given as a stage's potential is handed copies of it with only the positions changed, and :meth:`Popcornn.get_ts <popcornn.Popcornn.get_ts>` returns the TS built from it, so that the calculator sees the structure you would give it yourself. None for bare coordinates.
     """
 
     image_type: type
@@ -69,6 +71,7 @@ class Images:
     tags: torch.Tensor = None
     charge: torch.Tensor = None
     spin: torch.Tensor = None
+    template: ase.Atoms = None
 
     def __len__(self):
         """Return the number of images."""
@@ -243,6 +246,7 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
             tags=tags,
             charge=charge,
             spin=spin,
+            template=raw_images[0].copy(),  # Atoms.copy leaves out the calculator
         )
     else:
         raise ValueError(
