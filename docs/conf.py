@@ -111,3 +111,13 @@ llms_txt_summary = (
     "energy model (analytic surfaces, pair potentials, or machine-learned "
     "interatomic potentials such as UMA, MACE and Orb)."
 )
+
+
+def _hide_private_bases(app, name, obj, options, bases):  # noqa: ARG001 (Sphinx event signature)
+    """Leave private base classes (``_TSLoss``) out of a class's "Bases" line."""
+    bases[:] = [base for base in bases if not base.__name__.startswith("_")]
+
+
+def setup(app):
+    """Connect the event handlers of this configuration."""
+    app.connect("autodoc-process-bases", _hide_private_bases)

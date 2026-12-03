@@ -42,9 +42,12 @@ Reading the entries:
   forces in eV/Å. The two-dimensional analytic surfaces are unitless.
 - **The path parameter `t`** runs from 0 at the reactant to 1 at the product.
   It labels points along the path; it is not physical time.
-- **Unknown keys are errors.** A misspelled key in a stage dict, in
-  `optimizer_params`, or in a TS-loss dict raises `TypeError` when the stage
-  is built, before any iteration runs.
+- **Unknown keys are errors.** A misspelled key in any section raises
+  `TypeError`: in `initialization_params` when `Popcornn(...)` is called, and
+  in a stage (its own keys, `potential_params`, `integrator_params`,
+  `optimizer_params`, or a TS-loss dict) when the stage is built, before its
+  first iteration. A required key that is missing raises an error that names
+  it; its entry below says which error and when.
 
 (initialization_params)=
 ## `initialization_params`
@@ -129,12 +132,16 @@ takes a dict of the same form:
 
 ```yaml
 path_integrand_schedulers:
-  pvre:
-    name: cosineannealinglr   # a torch.optim.lr_scheduler class, or anneal
-    T_max: 100
+  vre:
+    name: anneal        # popcornn's anneal, or a torch.optim.lr_scheduler class
+    end_value: 0.0
+    total_iters: 200
 ```
 
-`name` is any class of `torch.optim.lr_scheduler` (case-insensitive) except
+This one lowers the weight of a `vre` term from its configured scale to 0 over
+200 iterations, then holds it there; the convergence check waits until then
+({confval}`optimizer_params.start_threshold_after`). `name` is any class of
+`torch.optim.lr_scheduler` (case-insensitive) except
 `reducelronplateau`, popcornn's own {class}`~popcornn.tools.scheduler.Anneal`
 (`anneal`), or a class added with
 {func}`~popcornn.tools.register_scheduler`. Every other key is passed to the

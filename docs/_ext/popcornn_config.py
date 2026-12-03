@@ -16,6 +16,9 @@ Usage, in a MyST page::
     ```
 
 The target is a class (its ``__init__`` is read) or a function or method.
+Each entry's default is the one the docstring's type line states
+(``float, default 1.0``), otherwise the signature's (so ``None`` is shown),
+except for a key whose description starts with "Required".
 ``:exclude:`` lists the parameters that popcornn fills in itself, which are
 not configuration keys. The build fails if a parameter of the signature is
 neither documented nor excluded, or if a documented or excluded name is not a
@@ -70,9 +73,10 @@ def config_entries(
     """
     obj = _resolve(dotted)
     func = obj.__init__ if inspect.isclass(obj) else obj
+    parameters = inspect.signature(func).parameters
     signature = {
         name
-        for name, p in inspect.signature(func).parameters.items()
+        for name, p in parameters.items()
         if name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
     }
     entries, documented = [], set()
@@ -85,7 +89,19 @@ def config_entries(
         if set(names) & exclude:
             continue
         match = _TYPE_DEFAULT.match(param.type.strip())
-        entries.append((names, match["type"], match["default"], list(param.desc)))
+        default = match["default"]
+        # A key documented without a default shows the signature's, so that a
+        # default of None is shown too; a key whose description starts with
+        # "Required" shows none.
+        first = names[0]
+        if (
+            default is None
+            and first in parameters
+            and parameters[first].default is not inspect.Parameter.empty
+            and not " ".join(param.desc).startswith("Required")
+        ):
+            default = repr(parameters[first].default)
+        entries.append((names, match["type"], default, list(param.desc)))
     missing = signature - documented - exclude
     unknown = (documented | exclude) - signature
     if missing or unknown:
