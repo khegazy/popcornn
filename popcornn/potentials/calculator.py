@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import threading
 import weakref
 from concurrent.futures import ThreadPoolExecutor
@@ -38,17 +39,54 @@ _WORKER: ThreadPoolExecutor | None = None
 _WORKER_LOCK = threading.Lock()
 
 
+def _forget_worker():
+    """Drop the worker in a forked child process, which inherits the executor but not its thread."""
+    global _WORKER, _WORKER_LOCK  # noqa: PLW0603
+    _WORKER = None
+    _WORKER_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_worker)
+
+
+def _torch_thread_state():
+    """Return the calling thread's current CUDA device and default device, which are per thread."""
+    cuda_device = (
+        torch.cuda.current_device()
+        if torch.cuda.is_available() and torch.cuda.is_initialized()
+        else None
+    )
+    return cuda_device, torch.get_default_device()
+
+
+def _call_with_torch_thread_state(state, function, *args):
+    """Set the caller's CUDA device and default device on this thread, then call ``function(*args)``."""
+    cuda_device, default_device = state
+    if cuda_device is not None and torch.cuda.current_device() != cuda_device:
+        torch.cuda.set_device(cuda_device)
+    if torch.get_default_device() != default_device:
+        torch.set_default_device(default_device)
+    return function(*args)
+
+
 def _run_on_worker(function, *args):
-    """Call ``function(*args)`` on the calculator worker thread and return its result."""
+    """Call ``function(*args)`` on the calculator worker thread and return its result.
+
+    The caller's current CUDA device and default device, which PyTorch keeps per thread, are set on the worker first, so that a calculator that relies on them behaves as it does when called directly.
+    """
     global _WORKER  # noqa: PLW0603
+    if threading.current_thread().name.startswith("popcornn-calculator"):
+        return function(*args)  # already on the worker: waiting would deadlock
     with _WORKER_LOCK:
         if _WORKER is None:
             _WORKER = ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix="popcornn-calculator"
             )
-    if threading.current_thread().name.startswith("popcornn-calculator"):
-        return function(*args)  # already on the worker: waiting would deadlock
-    return _WORKER.submit(function, *args).result()
+        worker = _WORKER
+    return worker.submit(
+        _call_with_torch_thread_state, _torch_thread_state(), function, *args
+    ).result()
 
 
 @torch.library.custom_op("popcornn::calculator_force_vjp", mutates_args=())

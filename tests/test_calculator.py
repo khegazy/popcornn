@@ -11,6 +11,10 @@ These tests need no MLIP package, so they run in CI.
 
 from __future__ import annotations
 
+import multiprocessing
+import os
+import sys
+
 import numpy as np
 import pytest
 import torch
@@ -223,8 +227,8 @@ def test_calculator_potential_rejects_bad_settings(kwargs, match):
 
 @pytest.mark.parametrize(
     "potential_params",
-    [{}, {"name": "lennard_jones", "calculator": None}],
-    ids=["neither", "both"],
+    [{}, {"name": None}, {"name": "lennard_jones", "calculator": EMT()}],
+    ids=["neither", "none", "both"],
 )
 def test_stage_needs_name_or_calculator(potential_params):
     mep = Popcornn(
@@ -253,6 +257,63 @@ def test_get_potential_needs_name_or_calculator(kwargs):
     images = process_images(LJ13, device=CPU, dtype=torch.float64)
     with pytest.raises(ValueError, match="either"):
         get_potential(images=images, device=CPU, dtype=torch.float64, **kwargs)
+
+
+def test_calculator_rejects_other_keys():
+    """With a calculator, a key other than finite_difference_step is a mistake, not a fallback."""
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+    with pytest.raises(TypeError, match="model_name"):
+        get_potential(
+            calculator=_lj_calculator(),
+            model_name="uma-s-1p1",
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+
+
+def _evaluate_in_child(queue):
+    """Evaluate and differentiate a calculator potential, in a forked child process."""
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+    potential = get_potential(
+        calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
+    )
+    positions = images.positions.clone().requires_grad_()
+    output = potential(positions)
+    (grad,) = torch.autograd.grad(output.forces.square().sum(), positions)
+    queue.put(float(grad.norm()))
+
+
+@pytest.mark.skipif(
+    "fork" not in multiprocessing.get_all_start_methods()
+    or (
+        sys.platform == "darwin"
+        and os.environ.get("OBJC_DISABLE_INITIALIZE_FORK_SAFETY") != "YES"
+    ),
+    reason="no fork, or macOS, whose Objective-C runtime aborts a child forked "
+    "after PyTorch started (set OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES to run it)",
+)
+def test_calculator_potential_works_in_a_forked_child():
+    """A child forked after the parent used the calculator worker thread starts a worker of its own.
+
+    The child inherits the worker's executor but not its thread; without
+    resetting it at fork, the child's first calculator call waits forever.
+    """
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+    potential = get_potential(
+        calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
+    )
+    potential(images.positions.clone().requires_grad_())  # starts the worker
+    context = multiprocessing.get_context("fork")
+    queue = context.Queue()
+    child = context.Process(target=_evaluate_in_child, args=(queue,))
+    child.start()
+    child.join(timeout=60)
+    if child.is_alive():
+        child.kill()
+        pytest.fail("the forked child hung")
+    assert child.exitcode == 0
+    assert queue.get(timeout=5) > 0
 
 
 def test_calculator_potential_rejects_bare_coordinates():
@@ -472,6 +533,40 @@ def test_failing_native_route_falls_back_to_finite_differences(monkeypatch, capl
     assert "differs from the calculator" in caplog.text
 
 
+def test_subclass_that_overrides_calculate_is_not_run_natively(monkeypatch, caplog):
+    """A subclass of a native calculator class with its own calculate runs through that method.
+
+    Running the parent's model natively would silently drop the override, for
+    example a restraint that is zero at the reactant, where the stage-build
+    check compares the two. ASE's ``LennardJones`` is declared native, so the
+    parent class attempts the native route (and falls back with a warning),
+    while the subclass goes straight to the finite-difference route.
+    """
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+    monkeypatch.setitem(
+        potentials._NATIVE_CALCULATORS, ("ase", "LennardJones"), "lennard_jones"
+    )
+
+    class Restrained(AseLennardJones):
+        def calculate(self, *args, **kwargs):
+            super().calculate(*args, **kwargs)
+
+    with caplog.at_level("WARNING", logger="popcornn.potentials"):
+        potential = get_potential(
+            calculator=Restrained(epsilon=1.0, sigma=1.0, rc=1e3),
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+    assert isinstance(potential, CalculatorPotential)
+    assert caplog.text == ""
+
+    class Renamed(AseLennardJones):
+        """A subclass that changes nothing about the energy goes native."""
+
+    assert potentials._native_name(Renamed()) == "lennard_jones"
+
+
 def _check_native_route(calc, images_path, potential_class, dtype, tol, weights):
     """Check a native route against its calculator: values, Hessian-vector product, weights left alone.
 
@@ -531,6 +626,21 @@ def _check_native_route(calc, images_path, potential_class, dtype, tol, weights)
     return frames
 
 
+def _check_name_route(frames, calc, dtype, tol, name, **keys):
+    """The potential by ``name`` matches the calculator's native route, with a force graph."""
+    images = process_images(frames, device=CPU, dtype=dtype)
+    by_name = get_potential(name, images=images, device=CPU, dtype=dtype, **keys)
+    by_calculator = get_potential(
+        calculator=calc, images=images, device=CPU, dtype=dtype
+    )
+    positions = images.positions.clone().requires_grad_()
+    expected, output = by_calculator(positions), by_name(positions)
+    assert output.forces.grad_fn is not None
+    assert output.energies.grad_fn is not None
+    torch.testing.assert_close(output.energies, expected.energies, rtol=0, atol=tol)
+    torch.testing.assert_close(output.forces, expected.forces, rtol=0, atol=tol)
+
+
 @pytest.mark.slow
 def test_uma_calculator_runs_natively():
     """A FAIRChemCalculator runs its UMA model natively, with fairchem's default (compiled, merged) settings."""
@@ -555,7 +665,7 @@ def test_uma_calculator_runs_natively():
     # fairchem-core before about 2.2x leaves the weights trainable, and popcornn
     # leaves them as they are (see UMAPotential.forward); only frozen weights
     # are checked.
-    _check_native_route(
+    frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
         UMAPotential,
@@ -564,6 +674,16 @@ def test_uma_calculator_runs_natively():
         [weight for weight in model.parameters() if not weight.requires_grad],
     )
     assert flags == {name: module.training for name, module in model.named_modules()}
+    # name: uma keeps its force graph (fairchem-core 2.26's predict() detaches).
+    _check_name_route(
+        frames,
+        calc,
+        torch.float32,
+        1e-3,
+        "uma",
+        model_name="uma-s-1p1",
+        task_name="omol",
+    )
 
 
 def test_mace_calculator_runs_natively(cheap_integrator_params):
@@ -637,13 +757,15 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
     """A NewtonNet MLAseCalculator runs its model natively and leaves its trainable weights untouched."""
     pytest.importorskip("newtonnet")
     from newtonnet.utils.ase_interface import MLAseCalculator  # noqa: PLC0415
+    from newtonnet.utils.pretrained_models import download_checkpoint  # noqa: PLC0415
 
     from popcornn.potentials.newtonnet import NewtonNetPotential  # noqa: PLC0415
 
     try:
-        calc = MLAseCalculator("t1x", properties=["energy", "forces"], device="cpu")
-    except Exception as error:  # the checkpoint is downloaded on first use
+        model_path = download_checkpoint("t1x")  # on first use only
+    except Exception as error:
         pytest.skip(f"The NewtonNet t1x checkpoint is not available: {error}")
+    calc = MLAseCalculator(model_path, properties=["energy", "forces"], device="cpu")
     weights = list(calc.models[0].parameters())
     requires_grad = [p.requires_grad for p in weights]
     frames = _check_native_route(
@@ -675,3 +797,6 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
     assert mep.get_ts().calc is calc
     assert [p.requires_grad for p in weights] == requires_grad
     assert all(p.grad is None for p in weights)
+    _check_name_route(
+        frames, calc, torch.float32, 1e-4, "newtonnet", model_path=model_path
+    )

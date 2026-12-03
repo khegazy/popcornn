@@ -157,7 +157,9 @@ class MacePotential(BasePotential):
             data["positions"] = x.reshape(-1, 3).to(
                 device=calc.device, dtype=model_dtype
             )
-            with _frozen_weights(model):
+            # In the calculator's default dtype, as MACECalculator calls it:
+            # some MACE kernels create tensors during the forward pass.
+            with torch_tools.default_dtype(calc.default_dtype), _frozen_weights(model):
                 output = model(
                     data, training=True, compute_force=True, compute_stress=False
                 )

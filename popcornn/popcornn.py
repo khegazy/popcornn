@@ -816,7 +816,8 @@ class Popcornn:
 
         # The stage's potential, attached to the path.
         if not isinstance(potential_params, Mapping) or (
-            ("name" in potential_params) == ("calculator" in potential_params)
+            (potential_params.get("name") is None)
+            == (potential_params.get("calculator") is None)
         ):
             raise ValueError(
                 f"Stage {stage_idx}: potential_params must be a dict with either "

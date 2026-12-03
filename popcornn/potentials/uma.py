@@ -118,6 +118,15 @@ class UMAPotential(BasePotential):
         data["pos"] = data["pos"].to(predictor.inference_settings.base_precision_dtype)
         with self._cuda_device_context(data["pos"].device):
             model = predictor.model.module  # the eager model, even if compiled
+            if not hasattr(model, "output_heads"):
+                # fairchem's nitro kernels (its default inference settings on a
+                # GPU in fairchem-core 2.26) replace the model with one whose
+                # forces have no autograd graph.
+                raise RuntimeError(
+                    "the predictor runs fairchem's nitro kernels, whose forces popcornn "
+                    "cannot differentiate; build it with inference_settings='batch' "
+                    "to run it natively"
+                )
             model.on_predict_check(data)
             head = model.output_heads["energyandforcehead"].head
             training = head.training

@@ -26,40 +26,87 @@ _NATIVE_CALCULATORS = {
 }
 
 
+# The calculator methods through which a subclass could change the energy or
+# forces; a subclass that overrides any of them is not run natively, since the
+# native potential would bypass the override.
+_CALCULATOR_METHODS = (
+    "calculate",
+    "get_property",
+    "get_potential_energy",
+    "get_forces",
+)
+
+
 def _native_name(calculator):
-    """Return the name of the potential that runs ``calculator``'s model natively, or None."""
+    """Return the name of the potential that runs ``calculator``'s model natively, or None.
+
+    The calculator's class, or a base class, must be one of ``_NATIVE_CALCULATORS``, and a subclass must not override how the energy and forces are computed: a subclass that adds a restraint, for example, runs by finite differences, through its own methods.
+    """
     for cls in type(calculator).__mro__:
         key = (cls.__module__.split(".")[0], cls.__name__)
         if key in _NATIVE_CALCULATORS:
-            return _NATIVE_CALCULATORS[key]
+            if all(
+                getattr(type(calculator), method, None) is getattr(cls, method, None)
+                for method in _CALCULATOR_METHODS
+            ):
+                return _NATIVE_CALCULATORS[key]
+            return None
     return None
 
 
 def _check_native(potential, calculator, images):
     """Compare a native potential with its calculator on the reactant; return the problem, or None.
 
-    The calculator is called first, through ASE as you would call it, which also lets it finish any setup it does at its first call. The native potential must then give the same energy and forces, with forces that can be differentiated. The tolerances catch a wrong model, task, charge or spin, not rounding: 1e-3 eV plus 1e-6 of the energy, and 1e-2 eV/Å.
+    The calculator is called first, through ASE as you would call it, which also lets it finish any setup it does at its first call. The native potential must then give the same energy and forces, and a Hessian-vector product through its forces must match a central finite difference of the calculator's forces (step 1e-3 Å, along a fixed direction). The tolerances catch a wrong model, task, charge or spin, or forces that cannot be differentiated again, not rounding: 1e-3 eV plus 1e-6 of the energy, 1e-2 eV/Å, and 10% of the Hessian-vector product.
     """
     from .calculator import _calculator_template
 
     atoms = _calculator_template(images)
     x = images.positions[:1]
-    atoms.positions = x[0].detach().cpu().numpy().reshape(-1, 3)
+    x0 = x[0].detach().cpu().double().numpy()
     atoms.calc = calculator
-    energy, forces = atoms.get_potential_energy(), atoms.get_forces()
+
+    def calculator_forces(positions):
+        atoms.positions = positions.reshape(-1, 3)
+        return np.asarray(atoms.get_forces(), dtype=np.float64).reshape(-1)
+
+    direction = np.cos(np.arange(len(x0)))  # fixed, with no special symmetry
+    direction /= np.linalg.norm(direction)
+    step = 1e-3
+    finite_difference = (
+        calculator_forces(x0 + step * direction)
+        - calculator_forces(x0 - step * direction)
+    ) / (2 * step)
+    forces = calculator_forces(x0)
+    energy = atoms.get_potential_energy()
+
     with torch.enable_grad():
-        output = potential(x.detach().clone().requires_grad_(True))
-    if output.forces is None or output.forces.grad_fn is None:
-        return "its model's forces cannot be differentiated in popcornn"
+        positions = x.detach().clone().requires_grad_(True)
+        output = potential(positions)
+        if output.forces is None or output.forces.grad_fn is None:
+            return "its model's forces cannot be differentiated in popcornn"
+        (hessian_vector,) = torch.autograd.grad(
+            output.forces.reshape(-1),
+            positions,
+            grad_outputs=torch.as_tensor(direction).to(output.forces),
+        )
     energy_error = abs(output.energies.item() - energy)
     force_error = np.abs(
-        output.forces.detach().cpu().double().numpy().reshape(-1)
-        - np.asarray(forces).reshape(-1)
+        output.forces.detach().cpu().double().numpy().reshape(-1) - forces
     ).max()
     if energy_error > 1e-3 + 1e-6 * abs(energy) or force_error > 1e-2:
         return (
             "its model, run by popcornn, differs from the calculator on the reactant "
             f"by {energy_error:.2e} in energy and {force_error:.2e} in force"
+        )
+    hessian_vector = hessian_vector.detach().cpu().double().numpy().reshape(-1)
+    hvp_error = np.linalg.norm(hessian_vector - finite_difference) / max(
+        np.linalg.norm(finite_difference), 1e-12
+    )
+    if hvp_error > 0.1:
+        return (
+            "the derivative of its forces, run by popcornn, differs from a finite "
+            f"difference of the calculator's forces by {hvp_error:.0%}"
         )
     return None
 
@@ -139,9 +186,16 @@ def get_potential(name=None, calculator=None, **kwargs):
     if calculator is not None:
         from .calculator import CalculatorPotential
 
-        # The finite-difference step applies only to the generic route.
+        # The finite-difference step applies only to the generic route. Any other
+        # key is a mistake: the calculator sets everything else.
         step = kwargs.pop("finite_difference_step", None)
         generic_kwargs = {} if step is None else {"finite_difference_step": step}
+        extra = set(kwargs) - {"images", "device", "dtype"}
+        if extra:
+            raise TypeError(
+                "With a calculator, potential_params takes only 'calculator' and "
+                f"'finite_difference_step'; got {sorted(extra)}."
+            )
         native = _native_name(calculator)
         if native is not None:
             try:
