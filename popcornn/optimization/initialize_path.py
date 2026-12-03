@@ -1,3 +1,5 @@
+"""Fit the path through given configurations before it is optimized."""
+
 from __future__ import annotations
 
 import logging
@@ -10,8 +12,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# ``initialize_path`` stops once ``loss_init`` (mean-squared displacement over all
-# image coordinates) is below this. Tests import it rather than copying the value.
+# initialize_path stops once _loss_init (the mean squared displacement over all
+# coordinates of all target points, in Å^2 for atomic systems) is below this.
+# Tests import it rather than copying the value.
 INIT_LOSS_THRESHOLD = 1e-8
 
 
@@ -21,36 +24,39 @@ def randomly_initialize_path(
     order_points: bool = False,
     seed: int | None = None,
 ) -> BasePath:
-    """
-    Initialize the path through randomly drawn intermediate points.
+    """Fit the path through random points between the reactant and the product.
 
-    Samples ``n_points`` random points uniformly in the bounding box
-    spanned by reactant and product (per-dimension), optionally
-    sorted along the first axis (or along every axis when
-    ``order_points`` is True), then fits the path to pass through
-    them.
+    Draws ``n_points`` random configurations uniformly inside the box whose
+    corners are the reactant and the product (each coordinate between its
+    reactant and product values), places them at evenly spaced values of
+    the path parameter ``t`` strictly between 0 and 1, and fits the path
+    through them with ``initialize_path``. The first coordinate is always
+    sorted from its reactant value toward its product value along ``t``;
+    the others only when ``order_points`` is True. Nothing in popcornn calls
+    it.
 
     Parameters
     ----------
     path : BasePath
         The path to fit.
     n_points : int
-        Number of intermediate points to sample.
-    order_points : bool, default=False
-        If True, sort the random points along every dimension so the
-        sampled chain is monotonic in each coordinate.
-    seed : int, default=None
-        RNG seed. If None, the global RNG is not reseeded.
+        The number of random points.
+    order_points : bool, default False
+        If True, sort every coordinate, so that each one changes
+        monotonically from the reactant to the product.
+    seed : int, optional
+        Seed for torch's global random number generator. If None, the
+        generator is not reseeded.
 
     Returns
     -------
     BasePath
-        The fitted path.
+        The fitted path (the same object, changed in place).
     """
     if seed is not None:
         torch.manual_seed(seed)
 
-    # times = rnd.uniform(shape=(n_points, 1), minval=0.1, maxval=0.9)
+    # Evenly spaced t strictly between 0 and 1, shape [n_points, 1].
     times = torch.unsqueeze(
         torch.linspace(0, 1, n_points + 2, device=path.device)[1:-1], -1
     )
@@ -71,43 +77,51 @@ def randomly_initialize_path(
                 device=path.device,
             )
         ).item()
-        # rnd_vals = rnd.uniform(size=(n_points, 1), low=min_val, high=max_val)
         rnd_vals = (
             torch.rand(n_points, 1, device=path.device) * (max_val - min_val) + min_val
         )
         if order_points or idx == 0:
-            # if path.initial_position[idx] > path.final_position[idx]:
-            #     rnd_dims.append(-1*np.sort(-1*rnd_vals, axis=0))
-            # else:
-            #     rnd_dims.append(np.sort(rnd_vals, axis=0))
+            # Sort from the reactant's value toward the product's.
             descending = path.initial_position[idx] > path.final_position[idx]
             rnd_dims.append(
                 torch.sort(rnd_vals, axis=0, descending=descending.item()).values
             )
         else:
             rnd_dims.append(rnd_vals)
-    # rnd_dims = torch.tensor(
-    #     np.concatenate(rnd_dims, axis=-1), requires_grad=False, device=path.device
-    # )
     rnd_dims = torch.cat(rnd_dims, dim=-1)
 
     return initialize_path(path, times, rnd_dims)
 
 
-def loss_init(
+def _loss_init(
     path: BasePath, times: torch.Tensor, positions: torch.Tensor
 ) -> torch.Tensor:
-    """
-    Mean-squared displacement between path predictions and target points.
+    """Return the mean squared displacement between the path at ``times`` and ``positions``.
 
-    Used as the fitting loss in ``initialize_path``. For periodic
-    systems, the displacement is wrapped under the minimum-image
-    convention before squaring.
+    This is the loss ``initialize_path`` minimizes. For a periodic system,
+    each displacement is first taken to its nearest periodic copy (the
+    minimum-image convention).
+
+    Parameters
+    ----------
+    path : BasePath
+        The path.
+    times : torch.Tensor
+        The values of the path parameter ``t``, shape ``[N]`` or ``[N, 1]``.
+    positions : torch.Tensor
+        The target positions, shape ``[N, D]`` (Å for atomic systems).
+
+    Returns
+    -------
+    torch.Tensor
+        The mean over all ``N * D`` squared displacements, a 0-d tensor
+        (Å^2 for atomic systems).
 
     Raises
     ------
     ValueError
-        If the predictions and ``positions`` differ in shape.
+        If the path's positions at ``times`` and ``positions`` differ in
+        shape.
     """
     preds = path(times).positions
     if preds.shape != positions.shape:
@@ -126,42 +140,46 @@ def initialize_path(
     lr: float = 0.001,
     max_steps: int = 10000,  # 5000
 ) -> BasePath:
-    """
-    Fit the path's parameters so it passes through given points at given times.
+    """Fit the path's parameters so that it passes through given points at given ``t``.
 
-    Run before optimization whenever the user supplies more than two
-    images: the intermediate frames become target points, and a
-    quick Adam loop minimizes ``loss_init`` until the path
-    interpolates them.
+    ``Popcornn`` calls it when it gets more than two images: the images
+    become the target points, at evenly spaced values of the path parameter
+    ``t``, and the Adam optimizer (a gradient-descent method) minimizes
+    the mean squared displacement between the path and the images until the path passes
+    through them. Progress is logged at INFO (start and end) and DEBUG
+    (every 1000 steps) on the ``popcornn.optimization.initialize_path``
+    logger.
 
     Parameters
     ----------
     path : BasePath
-        Path to fit. Must have trainable parameters.
+        The path to fit. It must have trainable parameters.
     times : torch.Tensor
-        Target times in [0, 1]; shape ``[N]`` or ``[N, 1]``.
+        The values of ``t`` of the target points, in [0, 1]; shape ``[N]`` or
+        ``[N, 1]``.
     init_points : torch.Tensor
-        Target positions; shape ``[N, D]``.
-    lr : float, default=0.001
-        Adam learning rate for the fit.
-    max_steps : int, default=10000
-        Cap on Adam steps; 0 only evaluates the loss. The loss is
-        checked before each step and the fit stops as soon as it is
-        below ``INIT_LOSS_THRESHOLD``, so the returned path meets the
-        threshold whenever the fit converges. If the cap is reached
-        first, a WARNING is logged and the path is returned as is.
+        The target positions, shape ``[N, D]`` (Å for atomic systems).
+    lr : float, default 0.001
+        The learning rate of Adam, the size of its steps in the path's
+        parameters.
+    max_steps : int, default 10000
+        The most Adam steps; 0 only evaluates the loss. The loss is checked
+        before each step and the fit stops as soon as it is below
+        ``INIT_LOSS_THRESHOLD`` (1e-8), so the returned path meets the
+        threshold whenever the fit converges. If ``max_steps`` is reached
+        first, a warning is logged and the path is returned as it is.
 
     Returns
     -------
     BasePath
-        The fitted path (same object, mutated in place).
+        The fitted path (the same object, changed in place).
 
     Raises
     ------
     ValueError
         If ``max_steps`` is negative, if ``init_points`` does not match the
-        shape of the path's predictions at ``times``, or if the loss is NaN
-        or Inf (a NaN or Inf target or path output).
+        shape of the path's positions at ``times``, or if the loss is NaN or
+        infinite (a NaN or infinite target or path output).
     """
     if max_steps < 0:
         msg = f"max_steps must be >= 0, got {max_steps}"
@@ -170,16 +188,17 @@ def initialize_path(
     optimizer = torch.optim.Adam(path.parameters(), lr=lr)
     for n_steps in range(max_steps + 1):
         optimizer.zero_grad()
-        loss = loss_init(path, times, init_points)
-        # NaN never passes the threshold check, so without this a NaN target would
-        # run every step and return NaN parameters.
+        loss = _loss_init(path, times, init_points)
+        # A NaN loss never passes the threshold check, so without this a NaN
+        # target would run every step and return NaN parameters.
         if not torch.isfinite(loss):
             msg = (
                 f"Path initialization loss is {loss.item()} at step {n_steps}; "
                 "check init_points and the path for NaN or Inf"
             )
             raise ValueError(msg)
-        # Checked before stepping, so the path returned is the one that met it.
+        # Checked before stepping, so that the path returned is the one that
+        # met it.
         if loss.item() < INIT_LOSS_THRESHOLD:
             break
         if n_steps == max_steps:
@@ -193,6 +212,6 @@ def initialize_path(
         if n_steps % 1000 == 0:
             logger.debug(f"\tIteration {n_steps}: Loss {loss.item():.4}")
 
-    # n_steps is the number of Adam steps taken.
+    # n_steps is now the number of Adam steps taken.
     logger.info(f"Finished path initialization after {n_steps} iterations")
     return path

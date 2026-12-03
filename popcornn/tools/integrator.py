@@ -1,3 +1,5 @@
+"""The path integrator: the loss and its gradient by adaptive quadrature."""
+
 from __future__ import annotations
 
 import functools
@@ -15,25 +17,31 @@ from .integrand import (
 
 @dataclass(frozen=True)
 class SamplesCache:
-    """Per-quadrature-point energy + dE/dt samples harvested during integration.
+    """The energy and its derivative along the path at the points of an integral.
 
-    Shape contract (``P`` = total accepted quadrature points; padaquad returns
-    its node-level outputs already flattened across panels, so there is no
-    per-panel ``[N, K]`` layout to flatten on our side; with the Gauss–Kronrod
-    methods every node is inside its panel, so ``t = 0`` and ``t = 1`` are not
-    among the samples):
-    - ``time``: ``[P]``, taken from ``IntegralOutput.nodes``'s ``[P, T]``.
-    - ``energies``: ``[P, E]`` (typically ``E=1``; potentials may emit a
-      decomposed energy tensor).
-    - ``dEdt``: ``[P]``, scalar ``dE/dt = ∇E·ẋ = -(F·v).sum(-1)``
-      precomputed inside the integrator from the same forces and
-      velocities that were already resolved for the loss integrand —
-      cached as a scalar so the consumer doesn't carry F (shape ``[D]``)
-      around just to recompute the projection.
+    ``PathIntegrator.integrate_path`` records them, with ``track_ts`` on,
+    from the same evaluations of the path and potential that gave the
+    gradient, so the TS search (``BasePath.ts_search``) that reads them
+    costs no extra evaluation. They are the points of the quadrature panels
+    the integral accepted, sorted by ``t``; points of panels it split are
+    not kept. With the Gauss–Kronrod methods every point lies inside its
+    panel, so ``t = 0`` and ``t = 1`` are not among them.
 
-    The integrator populates this object from the same evaluations that
-    produced the gradient integral, so consuming it for transition-state
-    finding adds zero extra path-forward calls.
+    Parameters
+    ----------
+    time : torch.Tensor
+        The path parameter ``t`` of each point, shape ``[N]``.
+    energies : torch.Tensor
+        The energy at each point, shape ``[N, 1]`` (eV for atomic systems).
+    dEdt : torch.Tensor
+        The derivative of the energy along the path,
+        ``dE/dt = -F · dx/dt`` summed over coordinates, shape ``[N]`` (eV
+        per unit ``t``).
+
+    Notes
+    -----
+    When the integral kept no points, all three are empty tensors of shape
+    ``[0]``.
     """
 
     time: torch.Tensor
@@ -42,34 +50,37 @@ class SamplesCache:
 
 
 class PathIntegrator:
-    """
-    Adaptive-quadrature path integrator.
+    r"""Integrate the loss along the path and write its gradient into the path's parameters.
 
-    Wraps a ``padaquad`` adaptive-quadrature solver with the parts of the
-    popcornn API the optimizer uses:
+    The loss is the path integral $\int_{t_0}^{t_1} L(t)\,dt$ of the
+    weighted sum $L$ of the integrands, over the path parameter ``t``
+    (usually from 0 to 1). The optimizer needs its gradient with respect to
+    the path's parameters $\theta$,
 
-    - the solver is built **once** in ``__init__`` and reused across every
-      ``integrate_path`` call,
-    - **warm-start**: every call passes the ``IntegrationState`` padaquad
-      returned from the previous call (its pruned + refined mesh and batch
-      size) back to padaquad, which skips most adaptive-refinement cost when
-      the integrand changes only slightly between optimizer steps, and finds
-      the batch size only once per integrator,
-    - per-term scale schedulers and the integration envelope, whose values
-      ``PathOptimizer`` steps once per optimizer step,
-    - direct scatter of ``∂L/∂θ`` into ``path.parameters().grad``
-      (no separate ``.backward()`` call — we integrate the gradient itself
-      with ``take_gradient=False`` and write the result into ``.grad``),
-    - a ``grad_integral`` alias on the returned object for the flat
-      ``[D]`` integrated gradient, and a ``grad_norm`` field holding
-      ``‖∫∇L dt‖`` (L2 or L∞ per ``norm``) used by the convergence check,
-    - an optional detached pass that integrates the loss itself (on a
-      second solver with its own tolerances), exposed as a ``loss`` field
-      for monitoring,
-    - an optional ``track_ts`` mode where the integrand emits
-      per-quadrature-point ``(energies, dE/dt)`` as padaquad
-      ``tracked_variables``, reassembled into a ``SamplesCache`` for
-      transition-state finding without any extra path evaluations.
+    $$\frac{\partial}{\partial\theta}\int_{t_0}^{t_1} L\,dt
+    = \int_{t_0}^{t_1} \frac{\partial L}{\partial\theta}\,dt$$
+
+    (Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+    Sec. 2.1, Eq. 5). ``integrate_path`` computes it with adaptive
+    quadrature (numerical integration that places more evaluation points
+    where the integrand changes quickly), from the
+    [padaquad](https://github.com/khegazy/padaquad) package, and writes it
+    into each parameter's ``.grad``, ready for the optimizer's step.
+
+    - **Warm start.** Each call starts from the points (the mesh of
+      quadrature panels) and the batch size that the previous call ended
+      with, so that little refinement is left to do when the integrand
+      changes only slightly between optimizer steps, and the batch size is
+      found only once per integrator.
+    - **Optional extras.** With ``track_loss`` it also integrates the loss
+      itself, for monitoring. With ``track_ts`` it records the energy and
+      its derivative at the points of the integral for the TS search.
+    - **Scheduled values.** The weights of its terms and its integration
+      envelope (a weight on the integral that depends on ``t``) can change
+      once per optimizer step; ``PathOptimizer`` advances them.
+
+    ``Popcornn`` builds one per stage from the stage's ``integrator_params``
+    (see [`integrator_params`][integrator_params]).
     """
 
     def __init__(
@@ -99,197 +110,219 @@ class PathIntegrator:
         path_integrand_schedulers=None,
         integration_envelope=None,
     ):
-        """
+        r"""Build the quadrature solvers and the weighted integrands.
+
         Parameters
         ----------
-        method : str, default="gk7"
-            padaquad quadrature rule. ``gk7`` is the adaptive
-            Gauss–Kronrod 7-point rule; chosen as the popcornn default
-            after the 2026-05-12 integrator sweep (gg3 NN pseudo-Huber)
-            showed it's 30% faster than ``gk21`` at identical TS quality.
-            Use ``gk21`` / ``gk31`` for tighter integration if the path
-            is unusually rough; padaquad also offers ``gk15`` and
-            Clenshaw–Curtis (``cc*``) / Runge–Kutta rules.
-        integrate_gradient : bool, default=True
-            Selects which of padaquad's two gradient modes to use.
+        method : str, default "gk7"
+            The quadrature rule of each panel, a method name of padaquad.
+            ``"gk7"`` is the adaptive Gauss–Kronrod rule with 7 points per
+            panel, whose error estimate comes from the 3-point Gauss rule
+            on the same points. padaquad also offers ``"gk15"``, ``"gk21"``
+            and ``"gk31"``, which have more points per panel, and the
+            Clenshaw–Curtis (``"cc5"`` to ``"cc65"``) and Runge–Kutta
+            (``"adaptive_heun"``, ``"fehlberg2"``, ``"bosh3"``,
+            ``"dopri5"``) rules.
+        integrate_gradient : bool, default True
+            How the gradient is computed. Both give the same gradient
+            $\int \partial L/\partial\theta\,dt$, up to the integration
+            error.
 
-            - ``True`` (integrate-the-gradient): the integrand itself
-              computes ``∂L/∂θ`` (a batched Jacobian) and padaquad
-              integrates that with ``take_gradient=False`` (no autograd
-              through the quadrature). ``result.integral`` is the flat
-              ``[D]`` gradient, scattered into ``param.grad`` directly.
-              This is the current/default popcornn behavior.
-            - ``False`` (gradient-of-the-integral): the integrand returns
-              the scalar loss only, padaquad integrates it with
-              ``take_gradient=True`` and calls ``.backward()`` on the loss
-              integral per batch, accumulating ``∫∂L/∂θ dt`` into
-              ``param.grad`` via autograd. This is the pre-fork behavior.
-
-            Both yield the same path gradient ``∫∂L/∂θ dt`` (up to
-            quadrature error); they differ in where the derivative is
-            taken. ``True`` frees the autograd graph per batch (the
-            Jacobian is computed and detached inside the integrand);
-            ``False`` keeps the graph for padaquad's backward and lets the
-            loss integral fall out for free (no separate ``track_loss``
-            pass needed).
+            - True: integrate the gradient. At each point the integrand is
+              the gradient $\partial L/\partial\theta$ itself, computed with
+              autograd (PyTorch's automatic differentiation) for a batch of
+              points at once, and padaquad integrates that vector. The
+              points are then placed where the gradient changes quickly.
+              The loss itself needs a separate integral (``track_loss``).
+            - False: differentiate the integral. padaquad integrates the
+              loss $L$ and backpropagates through its integral to the
+              parameters, so the points are placed where the loss changes
+              quickly, and the loss comes with the gradient at no extra
+              cost.
         path_integrand_names : str or list of str, optional
-            Per-point integrand (or list of them) to integrate. Looked up
-            by name in ``PATH_INTEGRANDS``. See ``docs/loss-functions.md``.
-        path_integrand_scales : float or list, optional
-            Weighting per term when ``path_integrand_names`` is a list.
-        path_integrand_kwargs : dict[str, dict], optional
-            Per-term constructor kwargs, keyed by integrand name. Only
-            parameterized integrands (e.g. ``pvre_huber``'s ``delta``)
-            need an entry; unparameterized terms ignore ``kwargs`` even
-            when present.
-        rtol, atol : float
-            Adaptive-quadrature tolerances on the gradient integral.
-        norm : str, default='2'
-            Vector norm (``"2"`` / ``"max"`` select L2 / L∞) used for two
-            things: it is passed to padaquad as ``error_norm``, which reduces
-            each panel's ``[D]`` error vector for the accept/reject test
-            against ``max(atol, rtol·‖integral‖)``, and it reduces the flat
-            ``[D]`` gradient integral to the scalar ``grad_norm`` convergence
-            signal read by ``PathOptimizer``.
+            The integrands of the loss, by their names in
+            ``PATH_INTEGRANDS``: built-in names (see
+            [Loss functions][loss-functions]) or names added with
+            ``register_integrand``. Required in practice: an integrator
+            built without them is accepted, but its ``integrate_path``
+            raises ``AttributeError`` (``'int' object has no attribute
+            'shape'``).
+        path_integrand_scales : float or list of float, optional
+            The starting weight of each integrand; default all 1.
+        path_integrand_kwargs : dict, optional
+            Constructor arguments per integrand name, for example
+            ``{"pvre_huber": {"delta": 0.5}}``. Only integrands that take
+            arguments need an entry.
+        rtol, atol : float, default 1.0 and 0.0
+            The relative and absolute tolerances of the gradient integral.
+            Each panel is accepted on its own once the norm of its error
+            estimate is below the larger of ``atol`` and ``rtol`` times the
+            norm of the current estimate of the whole integral (both norms
+            taken with ``norm``), so the error of the whole integral can be
+            several times that. At ``rtol=1.0`` the gradient norm that the
+            convergence check reads is therefore noisy near convergence. See
+            [Convergence][convergence] for how to choose them.
+        norm : {"2", "max"}, default "2"
+            The vector norm used for the gradient: ``"2"`` is the Euclidean
+            (L2) norm and ``"max"`` the largest absolute entry (L∞ norm). It
+            is used both in padaquad's accept test above and to reduce the
+            gradient to ``grad_norm``, the number the convergence check
+            compares with ``threshold``.
         max_batch : int, optional
-            Maximum number of quadrature points passed to the integrand in
-            one call, used as given (it never grows). With
-            ``integrate_gradient=True``, and in the ``track_loss`` integral,
-            it limits each call's memory, not the total: padaquad evaluates
-            every pending panel before accepting or splitting any, and
-            ``trade_speed_for_memory`` sets how many of their outputs it holds
-            on the device at once. With
-            ``integrate_gradient=False`` padaquad evaluates at most
-            ``max_batch // nodes-per-panel`` panels and backpropagates through
-            them before evaluating more, so it also bounds the working memory;
-            there it must be at least the nodes per panel (7 for ``gk7``, 21
-            for ``gk21``), else padaquad raises ``ValueError``. Read only at
-            construction.
-
-            ``None`` lets padaquad find the size on the first
-            ``integrate_path``: it calls the integrand on 10, 100 and 1,000
-            copies of one point (fewer when the first pass is smaller), starts
-            from the largest call that ran, then grows the batch by factors of
-            10 until a call runs out of memory, and retries that call at 0.75
-            times its size until it fits. Each solver (gradient and ``track_loss``) finds its own size
-            once and passes it, with the mesh, to every later call.
-
-            Out-of-memory errors: padaquad shrinks the batch and retries, and
-            the smaller size is kept for the rest of this integrator's life
-            (it never grows back). With ``integrate_gradient=False`` an error
-            in a backward pass restarts the integral with smaller batches.
-            The size does **not** carry across stages built by
-            ``Popcornn._optimize`` (one fresh integrator per stage); that is
-            intentional, since different stages typically use different
-            potentials with different memory profiles.
-        trade_speed_for_memory, evaluation_buffer, result_device, record_evaluations
-            padaquad's memory options, passed to both solvers. They never
-            change which points are evaluated, the mesh or the integral
-            (padaquad user guide, "Devices and memory"). They matter when the
-            integrand's output is large: with ``integrate_gradient=True`` each
-            point's output is the ``[D]`` gradient (D = number of path
-            parameters, which grows with the atom count), as in catalysis with
-            many atoms kept in the path. See ``docs/memory-and-oom.md``.
-
-            - ``trade_speed_for_memory`` (default True; padaquad's default is
-              False): compute the quadrature once ``evaluation_buffer`` bytes
-              of values are waiting and move them to ``result_device``, so the
-              device holds at most the buffer plus one call's values instead
-              of a whole pass's. Without a buffer this costs about 0.2 ms per
-              call of the integrand on a GPU. Only with
-              ``integrate_gradient=True`` (and in the ``track_loss``
-              integral); ignored with ``integrate_gradient=False``, where
-              padaquad already holds one call at a time.
-            - ``evaluation_buffer`` (default ``5 * 2**30``, 5 GiB; padaquad's
-              default is None): bytes of values that may wait on the device
-              before their quadrature is computed; None computes it after
-              every call. A pass whose values fit in the buffer is integrated
-              once, as with ``trade_speed_for_memory=False``, so the buffer
-              costs time only for passes larger than it. Ignored unless
-              ``trade_speed_for_memory=True`` and ``integrate_gradient=True``.
-            - ``result_device`` (default ``"cpu"``): where the values of
-              accepted panels and the per-panel results go; None keeps them on
-              the integration device, so ``trade_speed_for_memory`` then saves
-              little.
-            - ``record_evaluations`` (default True): keep the integrand values
-              of accepted panels. popcornn does not read them, so False saves
-              their copy and memory, but padaquad then builds the next call's
-              mesh with ``merge_rule="power_law"`` (and warns). The values
-              are recorded on every call with ``track_ts`` on, whatever this
-              is, because the transition-state samples are read from them.
-        runtime_checks : bool, default=False
-            padaquad's ``runtime_checks`` (padaquad's default is True), passed
-            to both solvers. True raises ``ValueError`` naming the points
-            where the integrand returned NaN or Inf, and checks padaquad's own
-            bookkeeping once at the end of each call. False skips these
-            checks, which saves time and the temporary arrays the NaN check
-            builds (as large as a call's output, the ``[D]`` gradient per
-            point); a NaN
-            or Inf value is then accepted and reaches the gradient. Turn it on
-            to find where a path or potential produces NaN or Inf.
-        max_iter : int, default=5
-            Maximum adaptive-refinement depth, passed to padaquad as
-            ``max_adaptive_splits``: the most times any single quadrature panel
-            may be split, after which it is accepted even if it still fails the
-            error tolerance. (padaquad has no global iteration count; this is a
-            per-panel recursion-depth cap, so the same integer bounds local
-            refinement at ~2^max_iter panels rather than total passes.) This
-            bounds padaquad's otherwise-uncapped refinement: a *finite*
-            integrand whose error never falls below
-            ``max(atol, rtol·|integral|)`` (e.g. a near-zero integral against
-            ``atol=0``) would otherwise split every panel forever, burning
-            unbounded compute. The default of 5 leaves well-behaved integrals
-            untouched (production runs converge well before depth 5; verified
-            identical grad_norm at 5/10/20 on Müller-Brown). A panel where
-            the integrand is NaN/Inf is accepted, not split, so it does not
-            refine forever either; with ``runtime_checks=True`` padaquad
-            raises a ``ValueError`` naming the offending ``t`` instead.
-        track_loss : bool, default=False
-            Run a separate detached integral of the scalar loss
-            ``∫L(t) dt`` for monitoring. Costs an extra pass; when
-            enabled the result is attached as ``IntegralOutput.loss``.
-        loss_rtol, loss_atol : float, default=0.0, 1e-4
-            Tolerances for the detached loss integral. These defaults are
-            independent of ``rtol``/``atol`` and usually tighter, so the
-            loss integral can use more nodes than the gradient integral.
-        device : torch.device
-        dtype : torch.dtype
+            The most points passed to the path and potential in one call.
+            It is the setting that bounds the memory of one call, which with
+            ``integrate_gradient=True`` grows with the square of the number
+            of points (see [What one call costs][what-one-call-costs]).
+            With ``integrate_gradient=True``, and in the ``track_loss``
+            integral, it limits the memory of each call, not the total:
+            padaquad evaluates every pending panel before accepting or
+            splitting any, and ``trade_speed_for_memory`` sets how many of
+            their outputs it holds at once. With ``integrate_gradient=False``
+            it also bounds the working memory, and must be at least the
+            number of points per panel (7 for ``gk7``), else padaquad raises
+            ``ValueError``. None lets padaquad choose the size on the first
+            call: it tries calls of 10, 100 and 1,000 points, grows the
+            batch by factors of 10 while more points are waiting, until a
+            call runs out of memory, and retries that call at 0.75 times its
+            size (0.5 times for a test call of 10 points or fewer) until it
+            fits. After
+            an out-of-memory error padaquad shrinks the batch and keeps the
+            smaller size for the rest of this integrator's life; a new
+            stage builds a new integrator and starts again. On a CPU, set
+            it: there a call that does not fit can get the process killed
+            instead of raising an error. See [`max_batch`][2-max_batch].
+        trade_speed_for_memory : bool, default True
+            Compute the quadrature once ``evaluation_buffer`` bytes of
+            integrand values are waiting, and move those values to
+            ``result_device``, so that the device holds at most the buffer
+            plus one call's values instead of a whole refinement pass's
+            (padaquad's default is False). It never changes the points, the
+            mesh or the integral. It matters when each point's output is
+            large: with ``integrate_gradient=True`` the output is the
+            gradient, one entry per parameter of the path, which grows with
+            the number of atoms. It does not lower the memory of one call
+            (that is ``max_batch``'s role). Ignored with
+            ``integrate_gradient=False``. On a CPU, where ``result_device``
+            is the integration device, it saves nothing, and padaquad warns
+            so at the first integral of each solver; set it to False there.
+            See [Memory options][memory-options].
+        evaluation_buffer : int or None, default 5 * 2**30
+            The bytes of integrand values (5 GiB by default) that may wait
+            on the device before their quadrature is computed; None computes
+            it after every call (padaquad's default). A pass whose values
+            fit in the buffer is integrated at once, so the buffer costs time
+            only for passes larger than it. Used only with
+            ``trade_speed_for_memory=True`` and ``integrate_gradient=True``.
+        result_device : str or None, default "cpu"
+            Where the values of accepted panels and the per-panel results
+            are kept; None keeps them on the integration device, where
+            ``trade_speed_for_memory`` then saves little memory.
+        record_evaluations : bool, default True
+            Keep the integrand values of accepted panels. popcornn does not
+            read them, so False saves their memory, but padaquad then builds
+            the next call's mesh with its ``"power_law"`` merge rule and
+            warns. They are always kept while ``track_ts`` is on, because
+            the TS samples are read from them.
+        runtime_checks : bool, default False
+            padaquad's checks while integrating (padaquad's default is
+            True): raise ``ValueError`` naming the points where the
+            integrand is NaN or infinite, and check padaquad's own
+            bookkeeping once per call. False skips them, which saves time
+            and temporary memory as large as a call's output; a NaN or
+            infinite value then reaches the gradient. Turn it on to locate
+            where a path or potential gives NaN or infinite values.
+        max_iter : int, default 5
+            The most times any one panel may be split (padaquad's
+            ``max_adaptive_splits``), after which it is accepted even if it
+            fails the tolerance. This bounds the refinement of an integrand
+            whose error never falls below the tolerance, for example an
+            integral near zero with ``atol=0``.
+        track_loss : bool, default False
+            Also integrate the loss $\int L\,dt$ itself, without gradient,
+            for monitoring; ``integrate_path`` then returns it as ``loss``.
+            With ``integrate_gradient=True`` this is a second integral, on
+            its own solver with its own tolerances; with
+            ``integrate_gradient=False`` it comes at no extra cost.
+        loss_rtol, loss_atol : float, default 0.0 and 1e-4
+            The tolerances of the ``track_loss`` integral, independent of
+            ``rtol`` and ``atol``. They are usually tighter, so this
+            integral can use more points than the gradient integral. With
+            the defaults, padaquad often logs "The integral did not
+            converge" for this integral, because ``max_iter`` stops its
+            refinement (5 times in 20 Müller–Brown steps, measured on a CPU
+            in float32). The warning concerns only the reported ``loss``,
+            not the gradient the optimizer uses. A larger ``loss_atol``
+            (1e-2 there) or ``max_iter`` (10 there; it also applies to the
+            gradient integral) removed it.
+        track_ts : bool, default False
+            Record the energy and ``dE/dt`` at the points of the integral
+            for the TS search; ``integrate_path`` then returns them as
+            ``samples``. This makes every call compute the energies, forces
+            and velocities even if the integrands do not need them.
+        device : torch.device or str, optional
+            The device of the integration and its results. It must be the
+            path's device (for example ``mep.device`` for a ``Popcornn``
+            object ``mep``), or ``integrate_path`` raises PyTorch's
+            ``RuntimeError`` "Expected all tensors to be on the same
+            device". None leaves the choice to padaquad, which then uses a
+            GPU when one is available, so on a machine with a GPU a path on
+            the CPU needs ``device="cpu"``.
+        dtype : torch.dtype, optional
+            The floating-point type of the integration bounds, the mesh and
+            hence the integral. It must be the path's dtype (for example
+            ``mep.dtype``), or ``integrate_path`` raises PyTorch's
+            ``RuntimeError`` "mat1 and mat2 must have the same dtype". None
+            runs the integral in torch's default dtype (float32 unless
+            changed), which suits a path in float32 only.
         initial_mesh : torch.Tensor or sequence, optional
-            Starting mesh of each solver's first ``integrate_path`` call:
-            increasing times of shape ``[M, 1]`` (a list is converted), cut or
-            extended by padaquad to ``t_init`` and ``t_final``. Later calls
-            start from the state the solver returned, as without it. ``None``
-            (default) lets padaquad draw a random starting mesh from torch's
-            global generator, so results then depend on that generator's state
-            and on how padaquad draws the mesh; a fixed mesh makes them
-            independent of both (the tests use one). padaquad validates the
-            mesh and raises ``ValueError`` for a malformed one. It is copied,
-            in ``dtype`` (torch's default dtype when ``dtype`` is None, the
-            dtype the bounds then get).
-        path_integrand_schedulers : dict[str, dict], optional
-            Per-term schedulers of the scales, keyed by integrand name, for
-            example ``{"vre": {"name": "anneal", "end_value": 1.0,
-            "total_iters": 100}}``; each starts from the term's scale. See
-            ``popcornn.tools.scheduler`` and ``docs/advanced.md``.
+            The starting panel boundaries of each solver's first call:
+            increasing values of ``t``, shape ``[M, 1]`` for ``M``
+            boundaries (a list is converted), cut or extended by padaquad
+            to the integration bounds. Later calls start from the previous
+            call's mesh as usual. None lets padaquad draw a random starting
+            mesh from torch's global random number generator, so results
+            then depend on its state; a fixed mesh removes that dependence.
+            padaquad raises ``ValueError`` for a malformed mesh. It is
+            copied, in ``dtype``.
+        path_integrand_schedulers : dict, optional
+            A scheduler of the weight per integrand name, for example
+            ``{"vre": {"name": "anneal", "end_value": 1.0, "total_iters":
+            100}}``; each starts from the integrand's scale. See
+            [Schedulers][schedulers].
         integration_envelope : dict, optional
-            The integration envelope, a weight ``w(t)`` on the path integral:
-            the arguments of ``IntegrationEnvelope``, for example
-            ``{"name": "sine", "strength": 1000.0, "schedulers":
-            {"strength": {"name": "anneal", "end_value": 0.0, "total_iters":
-            100}}}``. ``None`` (default) weights every time by 1.
+            The integration envelope, a weight $w(t)$ on the path integral:
+            the arguments of
+            [`IntegrationEnvelope`][popcornn.tools.integrand.IntegrationEnvelope],
+            for example ``{"name": "sine", "strength": 1000.0}``. None
+            weights every ``t`` by 1. See
+            [Integration envelope][integration-envelope].
+
+        Raises
+        ------
+        ValueError
+            If the integrand names, scales, kwargs or schedulers, or the
+            integration envelope, are rejected (see
+            [`build_integrand_terms`][popcornn.tools.integrand.build_integrand_terms]),
+            or padaquad rejects a setting.
+        TypeError
+            If an integrand does not take an argument given for it in
+            ``path_integrand_kwargs`` (for example ``{"pvre": {"delta":
+            1.0}}``), or ``integration_envelope`` lacks ``name`` or
+            ``strength``.
         """
         self.method = method
         self.integrate_gradient = integrate_gradient
         self.atol = atol
         self.rtol = rtol
         self.norm = norm
-        # Loss integral is for monitoring; it runs at its own tolerances
-        # (loss_rtol/loss_atol), independent of the gradient's.
+        # The loss integral is for monitoring; it runs at its own tolerances
+        # (loss_rtol, loss_atol), independent of the gradient's.
         self.track_loss = track_loss
         self.loss_rtol = loss_rtol
         self.loss_atol = loss_atol
         self.track_ts = track_ts
-        # Read by the solvers at construction only; the TS region loss copies it.
+        # The solvers read max_batch only here, at construction; the TS region
+        # loss copies it into its own integrator.
         self.max_batch = max_batch
         self.max_iter = max_iter
         self.trade_speed_for_memory = trade_speed_for_memory
@@ -302,24 +335,27 @@ class PathIntegrator:
         self.initial_mesh = (
             None
             if initial_mesh is None
-            # A copy, in the bounds' dtype: integrate_path builds the bounds in
-            # self.dtype, which torch.as_tensor leaves as the default dtype when None.
+            # A copy, in the dtype of the bounds: integrate_path builds the bounds
+            # in self.dtype, which torch.as_tensor turns into the default dtype
+            # when it is None.
             else torch.as_tensor(
                 initial_mesh,
                 dtype=dtype if dtype is not None else torch.get_default_dtype(),
                 device=device,
             ).clone()
         )
-        self.N_integrals = 0
-        # Last result of integrate_path, and the IntegrationState (mesh and
-        # batch size) the main and loss solvers returned last; each call starts
-        # from its solver's state (padaquad keeps nothing between calls).
+        # The number of integrate_path calls so far.
+        self._n_integrals = 0
+        # The last result of integrate_path, and the IntegrationState (mesh and
+        # batch size) that the main and loss solvers returned last. Each call
+        # starts from its solver's state, since padaquad keeps nothing between
+        # calls.
         self.integral_output = None
         self._state = None
         self._loss_state = None
 
-        # The weighted integrand terms. Public: the TS region loss gives its
-        # integrator its own terms (see TSRegionLoss.__init__).
+        # The weighted integrand terms. Public, because the TS region loss sets
+        # its integrator's terms to its own (see TSRegionLoss.__init__).
         if path_integrand_names is None:
             self.terms = []
         else:
@@ -335,32 +371,32 @@ class PathIntegrator:
             else IntegrationEnvelope(**integration_envelope)
         )
 
-        # padaquad rejects dtype=None in _set_dtype — coalesce to float64 (on
-        # each call, set_dtype_by_input then switches to the dtype of the mesh
-        # passed, or of the bounds on the first call). The device is passed
-        # unchanged so a GPU index (cuda:1) is kept.
+        # padaquad rejects dtype=None, so use float64 then. On each call
+        # padaquad switches to the dtype of the mesh passed (of the bounds on
+        # the first call). The device is passed unchanged, so that a GPU index
+        # such as cuda:1 is kept.
         solver_dtype = self.dtype if self.dtype is not None else torch.float64
 
-        # Build the adaptive-quadrature solver ONCE; reused across every
-        # integrate_path call. padaquad keeps no warm-start state: each call
-        # starts from the state its solver returned last, self._state (main
-        # solver) and self._loss_state (loss solver).
+        # The solvers are built once and reused by every integrate_path call.
+        # padaquad keeps no warm-start state: each call starts from the state
+        # its solver returned last, self._state (main solver) and
+        # self._loss_state (loss solver).
         self._solver = adaptive_quadrature(
-            sampling_type="uniform",  # str -> steps.ADAPTIVE_UNIFORM
+            sampling_type="uniform",  # The same node fractions on every panel.
             method=self.method,
             atol=self.atol,
             rtol=self.rtol,
             max_batch=max_batch,
-            max_adaptive_splits=self.max_iter,  # per-panel split-depth cap; bounds refinement
+            max_adaptive_splits=self.max_iter,  # The most splits of any one panel.
             runtime_checks=self.runtime_checks,
             dtype=solver_dtype,
             device=self.device,
         )
 
-        # Detached loss integral runs on its own solver so it can use its own
-        # tolerances and its own warm start (self._loss_state). Only
-        # needed in integrate_gradient mode; when integrate_gradient=False the
-        # main pass already integrates the loss, so .loss comes for free.
+        # The detached loss integral runs on its own solver, so that it has its
+        # own tolerances and its own warm start (self._loss_state). It is needed
+        # only with integrate_gradient=True: otherwise the main integral is the
+        # loss integral, so .loss comes at no extra cost.
         if self.integrate_gradient:
             self._loss_solver = adaptive_quadrature(
                 sampling_type="uniform",
@@ -381,54 +417,82 @@ class PathIntegrator:
         t_final=1.0,
         settings_from=None,
     ):
-        """
-        Compute the path gradient and write it into ``param.grad``.
+        r"""Integrate the loss's gradient along the path into the parameters' ``.grad``.
 
-        Sets ``param.grad`` for each path parameter to the integrated
-        gradient ``∫₀¹ ∂L/∂θ dt`` (accumulated, so multiple calls
-        between ``optimizer.zero_grad()`` compose). Whether the derivative
-        is taken inside the integrand (``integrate_gradient=True``) or by
-        padaquad backpropagating through the loss integral
-        (``integrate_gradient=False``) is set at construction; both land
-        the same gradient in ``param.grad``. Also returns the underlying
-        padaquad ``IntegrationResult`` enriched with popcornn-level fields:
-
-        - ``.grad_integral``: the flat ``[D]`` gradient of this call alone
-          (padaquad's ``.integral`` when ``integrate_gradient=True``; gathered
-          from ``param.grad`` after padaquad's backward when ``False``, with
-          the gradients of earlier calls set aside during the call and put
-          back unchanged if padaquad raises).
-        - ``.grad_norm``: ``‖∫∇L dt‖`` of this call alone (L2 or L∞ per
-          ``norm``); for the main integral, the convergence trigger read by
-          ``PathOptimizer``.
-        - ``.loss``: scalar ``∫L(t) dt`` when ``track_loss=True``, else
-          ``None``.
-        - ``.samples``: ``SamplesCache`` (or ``None``) holding
-          per-quadrature-point ``(t, E, dE/dt)`` when ``track_ts=True``.
+        Adds $\int_{t_\mathrm{init}}^{t_\mathrm{final}} \partial L/\partial\theta\,dt$
+        to the ``.grad`` of each trainable parameter of the path, so that
+        several calls between two ``optimizer.zero_grad()`` calls add up.
+        Parameters with ``requires_grad=False``, such as the frozen weights
+        of a machine-learned potential, are left out. The call starts from
+        the state (mesh and batch size) of this integrator's previous call.
 
         Parameters
         ----------
         path : BasePath
-            Holds the trainable parameters and potential.
+            The path (a [`BasePath`][popcornn.paths.base_path.BasePath], for
+            example ``Popcornn(...).path``), with its potential set, on this
+            integrator's ``device`` and in its ``dtype``.
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0
-            Integration bounds, in [0, 1]. Passed to padaquad as 1-D
-            ``[1]`` mesh bounds, together with the previous call's state:
-            bounds inside its mesh cut it, and a bound outside it extends it
-            (padaquad >= 2.0.0).
+            The bounds of the integral in the path parameter ``t``, with
+            ``t_init < t_final``. They should lie in [0, 1]; this is not
+            checked, and a bound outside it integrates the path beyond the
+            reactant or product. The previous call's mesh is cut to them, or
+            extended if a bound lies outside it.
         settings_from : PathIntegrator, optional
-            Another integrator whose run-time settings this call adopts: the
-            settings it learned while integrating, as opposed to those it was
-            built with. With padaquad that is the batch size of its last call,
-            after any out-of-memory reduction; it replaces this integrator's
-            own in this call's integral (the ``track_loss`` integral, whose
-            points cost far less memory, keeps its own). A future integration method keeps whatever it
-            learns at run time in its state and adopts it here, so callers
-            need not know what it is. Ignored when ``settings_from`` has not
-            integrated yet. The TS region loss passes the stage's integrator.
+            Another integrator whose run-time settings this call adopts:
+            what it learned while integrating, as opposed to what it was
+            built with. With padaquad, that is the batch size of its last
+            call, after any reduction for lack of memory; it replaces this
+            integrator's own in this call's gradient integral (the
+            ``track_loss`` integral, whose points cost far less memory,
+            keeps its own). Ignored when ``settings_from`` has not
+            integrated yet. The TS region loss passes the stage's
+            integrator.
+
+        Returns
+        -------
+        padaquad.IntegrationResult
+            padaquad's result of the main integral; its fields are
+            described in [padaquad's documentation](https://khegazy.github.io/padaquad/).
+            Among them, ``integral`` is the integral and ``integral_error``
+            its estimated error, and ``converged`` is True when every
+            accepted panel meets the quadrature's tolerance: it concerns the
+            numerical integral, not the convergence check of the
+            optimization (``PathOptimizer.converged``). popcornn adds four
+            fields:
+
+            - ``grad_integral``: the gradient of this call alone, a
+              ``torch.Tensor`` with one entry per trainable parameter of the
+              path, in the order of ``path.parameters()``.
+            - ``grad_norm``: the norm of ``grad_integral`` (``norm``), a 0-d
+              tensor. For the main integral of a step, this is what the
+              convergence check reads.
+            - ``loss``: $\int L\,dt$, a tensor of shape ``[1]``, when
+              ``track_loss`` is on; None otherwise.
+            - ``samples``: a ``SamplesCache`` of the energy and ``dE/dt`` at
+              the points of the integral when ``track_ts`` is on; None
+              otherwise.
+
+            The result is also stored as ``self.integral_output``.
+
+        Raises
+        ------
+        ValueError
+            If ``norm`` is not ``"2"`` or ``"max"`` (the string; the
+            integer 2 is rejected too), if ``t_init`` is not below
+            ``t_final``, if an integrand returns the wrong shape, or if
+            padaquad rejects the integral (for example a NaN or infinite
+            integrand with ``runtime_checks`` on).
+        RuntimeError
+            If the path is not on this integrator's ``device`` or not in its
+            ``dtype`` (PyTorch's message names the mismatch).
+        AttributeError
+            If the integrator was built without ``path_integrand_names``
+            (``'int' object has no attribute 'shape'``).
         """
-        # padaquad wants 1-D ``[T]`` mesh bounds (T=1 here), not 0-d. On the
-        # first call their dtype sets the solver's working precision; later calls
-        # follow the mesh passed, which has that dtype (see __init__).
+        # padaquad wants the bounds as 1-D tensors of shape [1], not 0-d. On the
+        # first call their dtype sets the solver's working precision; later
+        # calls follow the mesh passed, which has that dtype (see __init__).
         t_init_1d = torch.as_tensor(
             t_init, dtype=self.dtype, device=self.device
         ).reshape(1)
@@ -436,12 +500,12 @@ class PathIntegrator:
             t_final, dtype=self.dtype, device=self.device
         ).reshape(1)
 
-        # Filter out frozen params (requires_grad=False). When a potential
-        # is attached via set_potential, it's registered as an nn.Module
-        # submodule of the path, so its params appear in path.parameters().
-        # Potentials that freeze their weights (e.g. NewtonNet's
-        # `model.requires_grad_(False)`) would otherwise trip
-        # autograd.grad's "differentiated Tensors does not require grad".
+        # Leave out frozen parameters (requires_grad=False). set_potential
+        # registers the potential as a submodule of the path, so its weights
+        # appear in path.parameters(). A potential that freezes its weights
+        # (for example NewtonNet, with model.requires_grad_(False)) would
+        # otherwise make autograd.grad raise "One of the differentiated Tensors
+        # does not require grad".
         params = [p for p in path.parameters() if p.requires_grad]
         sizes = [p.numel() for p in params]
 
@@ -455,11 +519,15 @@ class PathIntegrator:
         )
 
         def _loss_and_tracked(t):
-            """Evaluate the graph-live weighted integrand sum (``[N]``) and,
-            when track_ts is on, the ``(energies, dE/dt)`` tracked tuple
-            padaquad carries to the accepted nodes. padaquad passes nodes as
-            ``[N, 1]`` (already 2-D) — no unsqueeze. ``dE/dt = -(F·v).sum(-1)``
-            reuses the forces/velocities already resolved for the loss."""
+            """Return the weighted integrand sum at ``t`` and the tracked TS samples.
+
+            ``t`` is padaquad's batch of points, shape ``[N, 1]``. The sum,
+            shape ``[N, 1]``, keeps its autograd graph. With ``track_ts`` on,
+            the second value is the tuple ``(energies, dE/dt)``, of shapes
+            ``[N, 1]`` and ``[N]``, which padaquad returns at the accepted
+            points; ``dE/dt = -(F · v)`` reuses the forces and velocities
+            already computed for the integrands. Otherwise it is None.
+            """
             loss, variables = evaluate_integrand_sum(
                 self.terms,
                 t,
@@ -474,44 +542,56 @@ class PathIntegrator:
             return loss, tracked
 
         if self.integrate_gradient:
-            # Integrate-the-gradient: the integrand returns the per-point
-            # batched Jacobian ``∂L/∂θ`` as [N, D]; padaquad integrates it with
-            # take_gradient=False (no autograd through the quadrature), so
-            # ``result.integral`` is the flat [D] gradient scattered into
-            # param.grad below.
+            # Integrate the gradient: the integrand returns the gradient dL/dθ
+            # at each point, shape [N, n_params], and padaquad integrates it
+            # with take_gradient=False (no autograd through the quadrature), so
+            # result.integral is the flat gradient, written into .grad below.
             def f(t):
                 l_per_t, tracked = _loss_and_tracked(t)
                 n = l_per_t.shape[0]
+                # The quadrature needs dL(t_i)/dθ at each point separately, since
+                # it weights the points differently and estimates each panel's
+                # error from them. outputs has one value per point, shape [n];
+                # with is_grads_batched=True autograd runs one vectorized
+                # backward pass per row of grad_outputs, and row i of the
+                # identity selects point i alone, so row i of the result is
+                # dL(t_i)/dθ. A grad_outputs row covering several points would
+                # give the sum of their gradients instead, and an integrand
+                # whose row i reads other points (the rule "each row depends
+                # only on its own point" of docs/custom-integrands.md) would
+                # put their dependence into row i. Every one of the n
+                # rows passes back through the graph of all n points, so the
+                # memory of one call grows with n**2; this is why max_batch,
+                # which bounds n, bounds the memory per call.
                 grad_out = torch.eye(n, device=l_per_t.device, dtype=l_per_t.dtype)
                 grads = torch.autograd.grad(
-                    outputs=torch.sum(
-                        l_per_t, dim=-1
-                    ),  # Reduce to scalar for taking gradient
+                    outputs=torch.sum(l_per_t, dim=-1),
                     inputs=params,
                     grad_outputs=grad_out,
                     is_grads_batched=True,
                 )
-                jac = torch.cat([g.reshape(n, -1) for g in grads], dim=-1)  # [N, D]
+                # Shape [N, n_params], one entry per trainable parameter.
+                jac = torch.cat([g.reshape(n, -1) for g in grads], dim=-1)
                 return jac, tracked
 
             take_gradient = False
         else:
-            # Gradient-of-the-integral: the integrand returns the scalar loss
-            # [N, 1] with the graph live; padaquad integrates it with
-            # take_gradient=True and calls .backward() on the loss integral
-            # per batch, accumulating ``∫∂L/∂θ dt`` into param.grad via autograd.
+            # Differentiate the integral: the integrand returns the loss, shape
+            # [N, 1], with its graph; padaquad integrates it with
+            # take_gradient=True and calls .backward() on the loss integral of
+            # each batch, which adds the gradient into .grad through autograd.
             def f(t):
                 loss, tracked = _loss_and_tracked(t)
-                return loss, tracked  # [N, 1], graph live
+                return loss, tracked  # [N, 1], with its autograd graph
 
             take_gradient = True
 
         # padaquad's memory options, the same for both solvers (the loss solver
-        # exists only with integrate_gradient=True). trade_speed_for_memory
-        # raises in padaquad with take_gradient=True, and evaluation_buffer
-        # without trade_speed_for_memory, so each is passed only where it
-        # applies. The TS samples are read from the recorded tracked
-        # variables, so track_ts records them.
+        # exists only with integrate_gradient=True). padaquad raises for
+        # trade_speed_for_memory with take_gradient=True, and for
+        # evaluation_buffer without trade_speed_for_memory, so each is passed
+        # only where it applies. The TS samples are read from the recorded
+        # tracked variables, so track_ts turns recording on.
         memory_options = {
             "result_device": self.result_device,
             "record_evaluations": self.record_evaluations or self.track_ts,
@@ -533,15 +613,15 @@ class PathIntegrator:
             for p in params:
                 p.grad = None
 
-        # Warm start: start from the previous call's state, its mesh (pruned +
-        # refined) and batch size (including any out-of-memory reduction), so
-        # the batch size is found only on the first call. The first call
-        # (state None) starts from initial_mesh, or a fresh random mesh when it
-        # is None, and the constructor's max_batch (or padaquad's growing batch
-        # size); padaquad takes mesh= or state=, never both. parameters= lets
-        # padaquad restart after an out-of-memory error in a backward pass
-        # (take_gradient=True) even if the potential uses a custom autograd
-        # function.
+        # Warm start: begin from the previous call's state, its refined and
+        # merged mesh and its batch size (after any out-of-memory reduction),
+        # so that the batch size is searched for only on the first call. The
+        # first call (state None) starts from initial_mesh, or a random mesh
+        # when it is None, and the constructor's max_batch (or padaquad's
+        # growing batch size); padaquad takes mesh= or state=, never both.
+        # parameters= lets padaquad restart after an out-of-memory error in a
+        # backward pass (take_gradient=True) even if the potential uses a
+        # custom autograd function.
         try:
             result, self._state = self._solver.integrate(
                 f,
@@ -552,8 +632,14 @@ class PathIntegrator:
                 parameters=params,
                 error_norm=self.norm,
                 take_gradient=take_gradient,  # see integrate_gradient branch above
-                # settings_from's batch size, which padaquad uses as given;
-                # after an out-of-memory error it still shrinks it in-call.
+                # The warm start relies on padaquad's batch-size rules (read
+                # from padaquad's AdaptiveQuadrature.integrate): a max_batch passed
+                # here is used as given and never grown, though padaquad still
+                # shrinks it within the call after an out-of-memory error. With
+                # None it takes the state's batch size, which grows by factors
+                # of 10 until a call runs out of memory and then stays; with no
+                # state either, the constructor's max_batch, else its own test
+                # calls. The returned state carries the size to the next call.
                 max_batch=(
                     None
                     if settings_from is None or settings_from._state is None
@@ -570,12 +656,13 @@ class PathIntegrator:
 
         integral_output = result
 
-        # Recover the flat [D] path gradient into param.grad. In both modes the
-        # optimizer reads it back off param.grad, but the source differs:
+        # Put this call's flat gradient into .grad (one entry per trainable
+        # parameter). The optimizer reads .grad in both modes, but the source
+        # differs.
         if self.integrate_gradient:
-            # ``result.integral`` IS the [D] integrated gradient. Scatter it
-            # into param.grad, accumulating so multiple integrate_path calls
-            # between optimizer.zero_grad() compose.
+            # result.integral is the integrated gradient. Split it among the
+            # parameters and add it to .grad (out of place), so that several
+            # integrate_path calls between two zero_grad calls add up.
             flat = result.integral.detach()
             offset = 0
             for p, k in zip(params, sizes, strict=True):
@@ -583,11 +670,11 @@ class PathIntegrator:
                 p.grad = chunk if p.grad is None else p.grad + chunk
                 offset += k
         else:
-            # padaquad already called .backward(), accumulating this call's
-            # ∫∂L/∂θ dt into the emptied param.grad. Gather it into a flat [D]
-            # vector for grad_norm and the grad_integral alias. (Frozen/untouched
-            # params contribute zeros.) Then add the earlier gradients back, out
-            # of place, so param.grad holds the same sum autograd would have.
+            # padaquad already called .backward(), which put this call's
+            # gradient into the emptied .grad. Gather it into one flat vector
+            # for grad_integral and grad_norm (a parameter the loss does not
+            # reach contributes zeros). Then add the earlier gradients back, out
+            # of place, so that .grad holds the same sum autograd would have.
             flat = torch.cat(
                 [
                     p.grad.reshape(-1)
@@ -601,26 +688,27 @@ class PathIntegrator:
                     p.grad = earlier if p.grad is None else earlier + p.grad
         integral_output.grad_integral = flat
 
-        # Surface ‖∫∇L dt‖ as the convergence signal consumed by
-        # PathOptimizer's threshold check.
-        integral_output.grad_norm = self.vector_norm(flat)
+        # The norm of this call's gradient, which PathOptimizer's convergence
+        # check reads.
+        integral_output.grad_norm = self._vector_norm(flat)
 
         if self.track_ts:
             integral_output.samples = self._samples_from_result(result)
         else:
             integral_output.samples = None
 
-        # ``.loss`` = scalar ∫L(t) dt when track_loss, else None. padaquad
-        # pre-fills ``result.loss`` from its default loss_fxn, so always
-        # overwrite it explicitly.
+        # .loss is the integral of L when track_loss is on, else None. padaquad
+        # fills result.loss itself, so it is always overwritten here.
         if not self.track_loss:
             integral_output.loss = None
         elif self.integrate_gradient:
-            # The main pass integrated the gradient, not the loss, so run a
-            # separate detached loss integral on its own solver (own tolerances).
+            # The main integral was of the gradient, not the loss, so run a
+            # separate detached loss integral on the loss solver, at its own
+            # tolerances.
             def fval(t):
                 loss, _ = evaluate_integrand_sum(self.terms, t, path, weight=weight)
-                return loss.reshape(t.shape[0], -1).detach()  # [N, 1], bare tensor
+                # Shape [N, 1], with no tracked values.
+                return loss.reshape(t.shape[0], -1).detach()
 
             # Warm start from this solver's own state. Its first call finds its
             # own batch size rather than reusing the gradient solver's: the
@@ -638,21 +726,33 @@ class PathIntegrator:
             )
             integral_output.loss = loss_result.integral.detach()  # [1]
         else:
-            # The main pass already integrated the loss — it's free here.
+            # The main integral was the loss integral, so the loss is already known.
             integral_output.loss = result.integral.detach()  # [1]
 
         self.integral_output = integral_output
-        self.N_integrals += 1
+        self._n_integrals += 1
         return integral_output
 
-    def vector_norm(self, flat: torch.Tensor) -> torch.Tensor:
-        """Reduce a flat ``[D]`` gradient to a scalar with this integrator's ``norm``.
+    def _vector_norm(self, flat: torch.Tensor) -> torch.Tensor:
+        """Reduce a flat gradient to one number with this integrator's ``norm``.
 
-        ``"2"`` is the L2 norm and ``"max"`` the L∞ norm. L∞ is closer to
-        independent of the MLP's size than L2, which grows like √D and so
-        forces the threshold to be retuned per parameter count. Used for
-        ``grad_norm`` here and for the gradient norm of the TS loss in
-        ``PathOptimizer``, so that both are measured the same way.
+        ``"2"`` is the Euclidean (L2) norm and ``"max"`` the largest
+        absolute entry (L∞ norm). The L2 norm of a gradient grows with the
+        number of path parameters, roughly as its square root if the entries
+        are of similar size, so a threshold on it depends on the network's
+        size; the L∞ norm depends on it less. Used for ``grad_norm`` here and
+        for the gradient norm of the TS loss, so that both are measured the
+        same way.
+
+        Parameters
+        ----------
+        flat : torch.Tensor
+            The gradient, with one entry per trainable parameter of the path.
+
+        Returns
+        -------
+        torch.Tensor
+            The norm, a 0-d tensor.
 
         Raises
         ------
@@ -666,27 +766,24 @@ class PathIntegrator:
         raise ValueError(f"Unsupported norm {self.norm!r} (choose '2' or 'max').")
 
     def _samples_from_result(self, result):
-        """Build a ``SamplesCache`` from padaquad's accepted-node output.
+        """Build a ``SamplesCache`` from padaquad's result at the accepted points.
 
-        ``result.nodes`` (``[P, T]``, T=1) gives the per-quadrature-point
-        times; ``result.tracked_variables`` carries the ``(energies, dE/dt)``
-        the integrand emitted, returned detached at the accepted nodes and
-        aligned with ``nodes``. padaquad already returns these flattened across
-        panels (``P`` total points; a mesh point shared by two panels appears
-        once, and the Gauss–Kronrod methods evaluate no mesh point at all), so
-        we just move them to ``device`` and sort by time, letting consumers
-        (TS search) scan in order without an extra ``argsort``.
-
-        Note: unlike the old byte-keyed stitch, these are the *accepted* mesh
-        nodes only (rejected-refinement evals are not returned by padaquad).
+        ``result.nodes`` (shape ``[N, 1]``) gives the ``t`` of each point,
+        and ``result.tracked_variables`` the ``(energies, dE/dt)`` that the
+        integrand returned there, detached and in the same order. padaquad
+        returns these for all accepted panels together, with a point shared
+        by two panels once (the Gauss–Kronrod methods evaluate no panel
+        boundary at all), and only for accepted panels: the evaluations of
+        panels it split are not returned. They are moved to ``self.device``
+        and sorted by ``t``, so that the TS search can scan them in order.
         """
         if result.tracked_variables is None or result.nodes.shape[0] == 0:
             empty = torch.empty(0, device=self.device, dtype=self.dtype)
             return SamplesCache(time=empty, energies=empty, dEdt=empty)
-        energies, dEdt = result.tracked_variables  # [P, E], [P]
-        time = result.nodes[..., 0].to(self.device)  # [P]
-        energies = energies.to(self.device)  # [P, E]
-        dEdt = dEdt.to(self.device)  # [P]
+        energies, dEdt = result.tracked_variables  # [N, 1], [N]
+        time = result.nodes[..., 0].to(self.device)  # [N]
+        energies = energies.to(self.device)
+        dEdt = dEdt.to(self.device)
         order = torch.argsort(time)
         return SamplesCache(
             time=time[order], energies=energies[order], dEdt=dEdt[order]

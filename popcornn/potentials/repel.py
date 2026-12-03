@@ -1,3 +1,5 @@
+"""The soft-repulsive pair potential used for geodesic interpolation."""
+
 from __future__ import annotations
 
 import torch
@@ -10,18 +12,43 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class RepelPotential(BasePotential):
-    """
-    Soft-repulsive potential for geodesic interpolation.
+    r"""Soft pairwise repulsion for geodesic interpolation, a clash-free first guess of the path.
 
-    From Zhu, Thompson & Martínez, *J. Chem. Phys.* **150**, 164103
-    (2019). Energy per pair:
+    Each atom pair $i < j$ contributes the term
 
-    .. math::
-        E_{ij} = e^{-\\alpha (r_{ij} - r_0)/r_0} + \\beta \\, r_0 / r_{ij}
+    $$E_{ij} = \exp\!\left(-\alpha\,\frac{r_{ij} - r_{0,ij}}{r_{0,ij}}\right)
+    + \beta\,\frac{r_{0,ij}}{r_{ij}},$$
 
-    where ``r_0`` is the sum of covalent radii. Use this as a first
-    optimization stage with ``path_integrand_names: geodesic`` to fix atom
-    clashes before handing the path off to an MLIP.
+    where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å and
+    $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``. Periodic
+    cells are handled as in
+    [`LennardJones`][popcornn.potentials.lennard_jones.LennardJones]: one
+    periodic copy per pair, exact only with a ``cutoff`` of at most half the
+    cell's smallest face-to-face width. These terms are the scaled
+    interatomic coordinates of geodesic interpolation (Zhu et al., 2019).
+    Their sum, returned as the energy, is unitless.
+
+    The potential is meant for a first optimization stage with the
+    ``geodesic`` integrand, which measures the path's length in these
+    coordinates through the per-pair forces. Shortening that length moves
+    atoms apart where they would clash, so the path no longer passes through
+    geometries an MLIP cannot handle; the MLIP stage then starts from this
+    path. See [why a separate repel pre-step][why-a-separate-repel-pre-step].
+    It is selected with ``name: repel`` and needs images given as
+    ``ase.Atoms``. Forces are computed analytically, and each pair's term
+    and force are also returned as decomposed terms.
+
+    References
+    ----------
+    X. Zhu, K. C. Thompson and T. J. Martínez, 2019, "Geodesic interpolation
+    for reaction pathways", *J. Chem. Phys.* 150, 164103,
+    [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303).
+
+    Hegazy et al., 2026, "Neural Network Path Optimization for Finding
+    Transition States on a Machine Learned Potential",
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Eq. 6 (this pair
+    term, with $\alpha = 1.7$ and $\beta = 0.01$) and Eq. 7 (the geodesic
+    loss).
     """
 
     def __init__(
@@ -31,15 +58,25 @@ class RepelPotential(BasePotential):
         cutoff=None,
         **kwargs,
     ):
-        """
+        r"""Store the pair parameters and each atom's covalent radius.
+
         Parameters
         ----------
-        alpha : float, default=1.7
-            Exponential decay rate.
-        beta : float, default=0.01
-            Inverse-distance term weight.
-        cutoff : float, optional
-            Cutoff distance. ``None`` keeps all pairs.
+        alpha : float, default 1.7
+            Decay rate $\alpha$ of the exponential term (unitless, since the
+            distance is divided by $r_0$).
+        beta : float, default 0.01
+            Weight $\beta$ of the inverse-distance term, which makes the
+            repulsion grow without bound as two atoms approach; the
+            exponential term alone stays finite, reaching $e^{\alpha}$ at
+            $r = 0$.
+        cutoff : float or None, default None
+            Pair distance in Å beyond which pairs are ignored. Each pair term
+            is then shifted so that it is zero at the cutoff. If None, every
+            pair is included.
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
         self.alpha = alpha
@@ -52,6 +89,22 @@ class RepelPotential(BasePotential):
         )
 
     def forward(self, positions):
+        """Evaluate the pair terms and their forces, in total and per pair.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            Configurations of shape ``[N, D]`` in Å, ``D = 3 * n_atoms``.
+
+        Returns
+        -------
+        PotentialOutput
+            ``energies`` ``[N, 1]``, ``forces`` ``[N, D]`` (per Å),
+            ``energies_decomposed`` ``[N, K]`` and ``forces_decomposed``
+            ``[N, K, D]``, with one term per pair inside the cutoff. When the
+            number of such pairs differs between configurations, ``K`` is the
+            largest number and the missing terms are zero.
+        """
         positions_3d = positions.view(-1, self.n_atoms, 3)
         _, n_atoms, _ = positions_3d.shape
         graph_dict = radius_graph(
@@ -72,11 +125,16 @@ class RepelPotential(BasePotential):
                 torch.exp(-self.alpha * (self.cutoff - r0) / r0)
                 + self.beta * r0 / self.cutoff
             )
+        # Atom indices in edge_index run over all configurations at once
+        # (configuration n owns indices n * n_atoms to (n + 1) * n_atoms - 1),
+        # so integer division by n_atoms gives each pair's configuration.
         energies_decomposed, _ = to_dense_batch(
             e, batch=graph_dict["edge_index"][1] // n_atoms
         )
         energies = torch.sum(energies_decomposed, dim=-1, keepdim=True)
 
+        # f is the force on atom j of the pair; v = x_i - x_j, and atom i
+        # receives -f.
         f = (
             -torch.exp(-self.alpha * (r - r0) / r0) * self.alpha / r0 / r
             - self.beta * r0 / r**3

@@ -1,3 +1,5 @@
+"""Wrapper for Meta's UMA universal machine-learned interatomic potentials, run through fairchem."""
+
 from __future__ import annotations
 
 import contextlib
@@ -12,28 +14,64 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class UMAPotential(BasePotential):
-    """
-    Wrapper around Meta's UMA (universal MLIP).
+    """A pretrained UMA (Universal Model for Atoms) potential from Meta, loaded by name through fairchem.
 
-    Loads a pretrained UMA checkpoint via ``fairchem-core`` and
-    exposes the energy/forces head through popcornn's
-    ``PotentialOutput`` interface. Needs a HuggingFace token plus the
-    model weights — see ``docs/potentials.md`` for setup.
+    UMA is a family of machine-learned interatomic potentials trained on
+    molecules, materials, catalysts and other systems. One model serves
+    several chemical domains, chosen by ``task_name``. This wrapper downloads
+    the named checkpoint through ``fairchem-core`` (a popcornn dependency)
+    from Hugging Face, which needs a Hugging Face account with access to the
+    UMA models and a login token; see
+    [machine-learned interatomic potentials][machine-learned-interatomic-potentials]
+    and [the uma keys][uma]. Unlike the other MLIP wrappers here, it passes
+    the cell and periodic boundary conditions to the model, which builds
+    periodic neighbors, so it applies to periodic systems as well as
+    molecules. fairchem's model accepts only periodic boundary conditions
+    that are all True or all False: images with mixed ones, such as the
+    ``[True, True, False]`` of ``ase.build.fcc111``, fail at the first
+    evaluation with ``AssertionError``, so set ``pbc`` True on all three
+    cell vectors for a slab. The wrapper also passes the tags, the total
+    charge ``atoms.info["charge"]`` and the spin ``atoms.info["spin"]``,
+    read from the first image (all images must agree; charge and spin are 0
+    when missing). The UMA model code in fairchem-core 2.20.0 does not read
+    the tags, and fairchem documents charge and spin as used only by the
+    ``omol`` task. For ``task_name="omol"`` the spin is the multiplicity
+    $2S + 1$ and must be set, 1 for a closed-shell singlet: popcornn passes
+    0 when it is missing, unlike fairchem's own calculator, which assumes 1
+    and warns. For the other tasks, fairchem's calculator also uses 0 and 0.
+    See [tags, charge and spin][tags-charge-and-spin]. It is selected with ``name: uma`` and
+    needs images given as ``ase.Atoms``. Energies are in eV and forces in
+    eV/Å, and the forces can be differentiated with respect to the positions,
+    which popcornn's force-based losses need.
+
+    References
+    ----------
+    B. M. Wood et al., 2025, "UMA: A Family of Universal Models for Atoms",
+    [arXiv:2506.23971](https://arxiv.org/abs/2506.23971).
     """
 
     def __init__(self, model_name, task_name, **kwargs):
-        """
+        """Download and load the model.
+
         Parameters
         ----------
         model_name : str
-            UMA checkpoint identifier, e.g. ``"uma-s-1p1"``.
+            Name of the UMA checkpoint, for example ``"uma-s-1p1"``.
         task_name : str
-            UMA task, e.g. ``"omol"``.
+            The chemical domain whose output head is used: ``"omol"``
+            (molecules), ``"omat"`` (inorganic materials), ``"oc20"``
+            (catalysis on surfaces), ``"odac"`` (metal-organic frameworks)
+            or ``"omc"`` (molecular crystals), and others that fairchem
+            accepts.
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            The model runs in ``dtype``.
         """
         super().__init__(**kwargs)
         self.task_name = task_name
-        self.predictor = self.load_model(model_name, task_name)
-        self.n_eval = 0
+        self.predictor = self._load_model(model_name, task_name)
+        self._n_eval = 0
 
     def _cuda_device_context(self):
         """Make ``self.device`` the current CUDA device inside a ``with`` block.
@@ -56,10 +94,22 @@ class UMAPotential(BasePotential):
         return contextlib.nullcontext()
 
     def forward(self, positions):
-        data = self.data_formatter(positions)
+        """Evaluate the energies and forces.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            Configurations of shape ``[N, D]`` in Å, ``D = 3 * n_atoms``.
+
+        Returns
+        -------
+        PotentialOutput
+            ``energies`` ``[N, 1]`` in eV and ``forces`` ``[N, D]`` in eV/Å.
+        """
+        data = self._data_formatter(positions)
         with self._cuda_device_context():
             pred = self.predictor.predict(data)
-        self.n_eval += 1
+        self._n_eval += 1
         energies = (
             pred["energy"]
             .unsqueeze(-1)
@@ -70,10 +120,11 @@ class UMAPotential(BasePotential):
         forces = pred["forces"].view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
 
-    def load_model(self, model_name, task_name):
-        # Propagate self.dtype to fairchem's model via InferenceSettings.
-        # Default is float32; without this, fp64 mep ends up with float32
-        # UMA weights and float32 forces despite self.dtype=float64.
+    def _load_model(self, model_name, task_name):
+        """Build fairchem's predictor for the named checkpoint and task, in ``self.dtype`` on ``self.device``."""
+        # Pass self.dtype to fairchem's model through InferenceSettings.
+        # fairchem's default is float32; without this, a float64 run would
+        # still use float32 UMA weights and return float32 forces.
         inference_settings = InferenceSettings(base_precision_dtype=self.dtype)
         # fairchem rejects an indexed device; the GPU index comes from the
         # current CUDA device set by the context.
@@ -84,12 +135,22 @@ class UMAPotential(BasePotential):
                 inference_settings=inference_settings,
             )
             calc = FAIRChemCalculator(predictor, task_name=task_name)
+        # With the energy-and-force head in training mode, fairchem computes
+        # the forces with create_graph=True, so the forces stay differentiable
+        # with respect to the positions and the loss can be backpropagated
+        # through them.
         calc.predictor.model.module.output_heads[
             "energyandforcehead"
         ].head.training = True
         return calc.predictor
 
-    def data_formatter(self, positions):
+    def _data_formatter(self, positions):
+        """Turn ``[N, D]`` positions into a fairchem batch of ``N`` ``AtomicData`` structures.
+
+        Each structure carries the images' cell, periodic boundary conditions,
+        charge, spin and tags, and is labeled with ``task_name``. The edges are
+        left empty and built by fairchem (``otf_graph=True``).
+        """
         positions = positions.view(*positions.shape[:-1], self.n_atoms, 3)
         data_list = []
         for pos in positions:

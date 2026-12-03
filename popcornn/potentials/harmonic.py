@@ -1,3 +1,5 @@
+"""A harmonic pair potential, switched off at long range, whose bond lengths come from covalent radii."""
+
 from __future__ import annotations
 
 import torch
@@ -7,35 +9,70 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class HarmonicPotential(BasePotential):
-    """
-    Pairwise harmonic potential gated by a sigmoid cutoff.
+    r"""A harmonic spring between every pair of atoms, smoothly switched off beyond ``r_max``.
 
-    Energy per pair:
+    The energy is a sum over all atom pairs $i < j$,
 
-    .. math::
-        E_{ij} = (r_{ij} - r_0)^2 \\cdot \\sigma\\!\\left(\\frac{r_\\text{max} - r_{ij}}{\\text{skin}}\\right)
+    $$E = \sum_{i<j} (r_{ij} - r_{0,ij})^2 \,
+    s\!\left(\frac{r_\text{max} - r_{ij}}{\text{skin}}\right),$$
 
-    where ``r_0`` is the sum of covalent radii. The sigmoid factor
-    smoothly turns interactions off beyond ``r_max``.
+    where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å,
+    $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``, and
+    $s(u) = 1 / (1 + e^{-u})$ is the logistic sigmoid, which goes from 1 well
+    inside ``r_max`` to 0 well outside it. The spring has no force constant,
+    so the energy is the squared distance in Å², read as eV. Every pair
+    within about ``r_max`` gets a spring, bonded or not, so this is a test
+    surface for checking popcornn's machinery, not a model of any
+    chemistry. Distances are
+    plain Cartesian distances, with no periodic copies. With periodic
+    images, the positions it receives are wrapped into the cell, so the
+    energy jumps when an atom crosses a cell face; see
+    [what the potentials do with the cell][potentials-and-the-cell]. It is
+    selected with
+    ``name: harmonic`` and needs images given as ``ase.Atoms``. Forces come
+    from autograd, and the energy and force of each pair are also returned as
+    decomposed terms (``K = n_atoms * (n_atoms - 1) / 2``).
     """
 
     def __init__(self, r_max=1.5, skin=0.1, **kwargs):
-        """
+        """Store the switching parameters.
+
         Parameters
         ----------
-        r_max : float, default=1.5
-            Cutoff radius (Å).
-        skin : float, default=0.1
-            Width (Å) over which the sigmoid switches off.
+        r_max : float, default 1.5
+            Distance in Å at which the switching factor is one half. It is
+            the same for every pair, whatever their covalent radii.
+        skin : float, default 0.1
+            Distance scale of the switch in Å: the switching factor is about
+            0.88 at ``r_max - 2 * skin`` and 0.12 at ``r_max + 2 * skin``.
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
         """
         super().__init__(**kwargs)
         self.r_max = r_max
         self.skin = skin
+        # Filled on the first forward call by _set_r0.
         self.r0 = None
 
     def forward(self, positions):
+        """Evaluate the energies and forces, in total and per atom pair.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            Configurations of shape ``[N, D]`` in Å, ``D = 3 * n_atoms``,
+            that require gradients.
+
+        Returns
+        -------
+        PotentialOutput
+            ``energies`` ``[N, 1]``, ``forces`` ``[N, D]``,
+            ``energies_decomposed`` ``[N, K]`` and ``forces_decomposed``
+            ``[N, K, D]``.
+        """
         if self.r0 is None:
-            self.set_r0(self.atomic_numbers)
+            self._set_r0(self.atomic_numbers)
         positions_3d = positions.view(-1, self.n_atoms, 3)
         r = torch.norm(
             positions_3d[:, self.ind[0]] - positions_3d[:, self.ind[1]], dim=-1
@@ -56,9 +93,17 @@ class HarmonicPotential(BasePotential):
             forces_decomposed=forces_decomposed,
         )
 
-    def set_r0(self, atomic_numbers):
-        """
-        Set the r0_ij values for the potential
+    def _set_r0(self, atomic_numbers):
+        """Compute the pair list and each pair's equilibrium distance.
+
+        Sets ``self.ind``, the ``[2, K]`` indices of the atom pairs ``i < j``,
+        and ``self.r0``, their summed covalent radii in Å with shape
+        ``[1, K]``.
+
+        Parameters
+        ----------
+        atomic_numbers : torch.Tensor
+            Atomic numbers of shape ``[n_atoms]``.
         """
         radii = torch.tensor(
             [covalent_radii[n] for n in atomic_numbers],

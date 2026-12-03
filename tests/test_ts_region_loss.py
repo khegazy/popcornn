@@ -457,7 +457,7 @@ def test_window_bounds_on_hand_built_samples(mb_path_cpu, device, dtype, case):
         energies=torch.tensor(HAND_ENERGIES, **on_device)[:, None],
         dEdt=torch.zeros_like(times),
     )
-    t_i, t_f = optimizer.ts_region_loss.bounds(path, samples)
+    t_i, t_f = optimizer.ts_region_loss._bounds(path, samples)
     for bound in (t_i, t_f):
         assert bound.shape == ()
         assert (bound.dtype, bound.device.type) == (dtype, device.type)
@@ -535,7 +535,7 @@ def test_zero_width_window_raises(mb_path_cpu, monkeypatch):
     the window and the bounds, before padaquad is called."""
     point = torch.tensor(0.5, dtype=torch.float64)
     monkeypatch.setattr(
-        TSRegionLoss, "bounds", lambda self, path, samples: (point, point)
+        TSRegionLoss, "_bounds", lambda self, path, samples: (point, point)
     )
     with pytest.raises(
         ValueError,

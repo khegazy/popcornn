@@ -1,3 +1,5 @@
+"""The Lennard-Jones pair potential for atomic systems."""
+
 from __future__ import annotations
 
 import torch
@@ -9,15 +11,47 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class LennardJones(BasePotential):
+    r"""The 12-6 Lennard-Jones pair potential, with the same parameters for every atom pair.
+
+    The energy is a sum over atom pairs $i < j$,
+
+    $$E = \sum_{i<j} 4\varepsilon\left[\left(\frac{\sigma}{r_{ij}}\right)^{12}
+    - \left(\frac{\sigma}{r_{ij}}\right)^{6}\right],$$
+
+    where $r_{ij}$ is the distance between atoms $i$ and $j$. For periodic
+    systems, each pair's displacement is shifted by whole cell vectors into
+    the range from -0.5 to 0.5 cell vectors along each periodic direction,
+    and only that one copy of the pair is counted. This equals a full
+    periodic sum only when ``cutoff`` is at most half the cell's smallest
+    face-to-face width; see
+    [what the potentials do with the cell][potentials-and-the-cell]. It is selected with ``name: lennard_jones`` and needs
+    images given as ``ase.Atoms``. Forces are computed analytically, and the
+    energy and force of each pair are also returned as decomposed terms.
+    Used mainly for tests, for example on Lennard-Jones clusters.
+    """
+
     def __init__(self, epsilon=1.0, sigma=1.0, cutoff=None, **kwargs):
-        """
-        Constructor for the Lennard-Jones Potential.
+        r"""Store the pair parameters.
 
-        The potential is given by:
-        E_ij = 4 * epsilon * ((sigma / r_ij) ** 12 - (sigma / r_ij) ** 6)
-        E = sum_{i<j} E_ij
+        Parameters
+        ----------
+        epsilon : float, default 1.0
+            Well depth $\varepsilon$, in eV.
+        sigma : float, default 1.0
+            Distance $\sigma$ at which the pair energy is zero, in Å.
+        cutoff : float or None, default None
+            Pair distance in Å beyond which pairs are ignored. Each pair
+            energy is then shifted so that it is zero at the cutoff. If None,
+            every pair is included.
+        **kwargs
+            ``images``, ``device`` and ``dtype``, passed to
+            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
 
-        r_ij is the distance between atoms i and j, under minimum image convention.
+        Raises
+        ------
+        AssertionError
+            If the images carry no atomic numbers (they were not
+            ``ase.Atoms``).
         """
         super().__init__(**kwargs)
         assert self.n_atoms is not None, "Number of atoms must be defined."
@@ -26,6 +60,22 @@ class LennardJones(BasePotential):
         self.cutoff = cutoff
 
     def forward(self, positions):
+        """Evaluate the energies and forces, in total and per atom pair.
+
+        Parameters
+        ----------
+        positions : torch.Tensor
+            Configurations of shape ``[N, D]`` in Å, ``D = 3 * n_atoms``.
+
+        Returns
+        -------
+        PotentialOutput
+            ``energies`` ``[N, 1]`` in eV, ``forces`` ``[N, D]`` in eV/Å,
+            ``energies_decomposed`` ``[N, K]`` and ``forces_decomposed``
+            ``[N, K, D]``, with one term per pair inside the cutoff. When the
+            number of such pairs differs between configurations, ``K`` is the
+            largest number and the missing terms are zero.
+        """
         positions_3d = positions.view(-1, self.n_atoms, 3)
         _, n_atoms, _ = positions_3d.shape
         graph_dict = radius_graph(
@@ -44,11 +94,16 @@ class LennardJones(BasePotential):
                 * self.epsilon
                 * ((self.sigma / self.cutoff) ** 12 - (self.sigma / self.cutoff) ** 6)
             )
+        # Atom indices in edge_index run over all configurations at once
+        # (configuration n owns indices n * n_atoms to (n + 1) * n_atoms - 1),
+        # so integer division by n_atoms gives each pair's configuration.
         energies_decomposed, _ = to_dense_batch(
             e, batch=graph_dict["edge_index"][1] // n_atoms
         )
         energies = torch.sum(energies_decomposed, dim=-1, keepdim=True)
 
+        # f is the force on atom j of the pair; v = x_i - x_j, and atom i
+        # receives -f.
         f = (
             -24
             * self.epsilon

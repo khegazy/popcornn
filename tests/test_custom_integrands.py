@@ -26,9 +26,9 @@ from popcornn.tools import PathIntegrand, register_integrand
 from popcornn.tools.integrand import (
     INTEGRAND_VARIABLES,
     Energy,
+    _resolve_variables,
     build_integrand_terms,
     evaluate_integrand_sum,
-    resolve_variables,
 )
 from tests import (
     CHEAP_TOLERANCES,
@@ -115,10 +115,10 @@ def ts_reference(path, expression):
 
 
 def test_resolve_variables_returns_every_variable(mb_path_cpu):
-    """``INTEGRAND_VARIABLES`` lists exactly the keys ``resolve_variables``
+    """``INTEGRAND_VARIABLES`` lists exactly the keys ``_resolve_variables``
     returns, so the documented list and the code cannot drift apart."""
     t = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
-    variables = resolve_variables(t, mb_path_cpu, {"energies"})
+    variables = _resolve_variables(t, mb_path_cpu, {"energies"})
     assert set(variables) == set(INTEGRAND_VARIABLES)
 
 
@@ -129,8 +129,8 @@ def test_resolve_variables_drops_a_cache_at_other_times(mb_path_cpu):
     which were not asked for, are fresh too.)"""
     t_old = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
     t_new = torch.tensor([[0.4], [0.7]], dtype=torch.float64)
-    cache = resolve_variables(t_old, mb_path_cpu, {"energies", "forces"})
-    variables = resolve_variables(t_new, mb_path_cpu, {"energies"}, **cache)
+    cache = _resolve_variables(t_old, mb_path_cpu, {"energies", "forces"})
+    variables = _resolve_variables(t_new, mb_path_cpu, {"energies"}, **cache)
     fresh = mb_path_cpu(t_new, return_energies=True)
     assert torch.equal(variables["time"], t_new)
     assert torch.equal(variables["positions"], fresh.positions)

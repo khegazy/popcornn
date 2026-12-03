@@ -1,15 +1,18 @@
-"""The transition-state (TS) losses: the TS loss and the TS region loss.
+r"""The transition-state (TS) losses: the TS loss and the TS region loss.
 
-Both run after the path integral of an optimizer step, at the TS that the
-step's ``path.ts_search`` found. That TS is held fixed: no gradient flows
-through the search. Each loss adds its gradient to ``param.grad`` and returns
-its value and the norm of that gradient. See Hegazy et al., "Neural Network
-Path Optimization for Finding Transition States on a Machine Learned
-Potential", arXiv:2611.22272 (2026), Supplementary Note B.5, Eqs. B47 and B48.
+Both are extra losses added to the path integral at the TS that each
+optimizer step's TS search (``path.ts_search``) finds. The TS is held fixed
+within the step: no gradient flows through the search. Each loss adds its
+gradient to the path's parameters' ``.grad`` and returns its value and the
+norm of that gradient. They are Eqs. B47 and B48 of Hegazy et al., 2026,
+[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary Note
+B.5, where each is written with a single integrand $\ell_\mathrm{TS}$;
+popcornn allows a weighted sum of integrands.
 
-``PathOptimizer`` builds one of each from the stage's ``optimizer_params``
-keys ``ts_time_loss`` and ``ts_region_loss``, decides whether they run on a
-step, and calls ``add_gradient``.
+``PathOptimizer`` builds them from the ``optimizer_params`` keys
+``ts_time_loss`` and ``ts_region_loss``, decides whether they run on a step,
+and calls ``add_gradient``. See
+[Transition-state losses][transition-state-losses] for how to set them.
 """
 
 from __future__ import annotations
@@ -30,19 +33,19 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class TSLossResult:
-    """One TS loss on one optimizer step, as detached 0-d tensors.
+    """The result of one TS loss on one optimizer step, as detached 0-d tensors.
 
-    Attributes
+    Parameters
     ----------
     value : torch.Tensor or None
-        The loss with its weights applied. None for the TS region loss when
+        The loss, with its weights applied. None for the TS region loss when
         the integrator's ``track_loss`` is off.
     grad_norm : torch.Tensor
         The norm, taken with the integrator's ``norm``, of the gradient that
-        this loss added to ``param.grad``.
-    bounds : tuple of torch.Tensor or None
-        The TS region loss's window ``(t_i, t_f)``, detached 0-d tensors;
-        None for the TS loss.
+        this loss added to the parameters' ``.grad``.
+    bounds : tuple of torch.Tensor or None, optional
+        The TS region loss's window ``(t_i, t_f)`` in the path parameter
+        ``t``; None for the TS loss.
     """
 
     value: torch.Tensor | None
@@ -50,39 +53,45 @@ class TSLossResult:
     bounds: tuple[torch.Tensor, torch.Tensor] | None = None
 
 
-class TSLoss:
-    """What the two TS losses share: a weighted sum of integrands.
+class _TSLoss:
+    """The part the two TS losses share: a weighted sum of integrands.
 
-    Parameters
-    ----------
-    names : str or list of str
-        Integrands, by their names in ``PATH_INTEGRANDS``: built-in names
-        (for example ``"E"`` or ``"F_mag"``) or names added with
-        ``register_integrand`` (see the docs page "Custom integrands").
-    scales : float or list of float, optional
-        Constant weights of ``names``; default all ones.
-    kwargs : dict, optional
-        Constructor arguments per name, as the path integral's
-        ``path_integrand_kwargs``, for example ``{"pvre_huber": {"delta":
-        0.5}}``.
-    schedulers : dict, optional
-        Schedulers of the weights per name, as the path integral's
-        ``path_integrand_schedulers``; each starts from the name's scale.
-        ``PathOptimizer`` steps them once per optimizer step, also on steps
-        where the loss is skipped.
-
-    Raises
-    ------
-    ValueError
-        If ``build_integrand_terms`` rejects the names, scales, kwargs or
-        schedulers, or an integrand requires a variable this loss does not
-        provide.
+    Not used directly: ``PathOptimizer`` builds a ``TSTimeLoss`` or a
+    ``TSRegionLoss``.
     """
 
-    # Variables this loss gives its integrands beyond INTEGRAND_VARIABLES.
+    # The variables this loss gives its integrands beyond INTEGRAND_VARIABLES.
     EXTRA_VARIABLES: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, names, scales=None, kwargs=None, schedulers=None):
+        """Build the loss's weighted integrands.
+
+        Parameters
+        ----------
+        names : str or list of str
+            The integrands, by their names in ``PATH_INTEGRANDS``: built-in
+            names (for example ``"E"`` or ``"F_mag"``, see
+            [Loss functions][loss-functions]) or names added with
+            [`register_integrand`][popcornn.tools.integrand.register_integrand].
+        scales : float or list of float, optional
+            The starting weight of each name; default all 1.
+        kwargs : dict, optional
+            Constructor arguments per name, as the path integral's
+            ``path_integrand_kwargs``, for example
+            ``{"pvre_huber": {"delta": 0.5}}``.
+        schedulers : dict, optional
+            A scheduler of the weight per name, as the path integral's
+            ``path_integrand_schedulers``; each starts from the name's
+            scale. ``PathOptimizer`` advances them once per optimizer step,
+            also on steps where the loss is skipped.
+
+        Raises
+        ------
+        ValueError
+            If ``build_integrand_terms`` rejects the names, scales, kwargs
+            or schedulers, or an integrand requires a variable this loss
+            does not provide.
+        """
         self.terms = build_integrand_terms(
             names,
             scales,
@@ -93,14 +102,17 @@ class TSLoss:
 
     @property
     def is_used(self) -> bool:
-        """True when some weight is not 0 at this step. A loss whose weights
-        are all 0 is skipped: it adds no gradient and reports no result."""
+        """Whether some weight is not 0 at the current step.
+
+        A loss whose weights are all 0 is skipped: it adds no gradient and
+        reports no result.
+        """
         return any(term.scale.value != 0 for term in self.terms)
 
     def add_gradient(
         self, path: BasePath, integrator: PathIntegrator, samples: SamplesCache
     ) -> TSLossResult:
-        """Add this loss's gradient to ``param.grad`` and return its result.
+        """Add this loss's gradient to the parameters' ``.grad`` and return its result.
 
         Parameters
         ----------
@@ -110,33 +122,67 @@ class TSLoss:
         integrator : PathIntegrator
             The integrator of this step's path integral.
         samples : SamplesCache
-            This step's samples, sorted by time.
+            This step's samples, sorted by ``t``.
+
+        Returns
+        -------
+        TSLossResult
+            The loss's value and the norm of the gradient it added.
         """
         raise NotImplementedError
 
 
-class TSTimeLoss(TSLoss):
-    """The TS loss, ``L_TS = sum_j w_j l_j(x(t_TS))``.
+class TSTimeLoss(_TSLoss):
+    r"""The TS loss: weighted integrands evaluated at the TS.
 
-    The weighted integrands evaluated at the TS time of each step's
-    ``ts_search`` (Eq. B47 of Hegazy et al., arXiv:2611.22272 (2026)). Set
-    with the ``optimizer_params`` key ``ts_time_loss``, a dict of this
-    class's arguments, for example ``{"names": ["F_mag"]}``.
+    The loss is
+
+    $$L_\mathrm{TS} = \sum_j w_j\, \ell_j\big(x(t_\mathrm{TS})\big),$$
+
+    where $\ell_j$ are integrands, $w_j$ their weights, and $t_\mathrm{TS}$
+    the path parameter ``t`` of the TS that each step's TS search found
+    (Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+    Supplementary Note B.5, Eq. B47, with a single integrand). Set it with the
+    ``optimizer_params`` key ``ts_time_loss``, a dict of the parameters
+    below, for example ``{"names": ["F_mag"]}``; see
+    [Transition-state losses][transition-state-losses].
 
     Its integrands can read two variables beyond ``INTEGRAND_VARIABLES``:
-    ``reactant_energy`` and ``product_energy``, the energies at ``t = 0`` and
-    ``t = 1`` that the step's ``ts_search`` compared the TS with, each of
-    shape ``[1, 1]``. They are constants (no gradient flows through them), so
-    for example ``energies - reactant_energy`` is a loss on the forward
-    barrier.
+    ``reactant_energy`` and ``product_energy``, the energies (eV for atomic
+    systems) at ``t = 0`` and ``t = 1`` that the step's TS search compared
+    the TS with, each of shape ``[1, 1]``. They are constants (no gradient
+    flows through them), so for example ``energies - reactant_energy`` is a
+    loss on the forward barrier (see [The variables][the-variables]).
+
+    Parameters
+    ----------
+    names : str or list of str
+        The integrands, by their names in ``PATH_INTEGRANDS``: built-in
+        names (for example ``"E"`` or ``"F_mag"``) or names added with
+        [`register_integrand`][popcornn.tools.integrand.register_integrand].
+    scales : float or list of float, optional
+        The starting weight of each name; default all 1.
+    kwargs : dict, optional
+        Constructor arguments per name, for example
+        ``{"pvre_huber": {"delta": 0.5}}``.
+    schedulers : dict, optional
+        A scheduler of the weight per name (see [Schedulers][schedulers]);
+        each starts from the name's scale.
+
+    Raises
+    ------
+    ValueError
+        If the names, scales, kwargs or schedulers are rejected, or an
+        integrand requires a variable that is not available.
     """
 
     EXTRA_VARIABLES = ("reactant_energy", "product_energy")
 
     # samples is unused: both losses share add_gradient's signature.
     def add_gradient(self, path, integrator, samples):  # noqa: ARG002
-        # Detached by ts_search, on the CPU: moved to the path's device and
-        # dtype, one [1, 1] tensor per endpoint.
+        """Evaluate the loss at the TS and add its gradient to the parameters' ``.grad``."""
+        # ts_search stores the endpoint energies detached and on the CPU:
+        # move them to the path's device and dtype, one [1, 1] tensor each.
         endpoint_energies = path.endpoint_energies.to(path.t_init).split(1)
         value, _ = evaluate_integrand_sum(
             self.terms,
@@ -146,72 +192,47 @@ class TSTimeLoss(TSLoss):
                 zip(self.EXTRA_VARIABLES, endpoint_energies, strict=True)
             ),
         )
-        # The same parameters the integrator differentiates.
+        # The same parameters the integrator differentiates (frozen potential
+        # weights excluded).
         params = [p for p in path.parameters() if p.requires_grad]
         grads = torch.autograd.grad(value.sum(), params)
         for p, g in zip(params, grads, strict=True):
-            # Out of place: with integrate_gradient=True, p.grad is a
-            # view of integral_output.grad_integral.
+            # Out of place: with integrate_gradient=True, p.grad is a view of
+            # integral_output.grad_integral, which must keep the path
+            # integral's own gradient.
             p.grad = g if p.grad is None else p.grad + g
         return TSLossResult(
             value=value.detach().reshape(()),
-            grad_norm=integrator.vector_norm(torch.cat([g.reshape(-1) for g in grads])),
+            grad_norm=integrator._vector_norm(
+                torch.cat([g.reshape(-1) for g in grads])
+            ),
         )
 
 
-class TSRegionLoss(TSLoss):
-    """The TS region loss, ``L_TSR = sum_j w_j ∫_{t_i}^{t_f} l_j(x(t)) dt``.
+class TSRegionLoss(_TSLoss):
+    r"""The TS region loss: weighted integrands integrated over a window around the TS.
 
-    The weighted integrands integrated over a window ``[t_i, t_f]`` around the
-    TS time of each step's ``ts_search`` (Eq. B48 of Hegazy et al.,
-    arXiv:2611.22272 (2026)). Set with the ``optimizer_params`` key
-    ``ts_region_loss``, a dict of this class's arguments.
+    The loss is
 
-    Parameters
-    ----------
-    names, scales, kwargs, schedulers
-        As for ``TSLoss``.
-    integrator : PathIntegrator
-        The stage's integrator, the one ``PathOptimizer`` holds. The region
-        integrator, built here, takes every setting from it (device, dtype
-        and ``max_batch`` included) except its integrands, which are this
-        loss's own ``terms`` (the same objects, so a scheduled scale reaches
-        both ``is_used`` and the integral), no integration envelope (it
-        belongs to the path integral), its tolerances ``rtol``
-        and ``atol``, and ``track_ts``, which is False. These are the settings it is built
-        with; each ``add_gradient`` call then adopts the settings the step's
-        integral learned at run time, such as its batch size (see
-        ``add_gradient``).
-    window : dict
-        The window, required: ``{"name": <definition>, <parameter>: <value>}``
-        with one of
+    $$L_\mathrm{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,dt,
+    \qquad t_i < t_\mathrm{TS} < t_f,$$
 
-        - ``{"name": "fixed", "half_width": h}``: ``[t_TS - h, t_TS + h]``,
-          clipped to the path's endpoints;
-        - ``{"name": "samples", "n_samples": k}``: from the k-th sample
-          time of the step's integral below ``t_TS`` to the k-th above it
-          (an endpoint when a side has fewer than k samples);
-        - ``{"name": "energy", "delta_energy": dE}``: the connected stretch
-          around ``t_TS`` where ``E >= E_TS - dE``, found at the samples
-          and linearly interpolated (an endpoint when no sample on a side
-          is below ``E_TS - dE``);
-        - ``{"name": "barrier_fraction", "fraction": a}``: as ``energy``,
-          with ``dE = a * (E_TS - max(E_R, E_P))`` and ``0 < a <= 1``.
-    rtol, atol : float, default 1e-2 and 0.0
-        Tolerances of the region integral. Every other setting of the region
-        integrator comes from ``integrator``.
+    where $[t_i, t_f]$ is a window in the path parameter ``t`` around the TS
+    that each step's TS search found (Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary Note
+    B.5, Eq. B48, with a single integrand; the paper does not define the
+    window, so the four window definitions are popcornn's own). Set it with
+    the ``optimizer_params`` key ``ts_region_loss``, a dict of this class's
+    arguments other than ``integrator``; see [TS region loss][ts-region-loss].
 
-    Raises
-    ------
-    ValueError
-        If ``build_integrand_terms`` rejects the names, scales or kwargs, if
-        ``window`` is not one of the forms above, or if a tolerance is not a
-        finite number >= 0.
+    A second integrator (the region integrator) integrates the loss's
+    gradient over the window with adaptive quadrature (numerical integration
+    that places more evaluation points where the integrand changes quickly).
     """
 
-    # Window definitions: name -> (its one parameter, the values that
-    # parameter takes).
-    WINDOWS: ClassVar[dict[str, tuple[str, str]]] = {
+    # The window definitions: name -> (its one parameter, the values that
+    # parameter may take, as the error message words them).
+    _WINDOWS: ClassVar[dict[str, tuple[str, str]]] = {
         "fixed": ("half_width", "a number > 0"),
         "samples": ("n_samples", "an integer >= 1"),
         "energy": ("delta_energy", "a number > 0"),
@@ -229,21 +250,87 @@ class TSRegionLoss(TSLoss):
         rtol=1e-2,
         atol=0.0,
     ):
+        r"""Check the window and build the region integrator.
+
+        Parameters
+        ----------
+        names : str or list of str
+            The integrands, by their names in ``PATH_INTEGRANDS``: built-in
+            names (for example ``"E"`` or ``"F_mag"``) or names added with
+            [`register_integrand`][popcornn.tools.integrand.register_integrand].
+        window : dict
+            The window, required: ``{"name": <definition>, <parameter>:
+            <value>}`` with one of
+
+            - ``{"name": "fixed", "half_width": h}``: $[t_\mathrm{TS} - h,
+              t_\mathrm{TS} + h]$, cut at the path's ends $t = 0$ and
+              $t = 1$; ``h > 0``.
+            - ``{"name": "samples", "n_samples": k}``: from the k-th
+              quadrature point of the step's path integral below
+              $t_\mathrm{TS}$ to the k-th above it, or to the path's end on a
+              side with fewer than k points; ``k`` an integer >= 1.
+            - ``{"name": "energy", "delta_energy": dE}``: the connected
+              stretch around $t_\mathrm{TS}$ where
+              $E \geq E_\mathrm{TS} - \Delta E$ (``dE`` in eV for atomic
+              systems, > 0). On each side the bound is where the energy,
+              interpolated linearly from the TS through the step's
+              quadrature points, first drops below $E_\mathrm{TS} - \Delta E$,
+              or the path's end if no point on that side does.
+            - ``{"name": "barrier_fraction", "fraction": a}``: as ``energy``,
+              with $\Delta E = a\,(E_\mathrm{TS} - \max(E_R, E_P))$, a
+              fraction of the smaller of the two barriers; $0 < a \leq 1$.
+        integrator : PathIntegrator
+            The stage's integrator, the one ``PathOptimizer`` holds. The
+            region integrator takes every setting from it (device, dtype and
+            ``max_batch`` included) except: its integrands, which are this
+            loss's own ``terms`` (the same objects, so that a scheduled
+            weight reaches both ``is_used`` and the integral); no
+            integration envelope, which belongs to the path integral; its
+            tolerances ``rtol`` and ``atol``; and ``track_ts``, which is
+            False. At each step it also adopts the batch size the stage's
+            integral used (see ``add_gradient``).
+        scales : float or list of float, optional
+            The starting weight of each name; default all 1.
+        kwargs : dict, optional
+            Constructor arguments per name, for example
+            ``{"pvre_huber": {"delta": 0.5}}``.
+        schedulers : dict, optional
+            A scheduler of the weight per name (see [Schedulers][schedulers]);
+            each starts from the name's scale.
+        rtol, atol : float, default 1e-2 and 0.0
+            The relative and absolute tolerances of the region integral.
+            As in the path integral (see ``rtol`` of
+            [`PathIntegrator`][popcornn.tools.integrator.PathIntegrator]),
+            each panel is accepted on its own once the norm of its error
+            estimate is below the larger of ``atol`` and ``rtol`` times the
+            norm of the current estimate of the whole integral, so the
+            error of the whole integral can be several times that. The
+            default ``rtol`` is tighter than the path integral's default of
+            1.0; [TS region loss][ts-region-loss] gives the errors measured
+            with each.
+
+        Raises
+        ------
+        ValueError
+            If the names, scales, kwargs or schedulers are rejected, if
+            ``window`` is not one of the forms above, or if a tolerance is
+            not a finite number >= 0.
+        """
         super().__init__(names, scales, kwargs, schedulers)
         forms = ", ".join(
             f"{{'name': {name!r}, {parameter!r}: {values}}}"
-            for name, (parameter, values) in self.WINDOWS.items()
+            for name, (parameter, values) in self._WINDOWS.items()
         )
         if (
             not isinstance(window, dict)
             or not isinstance(window.get("name"), str)
-            or window["name"] not in self.WINDOWS
-            or set(window) != {"name", self.WINDOWS[window["name"]][0]}
+            or window["name"] not in self._WINDOWS
+            or set(window) != {"name", self._WINDOWS[window["name"]][0]}
         ):
             raise ValueError(
                 f"ts_region_loss.window must be one of {forms}; got {window!r}."
             )
-        parameter, values = self.WINDOWS[window["name"]]
+        parameter, values = self._WINDOWS[window["name"]]
         value = window[parameter]
         if isinstance(value, bool):  # a bool is an int to Python
             valid = False
@@ -261,7 +348,7 @@ class TSRegionLoss(TSLoss):
                 f"The {window['name']!r} TS region window needs {parameter} "
                 f"to be {values}; got {value!r}."
             )
-        # padaquad checks them too, but accepts a bool or a string.
+        # Checked here as well as in padaquad, which accepts a bool or a string.
         for key, tol in (("rtol", rtol), ("atol", atol)):
             if isinstance(tol, bool) or not (
                 isinstance(tol, int | float) and math.isfinite(tol) and tol >= 0
@@ -270,8 +357,8 @@ class TSRegionLoss(TSLoss):
                     f"ts_region_loss.{key} must be a finite number >= 0; got {tol!r}."
                 )
         self.window = window
-        # The region integrator: integrator's settings, with no integrand
-        # names, as its terms are this loss's own (set below).
+        # The region integrator: the stage integrator's settings, with no
+        # integrand names, since its terms are this loss's own (set below).
         self.integrator = PathIntegrator(
             method=integrator.method,
             integrate_gradient=integrator.integrate_gradient,
@@ -299,21 +386,28 @@ class TSRegionLoss(TSLoss):
         self.integrator.terms = self.terms
 
     def add_gradient(self, path, integrator, samples):
-        """Integrate the loss's gradient over the window into ``param.grad``.
+        """Integrate the loss's gradient over the window into the parameters' ``.grad``.
 
         The region integrator adopts the run-time settings of ``integrator``,
-        the step's integrator, which has just integrated the path: with
-        padaquad, the batch size that integral used, after any out-of-memory
-        reduction (see ``PathIntegrator.integrate_path``'s
-        ``settings_from``). It adds its gradient to ``param.grad`` out of
-        place, and reports its own gradient norm.
+        the stage's integrator, which has just integrated the path: with
+        padaquad, the batch size that integral used, after any reduction for
+        lack of memory (see ``settings_from`` of
+        [`PathIntegrator.integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]).
+        It adds its gradient to ``.grad`` out of place, and reports the norm
+        of that gradient alone.
+
+        Returns
+        -------
+        TSLossResult
+            The loss (None unless ``track_loss`` is on), the norm of its
+            gradient, and the window's bounds.
 
         Raises
         ------
         ValueError
             If the window's bounds are not increasing.
         """
-        t_i, t_f = self.bounds(path, samples)
+        t_i, t_f = self._bounds(path, samples)
         if not bool(t_i < t_f):
             raise ValueError(
                 f"The TS region window {self.window!r} gave the bounds "
@@ -330,22 +424,21 @@ class TSRegionLoss(TSLoss):
             bounds=(t_i, t_f),
         )
 
-    def bounds(self, path, samples) -> tuple[torch.Tensor, torch.Tensor]:
-        """Bounds ``(t_i, t_f)`` of the window around ``path.ts_time``.
+    def _bounds(self, path, samples) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the bounds ``(t_i, t_f)`` of the window around ``path.ts_time``.
 
-        Implements the definitions of ``window`` (see the class docstring).
-        It reads this step's TS fields (set by the one ``ts_search`` of the
-        step) and samples, and never searches for a TS itself. Every
-        definition gives ``t_init <= t_i < ts_time < t_f <= t_final``, with
-        ``t_init`` and ``t_final`` the path's endpoints, which ``ts_search``
-        uses too.
+        Implements the definitions of ``window`` (see ``__init__``). It
+        reads this step's TS fields (set by the step's one ``ts_search``)
+        and samples, and never searches for a TS itself. Every definition
+        gives ``t_init <= t_i < ts_time < t_f <= t_final``, with ``t_init``
+        and ``t_final`` the path's ends, which ``ts_search`` uses too.
 
         Parameters
         ----------
         path : BasePath
             The path, with a TS (``path.ts_time`` is not None).
         samples : SamplesCache
-            This step's samples, sorted by time.
+            This step's samples, sorted by ``t``.
 
         Returns
         -------
@@ -363,6 +456,7 @@ class TSRegionLoss(TSLoss):
             )
 
         # The sample times on each side of the TS, ordered outward from it.
+        # Samples exactly at the TS time belong to neither side.
         below, above = samples.time < ts_time, samples.time > ts_time
         times = (samples.time[below].flip(0), samples.time[above])
         if window["name"] == "samples":
@@ -373,7 +467,8 @@ class TSRegionLoss(TSLoss):
             )
 
         # "energy" and "barrier_fraction": the connected stretch around the TS
-        # where E >= E* = E_TS - dE, resolved at the samples.
+        # where E >= E* = E_TS - dE, resolved at the samples. The samples'
+        # energies have shape [N, 1] (ts_search allows one energy column).
         energy = samples.energies[:, 0]
         energies = (energy[below].flip(0), energy[above])
         ts_energy = path.ts_energy.to(energy)

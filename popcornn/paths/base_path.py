@@ -1,3 +1,12 @@
+"""The base class of every path representation, and the container for a path evaluation.
+
+A path is the continuous curve of configurations from the reactant to the
+product that popcornn optimizes. [`BasePath`][popcornn.paths.base_path.BasePath]
+evaluates it, attaches a potential to it and locates the transition state
+on it; subclasses only say how a configuration is computed from the path
+parameter.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,21 +19,36 @@ from popcornn.tools import Images, SamplesCache, wrap_positions
 
 @dataclass
 class PathOutput:
-    """
-    Data class representing the output of a path computation.
+    """The configurations, and optionally energies and forces, of a path at a set of points.
 
-    Attributes:
-    -----------
+    Fields that were not requested from
+    [`BasePath.forward`][popcornn.paths.base_path.BasePath.forward] are None.
+    The shapes below are for the usual input of ``N`` values of the path
+    parameter; a three-dimensional input ``[B, C, 1]`` gives ``[B, C, ...]``
+    instead of ``[N, ...]``.
+
+    Attributes
+    ----------
     time : torch.Tensor
-        The time at which the path was evaluated.
+        The path parameter ``t`` of each point, shape ``[N, 1]``. It runs
+        from 0 at the reactant to 1 at the product; it is a label along the
+        path, not physical time.
     positions : torch.Tensor
-        The coordinates along the path.
-    velocities : torch.Tensor, optional
-        The velocities along the path (default is None).
-    energies : torch.Tensor
-        The potential energy along the path.
-    forces : torch.Tensor, optional
-        The force along the path (default is None).
+        The configuration at each point, shape ``[N, D]``, in Å for atomistic
+        systems. For periodic systems the positions are wrapped into the cell.
+    velocities : torch.Tensor or None
+        The derivative of the configuration with respect to ``t``,
+        shape ``[N, D]``, in Å per unit of ``t``.
+    energies : torch.Tensor or None
+        Energy at each point, shape ``[N, 1]``, in the potential's units
+        (eV for most atomistic potentials; see [Units][units]).
+    energies_decomposed : torch.Tensor or None
+        The energy split into the potential's ``K`` terms, shape ``[N, K]``.
+    forces : torch.Tensor or None
+        Force at each point, shape ``[N, D]``, in the potential's units
+        (eV/Å for most atomistic potentials).
+    forces_decomposed : torch.Tensor or None
+        The force from each energy term, shape ``[N, K, D]``.
     """
 
     time: torch.Tensor
@@ -36,29 +60,36 @@ class PathOutput:
     forces_decomposed: torch.Tensor = None
 
     def __len__(self):
-        """
-        Return the number of images.
-        """
+        """Return the number of points along the path, the first dimension of ``positions``."""
         return len(self.positions)
 
 
 class BasePath(torch.nn.Module):
-    """
-    Base class for differentiable path representations.
+    """Base class for path representations: a differentiable curve from reactant to product.
 
-    A path is a smooth mapping ``t -> x(t)`` from ``t in [0, 1]`` to a
-    configuration, with ``x(0)`` pinned at the reactant and ``x(1)`` at
-    the product. Subclasses implement ``get_positions``; this base
-    class wires up
+    A path maps the path parameter ``t`` in ``[0, 1]`` (a label along the
+    path, not physical time) to a configuration $x(t)$, with $x(0)$ the
+    reactant and $x(1)$ the product, the first and last of the images. A
+    subclass implements ``get_positions``, which computes $x(t)$ from its
+    trainable parameters, and must make it return the reactant and product
+    at ``t = 0`` and ``t = 1``. This base class provides the rest:
 
-    - velocity computation via autograd (``calculate_velocities``),
-    - periodic-cell wrapping (when ``images.pbc`` is set),
-    - fixed-atom masking,
-    - the ``forward`` interface that popcornn's optimizer drives,
-    - the input/output reshaping that lets the integrator pass either
-      ``[B, T]`` or ``[B, C, T]`` time tensors.
+    - ``forward`` evaluates the path at any ``t`` and, on request, the
+      velocities $dx/dt$ (by autograd, PyTorch's automatic differentiation)
+      and the energies and forces of the attached potential;
+    - positions are wrapped into the cell for periodic systems;
+    - ``ts_search`` locates the transition state (TS) on the path.
 
-    Subclasses must populate trainable ``torch.nn.Parameter``\\s.
+    Paths are built by [`get_path`][popcornn.paths.get_path]. See
+    [adding your own path representation][adding-your-own-path-representation]
+    to write one.
+
+    Attributes
+    ----------
+    initial_position : torch.Tensor
+        The reactant configuration, shape ``[D]``.
+    final_position : torch.Tensor
+        The product configuration, shape ``[D]``.
     """
 
     initial_position: torch.Tensor
@@ -71,26 +102,29 @@ class BasePath(torch.nn.Module):
         dtype: torch.dtype,
         find_ts: bool = True,
     ) -> None:
-        """
-        Initialize the path.
+        """Store the endpoints and the system's metadata.
 
         Parameters
         ----------
         images : Images
-            Processed images. The first frame's positions become
-            ``self.initial_position``, the last frame's become
-            ``self.final_position``. Periodic-cell info, fixed-atom
-            masks, and tags are pulled from here.
+            The processed input structures. The first image becomes the
+            reactant (``initial_position``) and the last the product
+            (``final_position``); intermediate images are not used here
+            ([`Popcornn`][popcornn.popcornn.Popcornn] fits the path through
+            them afterwards). The cell and periodic boundary conditions, and
+            the mask of fixed atoms, are also taken from the images.
         device : torch.device
+            Device on which the path is evaluated.
         dtype : torch.dtype
-        find_ts : bool, default=True
-            Whether the optimization loop should run ``ts_search`` each
-            iteration and populate ``ts_time`` / ``ts_energy`` /
-            ``ts_force`` / ``ts_force_mag``. Set False to skip the
-            sign-change + fresh-eval step entirely.
+            Floating-point precision of the path (``torch.float32`` or
+            ``torch.float64``).
+        find_ts : bool, default True
+            Stored as ``self.find_ts`` but not read anywhere in popcornn.
+            Whether the TS search runs is set by ``track_ts`` (see
+            [`Popcornn`][popcornn.popcornn.Popcornn]).
         """
         super().__init__()
-        self.neval = 0
+        self._neval = 0
         self.find_ts = find_ts
         self.potential = None
         self.initial_position = images.positions[0]
@@ -112,13 +146,14 @@ class BasePath(torch.nn.Module):
         self.clear_ts()
 
     def clear_ts(self) -> None:
-        """Set the seven TS fields to ``None``: no TS is known for this path.
+        """Set the seven TS fields to None, meaning that no TS is known for this path.
 
         The fields are ``ts_time``, ``ts_energy``, ``ts_force``,
         ``ts_force_mag``, ``barrier``, ``endpoint_energies`` and ``n_peaks``.
         ``ts_search`` sets them; this method is the one place that lists them
-        all, used by ``__init__``, by ``ts_search`` when it finds no TS, and by
-        ``Popcornn`` at the start of a stage with ``track_ts`` off.
+        all. It is called by ``__init__``, by ``ts_search`` before it stores a
+        new result, and by [`Popcornn`][popcornn.popcornn.Popcornn] at the
+        start of a stage that does not track the TS.
         """
         self.ts_time = None
         self.ts_energy = None
@@ -129,14 +164,18 @@ class BasePath(torch.nn.Module):
         self.n_peaks = None
 
     def ts_metrics(self) -> dict[str, float | int | None]:
-        """The TS fields that the progress table and the metrics file report.
+        """Return the TS values that the progress table and the metrics file report.
 
         Returns
         -------
         dict
-            ``barrier``, ``ts_force_norm`` (``‖ts_force‖₂``, the vector norm
-            over all coordinates) and ``ts_time`` as Python floats, and
-            ``n_peaks`` as an int; each None when its field is None.
+            ``barrier`` (in the potential's energy units, eV for most
+            atomistic potentials), ``ts_force_norm`` (the Euclidean norm of
+            ``ts_force`` over all coordinates, fixed atoms included, not
+            fmax; see
+            [force norm and fmax][force-norm]) and
+            ``ts_time`` as Python floats, and ``n_peaks`` as an int. Each is
+            None when its field is None.
         """
         return {
             "barrier": None if self.barrier is None else self.barrier.item(),
@@ -151,11 +190,16 @@ class BasePath(torch.nn.Module):
         self,
         potential: BasePotential,
     ) -> None:
-        """
-        Attach a potential to evaluate energies/forces along the path.
+        """Attach the potential that gives energies and forces along the path.
 
-        Each optimization stage constructs its own potential and calls
-        this; the path holds onto the most recently set one.
+        Each optimization stage builds its own potential and attaches it with
+        this method, replacing the previous one.
+
+        Parameters
+        ----------
+        potential : BasePotential
+            The potential, for example from
+            [`get_potential`][popcornn.potentials.get_potential].
         """
         # TODO: assigning potential as a submodule causes its parameters
         # to leak into path.state_dict() — e.g., a NewtonNet potential
@@ -173,30 +217,53 @@ class BasePath(torch.nn.Module):
         self,
         time: torch.Tensor,
     ) -> torch.Tensor:
-        """
-        Evaluate the geometric path at ``time``. Subclasses must override.
+        """Compute the configuration at each value of the path parameter; every subclass overrides this.
 
         Parameters
         ----------
         time : torch.Tensor
-            Times in [0, 1]; shape ``[N, 1]``.
+            Values of the path parameter ``t`` in ``[0, 1]``, shape
+            ``[N, 1]``.
 
         Returns
         -------
         torch.Tensor
-            Positions of shape ``[N, D]``.
+            Configurations of shape ``[N, D]``, equal to the reactant at
+            ``t = 0`` and the product at ``t = 1``.
+
+        Raises
+        ------
+        NotImplementedError
+            Always, in the base class.
         """
         raise NotImplementedError
 
     def calculate_velocities(self, t, create_graph=True):
-        """
-        Compute path velocities via autograd.
+        """Compute the path's velocity $dx/dt$ at each point by autograd.
 
-        Differentiates ``get_positions`` with respect to ``t``. The
-        ``torch.sum`` over the leading axis is a vectorization trick:
-        summing collapses the per-time outputs so a single jacobian
-        call returns ``dx_i/dt_i`` for every i in one pass.
+        The velocity is the derivative of the configuration from
+        ``get_positions`` with respect to the path parameter, before any
+        wrapping into the periodic cell.
+
+        Parameters
+        ----------
+        t : torch.Tensor
+            Values of the path parameter, shape ``[N, 1]``.
+        create_graph : bool, default True
+            Keep the graph of the derivative, so that a loss built from the
+            velocities can be differentiated with respect to the path's
+            parameters.
+
+        Returns
+        -------
+        torch.Tensor
+            Velocities of shape ``[N, D]``, in Å per unit of ``t`` for
+            atomistic systems.
         """
+        # Point n's configuration depends only on t_n, so the Jacobian of the
+        # sum over points, d(sum_n x_n)/dt_m, equals dx_m/dt_m: one vectorized
+        # Jacobian call gives every point's velocity. Its [D, N, 1] result is
+        # reordered to [N, D].
         return torch.autograd.functional.jacobian(
             lambda t: torch.sum(self.get_positions(t), axis=0),
             t,
@@ -212,12 +279,12 @@ class BasePath(torch.nn.Module):
         return_forces: bool,
         return_forces_decomposed: bool,
     ):
-        """
-        Raise if the attached potential can't produce a requested field.
+        """Raise ``ValueError`` if the attached potential did not return a requested field.
 
-        Toy potentials skip force-decomposition; some MLIP wrappers
-        skip energy-decomposition. Catch the missing field at the
-        first call site rather than later in the loss layer.
+        Not every potential fills every field of ``PotentialOutput`` (most
+        have no decomposed energies or forces), so the missing field is
+        reported here, where the request was made, rather than as a failure
+        later in the loss.
         """
         name = type(self.potential).__name__
         if return_energies and potential_output.energies is None:
@@ -238,35 +305,47 @@ class BasePath(torch.nn.Module):
         return_forces: bool = False,
         return_forces_decomposed: bool = False,
     ) -> PathOutput:
-        """
-        Evaluate the path (and optionally the potential) at given times.
+        """Evaluate the path, and optionally the potential on it, at given values of the path parameter.
 
         Parameters
         ----------
-        time : torch.Tensor, optional
-            Times in [0, 1]. Accepts shape ``[B]``, ``[B, T]`` or
-            ``[B, C, T]``; the input shape is restored on the output.
-            ``None`` defaults to 101 points linearly spaced over
-            ``[t_init, t_final]``.
-        return_velocities : bool, default=False
-        return_energies : bool, default=False
-        return_energies_decomposed : bool, default=False
-        return_forces : bool, default=False
-        return_forces_decomposed : bool, default=False
-            Each toggles whether to populate the corresponding field
-            on the returned ``PathOutput``. Disabled-by-default to
-            avoid paying for autograd / potential evaluations the
-            caller doesn't need.
+        time : torch.Tensor or None, default None
+            Values of the path parameter ``t`` in ``[0, 1]``, of shape
+            ``[N]``, ``[N, 1]`` or ``[B, C, 1]``. A one-dimensional input is
+            treated as ``[N, 1]``; a three-dimensional input is evaluated as
+            ``B * C`` points and the outputs are given the leading shape
+            ``[B, C]``. If None, 101 evenly spaced points from 0 to 1 are
+            used.
+        return_velocities : bool, default False
+            Compute the velocities $dx/dt$.
+        return_energies : bool, default False
+            Evaluate the attached potential and return its energies.
+        return_energies_decomposed : bool, default False
+            Return the potential's decomposed energies.
+        return_forces : bool, default False
+            Return the potential's forces.
+        return_forces_decomposed : bool, default False
+            Return the potential's decomposed forces.
 
         Returns
         -------
         PathOutput
-            With ``time`` and ``positions`` always populated; other
-            fields populated when the matching flag is set.
+            ``time`` and ``positions`` always, and each requested field. The
+            potential is evaluated only when an energy or force field is
+            requested.
+
+        Raises
+        ------
+        AssertionError
+            If an energy or force is requested before ``set_potential`` was
+            called.
+        ValueError
+            If ``time`` has more than three dimensions, or the potential does
+            not provide a requested field (for example decomposed forces).
         """
         time = self._reshape_in(time)
 
-        self.neval += time.numel()
+        self._neval += time.numel()
 
         positions = self.get_positions(time)
         if self.transform is not None:
@@ -304,13 +383,13 @@ class BasePath(torch.nn.Module):
         )
 
     def _reshape_in(self, time):
-        """
-        Flatten an arbitrary-shape time tensor to ``[N, T]`` for batched
-        evaluation. ``_reshape_out`` undoes the flatten on the way out.
+        """Bring the input path parameter to the two-dimensional shape ``[N, T]`` that ``get_positions`` takes.
 
-        The integrator passes ``[B, C, T]`` (batch x quadrature-channel
-        x time) but downstream layers want a flat batch dim, so cache
-        the input shape, rearrange, and remember to invert.
+        None becomes 101 evenly spaced points from ``t_init`` to ``t_final``,
+        ``[N]`` becomes ``[N, 1]`` and ``[B, C, T]`` is flattened to
+        ``[B * C, T]``; ``T`` is 1 in practice. The three-dimensional input
+        shape is stored so that ``_reshape_out`` can restore it on the
+        outputs. Raises ``ValueError`` for any other number of dimensions.
         """
         if time is None:
             time = torch.linspace(
@@ -338,7 +417,7 @@ class BasePath(torch.nn.Module):
         return time
 
     def _reshape_out(self, result):
-        """Restore the original shape stashed by ``_reshape_in``."""
+        """Give an output the leading ``[B, C]`` shape of a three-dimensional input; other outputs pass through unchanged."""
         if self._inp_reshaped is None:
             raise RuntimeError("Must call _reshape_in() before _reshape_out()")
         if self._inp_reshaped and result is not None:
@@ -350,71 +429,88 @@ class BasePath(torch.nn.Module):
         self,
         samples: SamplesCache,
     ) -> None:
-        """
-        Locate the transition state (TS): the highest peak of the energy
-        strictly between the endpoints, if it is higher than both.
+        r"""Locate the transition state (TS): the highest energy peak strictly between the endpoints, if it is higher than both.
 
-        This follows the TS search of Hegazy et al., "Neural Network Path
-        Optimization for Finding Transition States on a Machine Learned
-        Potential", arXiv:2611.22272 (2026), Sec. 4.1.5 (p. 15) and
-        Algorithm 5 (Supplementary Note G.5, p. 48),
-        https://arxiv.org/abs/2611.22272, with three changes that are this
-        code's. Algorithm 5 brackets every sign change of ``dE/dt``, dips
-        included, where step 1 brackets only peaks. It skips the first and
-        last samples, which in the paper lie at ``t=0`` and ``t=1``, where
-        step 3 skips only samples lying exactly there. And it keeps ``t=0``
-        and ``t=1`` as candidates, which step 4 forbids. The logic, from
-        chemical intuition:
+        The search uses the energies and energy slopes $dE/dt$ that the
+        integrator already computed at its quadrature points (the points
+        where numerical integration evaluates the path), so it needs only one
+        extra evaluation of the path. It follows the TS search of Hegazy et
+        al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+        Sec. 4.1.5 and Algorithm 5 (Supplementary Note G.5), with three
+        differences:
+
+        - Algorithm 5 brackets every sign change of $dE/dt$, dips included;
+          popcornn brackets only peaks (step 1 below).
+        - Algorithm 5 skips the first and last samples, which in the paper
+          lie at ``t = 0`` and ``t = 1``; popcornn skips only samples lying
+          exactly at ``t = 0`` or ``t = 1`` (step 3).
+        - Algorithm 5 keeps ``t = 0`` and ``t = 1`` as candidates; popcornn
+          never reports an endpoint as the TS (step 4).
+
+        The steps:
 
         1. A TS is a stationary point of the energy along the path
-           (``dE/dt = 0``). Find the peaks, where ``dE/dt`` goes from
-           positive to non-positive between consecutive cached samples, and
-           interpolate ``t`` linearly to ``dE/dt = 0`` inside each bracket.
-           A sample lying exactly on a peak gives that sample's time. Dips
-           (``-`` to ``+``) are minima and never a TS.
-        2. The rate-limiting point is the highest one. On wiggly paths there
-           can be several peaks, and the cached energies can rank them
-           wrongly, so the path is re-evaluated at every peak (one batched
-           ``forward``, which also evaluates ``t=0`` and ``t=1``) and the
-           highest peak is kept.
-        3. The sign of ``dE/dt`` at the reactant and product is not trusted:
-           they are minima, where ``dE/dt`` is zero up to rounding. Samples
-           at exactly ``t_init`` or ``t_final`` (Clenshaw-Curtis and
-           Runge-Kutta place them there) are not scanned. The Gauss-Kronrod
-           methods place no sample there, so the segments between their
-           first two and last two samples are scanned.
+           ($dE/dt = 0$). Find the peaks, where $dE/dt$ goes from positive to
+           zero or negative between consecutive samples, and interpolate
+           ``t`` linearly to $dE/dt = 0$ inside each bracket. A sample lying
+           exactly on a peak gives that sample's ``t``. Dips (``-`` to
+           ``+``) are minima and never a TS.
+        2. The rate-limiting point is the highest one. On a path with several
+           peaks the sampled energies can rank them wrongly, so the path is
+           evaluated again at every peak (one batched evaluation, which also
+           evaluates ``t = 0`` and ``t = 1``) and the highest peak is kept.
+        3. The sign of $dE/dt$ at the reactant and product is not trusted:
+           they are minima, where $dE/dt$ is zero up to rounding. Samples at
+           exactly ``t = 0`` or ``t = 1`` (the Clenshaw-Curtis and
+           Runge-Kutta methods place samples there) are not scanned. The
+           Gauss-Kronrod methods place no sample there, so the segments
+           between their first two and last two samples are scanned.
         4. An endpoint is never a TS, and a TS must be strictly higher in
-           energy than both the reactant (``t=0``) and the product
-           (``t=1``). A path with no peak, or whose highest peak is not
+           energy than both the reactant (``t = 0``) and the product
+           (``t = 1``). A path with no peak, or whose highest peak is not
            higher than both, has no TS.
+
+        See [how the TS is found][how-the-ts-is-found].
 
         Parameters
         ----------
         samples : SamplesCache
-            Per-quadrature-point ``(time, energies, dE/dt)``, sorted by time,
-            from ``PathIntegrator.integrate_path`` with ``track_ts=True``.
-
-        Notes
-        -----
-        Sets ``self.n_peaks`` (the number of peaks found) on every call.
-        With a TS, sets ``self.ts_time`` (0-d tensor on the path's device),
-        ``self.ts_energy``, ``self.ts_force``, ``self.ts_force_mag``
-        (per-atom fmax ``max_i ‖F_i‖_2`` for atomistic systems; vector L2
-        norm for toy potentials with no ``n_atoms`` set) and
-        ``self.barrier`` (``E_TS - E_reactant``, positive) and
-        ``self.endpoint_energies`` (the energies at ``t_init`` and ``t_final``
-        that the TS was compared with, shape ``[2, 1]``, reactant first), all
-        on the CPU except ``ts_time``. Without a TS, these six are ``None``.
-
-        The batched ``forward`` has ``2 + n_peaks`` rows: usually 3, but 20
-        or more on pathological wiggly paths, and it must fit in GPU memory.
+            The path parameter, energies and $dE/dt$ at each quadrature
+            point, sorted by ``t``, from
+            [`PathIntegrator.integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]
+            with ``track_ts=True``.
 
         Raises
         ------
         ValueError
-            If ``samples.dEdt`` or the fresh energies are not finite, since a
-            NaN would otherwise hide a peak and read as "no TS"; or if the
-            potential returns more than one energy column.
+            If ``samples.dEdt`` or the freshly evaluated energies are not
+            finite, since a NaN would otherwise hide a peak and read as "no
+            TS"; or if the potential returns more than one energy column.
+
+        Notes
+        -----
+        Sets ``self.n_peaks``, the number of peaks found, on every call. With
+        a TS, it also sets:
+
+        - ``self.ts_time``: the TS's path parameter, a 0-dimensional tensor
+          on the path's device;
+        - ``self.ts_energy`` and ``self.ts_force`` (``[D]``), in the
+          potential's units (eV and eV/Å for most atomistic potentials);
+        - ``self.ts_force_mag``: for atomistic systems the largest force on
+          any one atom, $\max_i \lVert F_i \rVert$ (often called fmax),
+          fixed atoms included, unlike ASE's fmax; for
+          the analytic potentials, which have no atoms, the Euclidean norm of
+          the whole force;
+        - ``self.barrier``: $E_\text{TS} - E_\text{reactant}$, positive;
+        - ``self.endpoint_energies``: the energies at ``t = 0`` and
+          ``t = 1`` that the TS was compared with, shape ``[2, 1]``,
+          reactant first.
+
+        All of these except ``ts_time`` are on the CPU. Without a TS, they are
+        None.
+
+        The extra evaluation has ``2 + n_peaks`` points: usually 3, but 20 or
+        more on a path with many wiggles, and it must fit in GPU memory.
         """
         time = samples.time
         dEdt = samples.dEdt
@@ -490,13 +586,13 @@ class BasePath(torch.nn.Module):
         self.endpoint_energies = energies[:2]
 
     def _ts_fmax(self, force: torch.Tensor) -> torch.Tensor:
-        """Per-atom fmax for atomistic systems; vector L2 norm otherwise.
+        """Return the largest per-atom force norm for atomistic systems, or the force's Euclidean norm otherwise.
 
-        Atomistic force is laid out as ``[..., 3 * n_atoms]``; reshape
-        to ``[..., n_atoms, 3]``, take the L2 norm over the xyz axis,
-        and reduce to the per-atom maximum. Toy potentials (no
-        ``n_atoms`` on the potential, e.g. Muller-Brown) get a plain
-        vector L2 norm.
+        An atomistic force of ``3 * n_atoms`` coordinates is reshaped to
+        ``[n_atoms, 3]``, and the largest of the atoms' force norms is
+        returned. When the potential has no ``n_atoms`` (the analytic
+        surfaces, such as Müller-Brown), the norm of the whole force vector is
+        returned.
         """
         f = force.reshape(-1)
         n_atoms = (

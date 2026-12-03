@@ -1,13 +1,19 @@
-"""Path integrand classes and helpers.
+r"""The integrands of the loss, and the integration envelope.
 
-One ``PathIntegrand`` ABC plus the built-in subclasses that each compute a
-per-time integrand value from a dict of path quantities (the variables of
-``INTEGRAND_VARIABLES``). Free functions own registration of user-defined
-integrands (``register_integrand``), variable resolution
-(``resolve_variables``), term construction (``build_integrand_terms``), and
-the weighted-sum loop (``evaluate_integrand_sum``) so that integrand classes
-themselves stay pure and never reach into the path object. The docs page
-"Custom integrands" explains how to write one.
+An integrand is the quantity evaluated at each point of the path whose
+integral over the path parameter ``t`` is the loss, for example
+$|\mathbf{F} \cdot \mathbf{v}|$ (``pvre``). Each one is a subclass of
+``PathIntegrand`` that computes its value from a dict of path quantities
+(the variables of ``INTEGRAND_VARIABLES``), and never reads the path
+itself. ``PATH_INTEGRANDS`` holds them by name; ``register_integrand`` adds
+a user's own (see [Custom integrands][custom-integrands]).
+
+The module also holds the functions that turn names into weighted terms
+(``build_integrand_terms``), compute the path quantities
+the integrands read, and sum the weighted terms
+(``evaluate_integrand_sum``), and the integration envelope, a weight on the
+path integral that depends on ``t`` (``IntegrationEnvelope``; see
+[Integration envelope][integration-envelope]).
 """
 
 from __future__ import annotations
@@ -21,16 +27,12 @@ from dataclasses import dataclass
 
 import torch
 
-from popcornn.tools.registry import register
+from popcornn.tools.registry import _register
 from popcornn.tools.scheduler import ScheduledValue
 
 logger = logging.getLogger(__name__)
 
-# The path quantities an integrand can read, each of shape [N, ...] for N
-# times: time [N, 1], positions, velocities and forces [N, D], energies
-# [N, 1], energies_decomposed [N, K], forces_decomposed [N, K, D].
-# resolve_variables returns exactly these keys. The TS loss adds
-# reactant_energy and product_energy (see popcornn.optimization.ts_losses).
+# _resolve_variables returns exactly these keys.
 INTEGRAND_VARIABLES = (
     "time",
     "positions",
@@ -40,28 +42,67 @@ INTEGRAND_VARIABLES = (
     "forces",
     "forces_decomposed",
 )
+"""The names of the path quantities an integrand can list in ``requires``.
+
+For ``N`` values of ``t``, their shapes are: ``time`` ``[N, 1]``;
+``positions``, ``velocities`` (``dx/dt``) and ``forces`` ``[N, D]``;
+``energies`` ``[N, 1]``; ``energies_decomposed`` ``[N, K]``; and
+``forces_decomposed`` ``[N, K, D]``. The TS loss also provides
+``reactant_energy`` and ``product_energy``. Units, and where each variable
+is available, are in the variables table of
+[Custom integrands][custom-integrands].
+"""
 
 
 class PathIntegrand(ABC):
-    """One per-point integrand value.
+    """The base class of integrands: a quantity evaluated at each point of the path.
 
-    Subclasses declare the variables they read in ``requires`` (names from
-    ``INTEGRAND_VARIABLES``, plus ``reactant_energy`` and ``product_energy``
-    in the TS loss) and implement ``evaluate(variables)``, which receives
-    only those variables and returns shape ``[N, 1]``, each row depending
-    only on its own time. Variable resolution is the harness's job
-    (``resolve_variables``); integrands never touch the path. Constructor
-    arguments come from ``path_integrand_kwargs`` or a TS loss's ``kwargs``.
+    A subclass names the variables it reads in ``requires``, a tuple of
+    names from ``INTEGRAND_VARIABLES`` (plus ``reactant_energy`` and
+    ``product_energy`` in the TS loss), and implements ``evaluate``.
+    popcornn computes those variables from the path and passes only them; an integrand never reads the path itself. The
+    constructor's arguments come from ``path_integrand_kwargs``, or from a
+    TS loss's ``kwargs``. See [Custom integrands][custom-integrands] for how
+    to write one, and the variables' shapes and units.
     """
 
     requires: tuple[str, ...] = ()
 
     @abstractmethod
-    def evaluate(self, variables: dict) -> torch.Tensor: ...
+    def evaluate(self, variables: dict) -> torch.Tensor:
+        """Return the integrand's value at each of the ``N`` points.
+
+        Parameters
+        ----------
+        variables : dict of str to torch.Tensor
+            The variables named in ``requires``, each with ``N`` rows.
+
+        Returns
+        -------
+        torch.Tensor
+            Shape ``[N, 1]``. Each row may depend only on its own row of the
+            variables, and the result must keep its autograd graph so that
+            its gradient can move the path.
+        """
+        ...
 
 
 class Geodesic(PathIntegrand):
-    """``‖F_decomposed · v‖₂``. Use with ``repel`` for geodesic interpolation."""
+    r"""The geodesic integrand, $\lVert \mathbf{F}^{(k)} \cdot \mathbf{v} \rVert_2$.
+
+    For each of the ``K`` energy terms $k$ of a decomposed potential, the
+    projection of its force $\mathbf{F}^{(k)}$ on the velocity
+    $\mathbf{v} = dx/dt$ is taken, and the Euclidean norm over the ``K``
+    projections is returned. With the ``repel`` potential, whose terms are
+    pairs of atoms, this is the geodesic interpolation of Zhu, Thompson and
+    Martínez, 2019, *J. Chem. Phys.* 150, 164103,
+    [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303), in the form
+    of Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 4.1.3, Eq. 7
+    (derived in Supplementary Note B.4). It is used in a first stage to
+    remove atom clashes, and needs a potential that provides
+    ``forces_decomposed``.
+    """
 
     requires = ("forces_decomposed", "velocities")
 
@@ -75,7 +116,16 @@ class Geodesic(PathIntegrand):
 
 
 class VRE(PathIntegrand):
-    """``‖F‖ · ‖v‖`` — magnitudes-only product. Pair with pVRE for angular error."""
+    r"""The variational reaction energy (VRE) integrand, $\lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert$.
+
+    The product of the force's and the velocity's Euclidean norms, in eV per
+    unit ``t`` for atomic systems. Minimizing its integral gives a
+    minimum-energy path (MEP). VRE is due to Crehuet and Bofill, 2005,
+    *J. Chem. Phys.* 122, 234105,
+    [doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521); popcornn
+    uses it as a path-integral loss in the form of Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 3.
+    """
 
     requires = ("forces", "velocities")
 
@@ -86,13 +136,25 @@ class VRE(PathIntegrand):
 
 
 class pVRE(PathIntegrand):
-    """``|v · F|``. Drives F⟂path (saddle condition); default TS-search loss.
+    r"""The projected VRE (pVRE) integrand, $|\mathbf{v} \cdot \mathbf{F}|$.
 
-    The sign-driven gradient keeps pushing as the path converges, so this
-    snaps onto the saddle ridge precisely — but its kink at v·F=0 makes the
-    integrand expensive to quadrature. Pair with ``pVRESquared`` as a
-    warm-up stage when integration cost matters; see
-    ``examples/configs/muller_brown.yaml``.
+    The absolute value of the force's projection on the velocity, which is
+    $|dE/dt|$, in eV per unit ``t`` for atomic systems. Its integral is the
+    sum of the climbs and descents in energy along the path, so minimizing
+    it targets the path over the lowest barrier, and so the TS. pVRE is due
+    to Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
+    [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764); popcornn
+    uses it as a path-integral loss in the form of Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 4.
+
+    The slope of $|s|$ with respect to $s = \mathbf{v} \cdot \mathbf{F}$ is
+    $\pm 1$, so, unlike ``pvre_squared``, the integrand's response does not
+    fade as $s \to 0$; the total gradient of the loss still goes to zero
+    with the force at the TS as the path converges. The slope jumps from
+    $-1$ to $+1$ wherever $s$ changes sign, a corner that makes the
+    adaptive quadrature refine around those points. See
+    [Loss functions][loss-functions] for the smooth variants, which are not
+    recommended.
     """
 
     requires = ("forces", "velocities")
@@ -107,7 +169,11 @@ class pVRE(PathIntegrand):
 
 
 class pVREMag(PathIntegrand):
-    """``‖v ⊙ F‖₂`` — per-component product, then norm."""
+    r"""The norm of the coordinate-wise product, $\lVert \mathbf{v} \odot \mathbf{F} \rVert_2$.
+
+    Each coordinate of the velocity is multiplied by the same coordinate of
+    the force, and the Euclidean norm of the ``D`` products is returned.
+    """
 
     requires = ("forces", "velocities")
 
@@ -120,15 +186,14 @@ class pVREMag(PathIntegrand):
 
 
 class pVRESquared(PathIntegrand):
-    """``(v · F)²`` — smooth pVRE; C^∞ gradient for cleaner adaptive quadrature.
+    r"""The squared pVRE integrand, $(\mathbf{v} \cdot \mathbf{F})^2$.
 
-    Same saddle-condition physics as ``pVRE``
-    (zero iff ``v ⊥ F``), but no kink at the zero crossings — ``|s|`` makes
-    ``∂L/∂θ ∝ sign(s)`` jump in t at every crossing, while ``s²`` keeps
-    ``∂L/∂θ ∝ s`` smooth there. The integrator quadratures ``∂L/∂θ`` along
-    the path, so removing those jumps lets adaptive Gauss–Kronrod hit its
-    design convergence rate instead of refining indefinitely around the
-    discontinuities.
+    Zero exactly where ``pvre`` is (where the force is perpendicular to the
+    path), but without its corner where $s = \mathbf{v} \cdot \mathbf{F}$
+    changes sign: the gradient of $|s|$ jumps there, while that of $s^2$,
+    proportional to $s$, is continuous, so the adaptive quadrature does not
+    have to refine around those points. Its slope $2s$ fades as $s \to 0$,
+    so progress slows near the end.
     """
 
     requires = ("forces", "velocities")
@@ -143,21 +208,38 @@ class pVRESquared(PathIntegrand):
 
 
 class pVREHuber(PathIntegrand):
-    """Huber on ``s = v · F``.
+    r"""The Huber loss of $s = \mathbf{v} \cdot \mathbf{F}$.
 
-    ``½·s²`` for ``|s| ≤ δ``; ``δ·(|s| − ½·δ)`` otherwise. C¹-smooth at
-    the seam (gradient ``δ·sign(s)`` on the linear arm matches ``s`` on
-    the quadratic side at ``|s|=δ``), so adaptive Gauss–Kronrod doesn't
-    refine indefinitely the way ``pvre``'s ``|s|`` kink forces it to,
-    while the linear arms keep ``∂L/∂θ`` constant-magnitude far from the
-    saddle — unlike ``pvre_squared``, whose ``∂L/∂θ ∝ s`` plateaus once
-    the path is close. Sweeps δ to interpolate one-shot between the two:
-    δ → ∞ recovers ``½·pvre_squared``; δ → 0 recovers ``δ·pvre``.
+    $$\ell = \begin{cases} \tfrac{1}{2} s^2 & |s| \le \delta, \\
+    \delta\,\big(|s| - \tfrac{1}{2}\delta\big) & \text{otherwise.} \end{cases}$$
+
+    The Huber loss is quadratic near zero and linear beyond $\delta$. Its
+    slope is continuous at $|s| = \delta$, so the adaptive quadrature does
+    not keep refining around sign changes of $s$ as with ``pvre``, while beyond
+    $\delta$ its slope stays at $\pm\delta$, so large values of $|s|$ do not
+    dominate the gradient as in ``pvre_squared``, whose slope $2s$ grows
+    with $|s|$. As $\delta \to \infty$ it becomes half of
+    ``pvre_squared``, and as $\delta \to 0$ it becomes $\delta$ times
+    ``pvre``. Its curvature still jumps at $|s| = \delta$;
+    ``pvre_pseudo_huber`` is smooth there.
     """
 
     requires = ("forces", "velocities")
 
     def __init__(self, delta=1.0):
+        """Store ``delta``.
+
+        Parameters
+        ----------
+        delta : float, default 1.0
+            Where the loss turns from quadratic to linear, in the units of
+            $s$ (eV per unit ``t`` for atomic systems).
+
+        Raises
+        ------
+        ValueError
+            If ``delta`` is not positive.
+        """
         if delta <= 0:
             raise ValueError(f"pvre_huber delta must be positive, got {delta}.")
         self.delta = float(delta)
@@ -175,20 +257,40 @@ class pVREHuber(PathIntegrand):
 
 
 class pVREPseudoHuber(PathIntegrand):
-    """Pseudo-Huber on ``s = v · F``: ``δ²·(√(1 + (s/δ)²) − 1)``.
+    r"""The pseudo-Huber loss of $s = \mathbf{v} \cdot \mathbf{F}$.
 
-    Same δ-controlled interpolation between ``pvre_squared`` and ``pvre``
-    as ``pvre_huber`` (δ → ∞ ⇒ ``½·s²``; δ → 0 ⇒ ``δ·|s|``), but C^∞
-    everywhere — there is no piecewise seam at ``|s|=δ``, just a smooth
-    transition. The integrand ``∂L/∂s = s / √(1 + (s/δ)²)`` is bounded
-    by ``±δ`` and analytic, so adaptive Gauss–Kronrod converges at its
-    design rate without the local subdivision Huber's slope corner at
-    ``|s|=δ`` provokes.
+    $$\ell = \delta^2\big(\sqrt{1 + (s/\delta)^2} - 1\big)$$
+
+    A smooth form of ``pvre_huber``, with the same limits: $s^2/2$ as
+    $\delta \to \infty$ and $\delta |s|$ as $\delta \to 0$. Its derivative
+    $s / \sqrt{1 + (s/\delta)^2}$ is smooth and bounded by $\delta$, so the
+    adaptive quadrature has no corner to refine around. Not recommended: no
+    convergence ``threshold`` for it is validated, and popcornn's own
+    estimate of one (Eq. 5 of
+    [A smooth alternative][a-smooth-alternative-pvre_pseudo_huber]) does not
+    hold at the default $\delta$: in the developers' test on a converged
+    Müller–Brown path, the gradient was 31 times the size that the estimate
+    assumes, and nearly perpendicular to it. No example configuration uses
+    it.
     """
 
     requires = ("forces", "velocities")
 
     def __init__(self, delta=1.0):
+        """Store ``delta``.
+
+        Parameters
+        ----------
+        delta : float, default 1.0
+            The value of $|s|$ around which the loss turns from quadratic to
+            linear, in the units of $s$ (eV per unit ``t`` for atomic
+            systems).
+
+        Raises
+        ------
+        ValueError
+            If ``delta`` is not positive.
+        """
         if delta <= 0:
             raise ValueError(f"pvre_pseudo_huber delta must be positive, got {delta}.")
         self.delta = float(delta)
@@ -203,7 +305,12 @@ class pVREPseudoHuber(PathIntegrand):
 
 
 class Energy(PathIntegrand):
-    """Raw potential energy."""
+    """The potential energy $E$ (eV for atomic systems).
+
+    As a path integrand it lowers the average energy along the path: its
+    integral over ``t`` from 0 to 1 is the energy averaged over ``t``. As a
+    TS loss or a TS region loss it lowers the energy at or around the TS.
+    """
 
     requires = ("energies",)
 
@@ -212,7 +319,10 @@ class Energy(PathIntegrand):
 
 
 class EnergyMean(PathIntegrand):
-    """Mean energy across the trailing dim."""
+    """The mean of ``energies`` over its last dimension.
+
+    ``energies`` has one column (shape ``[N, 1]``), so this equals ``E``.
+    """
 
     requires = ("energies",)
 
@@ -221,7 +331,17 @@ class EnergyMean(PathIntegrand):
 
 
 class VREError(PathIntegrand):
-    """``VRE - pVRE``. Force-velocity angular mismatch; → 0 on a true MEP."""
+    r"""The variational error, ``vre`` minus ``pvre``.
+
+    $$\ell = \lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert - |\mathbf{v} \cdot \mathbf{F}|$$
+
+    Zero wherever the force is parallel or antiparallel to the path, and
+    positive otherwise (Hegazy et al., 2026,
+    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
+    Note B.3, Eq. B40). Every path that follows the force, toward any
+    stationary point, makes it zero, so it does not select the right TS on
+    its own.
+    """
 
     requires = ("forces", "velocities")
 
@@ -234,7 +354,13 @@ class VREError(PathIntegrand):
 
 
 class ForceMagnitude(PathIntegrand):
-    """``‖F‖₂``. Useful as a TS-time loss."""
+    r"""The Euclidean norm of the force over all coordinates, $\lVert \mathbf{F} \rVert_2$.
+
+    In eV/Å for atomic systems.
+
+    Useful as a TS loss or a TS region loss: it lowers the force at or
+    around the TS, which is zero at a saddle point.
+    """
 
     requires = ("forces",)
 
@@ -255,25 +381,31 @@ PATH_INTEGRANDS: dict[str, type[PathIntegrand]] = {
     "E_mean": EnergyMean,
     "F_mag": ForceMagnitude,
 }
-# The names above, which register_integrand never replaces.
+"""Every integrand class by its name in a config: the built-in ones and those added with ``register_integrand``."""
 BUILTIN_INTEGRANDS = frozenset(PATH_INTEGRANDS)
+"""The names of the built-in integrands, which ``register_integrand`` cannot replace."""
 
 
 def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
-    """Make a user-defined integrand usable by name.
+    r"""Make a user-defined integrand usable by name.
 
     After registration, ``name`` works in ``path_integrand_names`` and in the
-    ``names`` of the ``ts_time_loss`` and ``ts_region_loss`` settings. Call
-    it before ``Popcornn.optimize_path``. Registering a user name again
-    replaces the earlier class and logs a warning, so rerunning a notebook
-    cell works.
+    ``names`` of the ``ts_time_loss`` and ``ts_region_loss`` settings, with
+    constructor arguments in ``path_integrand_kwargs`` or ``kwargs``. Call
+    it before building the ``PathIntegrator`` or ``PathOptimizer`` that uses
+    the name, since names are looked up then (with ``Popcornn``, before
+    ``optimize_path``). Registering a user name again
+    replaces the earlier class and logs a warning, so that rerunning a
+    notebook cell works. See [Custom integrands][custom-integrands].
 
     Parameters
     ----------
     name : str
-        The integrand's name. It cannot be a built-in name.
+        The integrand's name. It cannot be a built-in name
+        (``BUILTIN_INTEGRANDS``).
     integrand_class : type
-        A subclass of ``PathIntegrand``.
+        A subclass of ``PathIntegrand`` (the class itself, not an
+        instance).
 
     Raises
     ------
@@ -282,8 +414,26 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
         ``PathIntegrand``.
     ValueError
         If ``name`` is a built-in integrand's name.
+
+    Examples
+    --------
+    An integrand that adds the path's speed $\lVert dx/dt \rVert$, used
+    next to ``pvre``:
+
+    >>> import torch
+    >>> from popcornn.tools import PathIntegrand, PathIntegrator, register_integrand
+    >>> class Speed(PathIntegrand):
+    ...     requires = ("velocities",)
+    ...     def evaluate(self, variables):
+    ...         return torch.linalg.norm(variables["velocities"], dim=-1, keepdim=True)
+    >>> register_integrand("speed", Speed)
+    >>> integrator = PathIntegrator(
+    ...     path_integrand_names=["pvre", "speed"], path_integrand_scales=[1.0, 0.1]
+    ... )
+    >>> [term.name for term in integrator.terms]
+    ['pvre', 'speed']
     """
-    register(
+    _register(
         PATH_INTEGRANDS,
         BUILTIN_INTEGRANDS,
         name,
@@ -299,10 +449,17 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
 
 @dataclass
 class IntegrandTerm:
-    """One ``(name, integrand, scale)`` entry in an integrand sum.
+    """One weighted integrand of a sum: its name, the integrand and its weight.
 
-    ``scale`` is a ``ScheduledValue``: its ``value`` is the weight at the
-    current optimizer step, constant unless the term has a scheduler.
+    Parameters
+    ----------
+    name : str
+        The integrand's name in ``PATH_INTEGRANDS``.
+    integrand : PathIntegrand
+        The integrand, built with its constructor arguments.
+    scale : ScheduledValue
+        The weight; its ``value`` is the weight at the current optimizer
+        step, constant unless the term has a scheduler.
     """
 
     name: str
@@ -313,37 +470,49 @@ class IntegrandTerm:
 def build_integrand_terms(
     names, scales=None, kwargs=None, extra_variables=(), schedulers=None
 ) -> list[IntegrandTerm]:
-    """Look ``names`` up in ``PATH_INTEGRANDS``, instantiate, pair with scales.
+    """Build the weighted integrands of a sum from their names.
+
+    Looks each name up in ``PATH_INTEGRANDS``, builds the integrand with its
+    constructor arguments, checks the variables it requires, and pairs it
+    with its weight.
 
     Parameters
     ----------
-    names : str or list[str]
-        Registry keys: built-in names, or names added with
-        ``register_integrand``.
-    scales : float, list[float], torch.Tensor, or None
-        Per-term weights; defaults to all ones.
-    kwargs : dict[str, dict] or None
-        Per-term constructor kwargs, keyed by name. ``{}`` or ``None`` falls
-        back to a no-arg constructor for every term, which is what every
-        unparameterized integrand wants. Only the integrands that take
-        ``__init__`` arguments (e.g. ``pvre_huber``'s ``delta``) need an
-        entry here; all other names ignore ``kwargs`` even when present.
+    names : str or list of str
+        The integrands' names: built-in names or names added with
+        ``register_integrand``. Each name may appear once.
+    scales : float, list of float, torch.Tensor, or None, optional
+        The starting weight of each name; None gives all 1.
+    kwargs : dict or None, optional
+        Constructor arguments per name, for example
+        ``{"pvre_huber": {"delta": 0.5}}``. A name without an entry is built
+        with no arguments.
     extra_variables : tuple of str, default ()
-        Variables the caller provides beyond ``INTEGRAND_VARIABLES`` (the TS
-        loss's ``reactant_energy`` and ``product_energy``).
-    schedulers : dict[str, dict] or None
-        Per-term schedulers of the scale, keyed by name: settings of
-        ``popcornn.tools.scheduler.build_scheduler``, which start from the
-        term's scale. A term without an entry keeps its scale constant.
+        Variables the caller provides beyond ``INTEGRAND_VARIABLES``, such
+        as the TS loss's ``reactant_energy`` and ``product_energy``.
+    schedulers : dict or None, optional
+        A scheduler of the weight per name (see
+        [`build_scheduler`][popcornn.tools.scheduler.build_scheduler]),
+        which starts from the name's scale. A name without an entry keeps
+        its weight constant.
+
+    Returns
+    -------
+    list of IntegrandTerm
+        One term per name, in the order of ``names``.
 
     Raises
     ------
     ValueError
-        On unknown names, duplicate names, scale-length mismatch, ``kwargs``
-        or ``schedulers`` keys that don't appear in ``names``, a scheduler
-        that ``build_scheduler`` rejects, an integrand whose ``requires``
-        is a string instead of a tuple of names, or an integrand that requires
-        a variable outside ``INTEGRAND_VARIABLES`` and ``extra_variables``.
+        If ``names`` is empty or None, a name is unknown or repeated, the
+        number of scales differs from the number of names, ``kwargs`` or
+        ``schedulers`` has a key that is not in ``names``, a scheduler is
+        rejected, an integrand's ``requires`` is a string instead of a tuple,
+        or an integrand requires a variable outside ``INTEGRAND_VARIABLES``
+        and ``extra_variables``.
+    TypeError
+        If an integrand's constructor does not take an argument given for
+        it in ``kwargs`` (for example ``{"pvre": {"delta": 1.0}}``).
     """
     if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
         raise ValueError("Must supply at least one integrand name.")
@@ -386,8 +555,8 @@ def build_integrand_terms(
         seen.add(name)
         integrand = PATH_INTEGRANDS[name](**kwargs.get(name, {}))
         # Check the instance's requires, which its constructor may set: it is
-        # the one evaluate_integrand_sum reads. A common slip,
-        # requires = ("positions"), is a string, not a tuple.
+        # the one evaluate_integrand_sum reads. A common slip is
+        # requires = ("positions"), which is a string, not a tuple.
         if isinstance(integrand.requires, str):
             raise ValueError(
                 f"Integrand {name!r}: requires must be a tuple of variable names, "
@@ -411,7 +580,7 @@ def build_integrand_terms(
     return terms
 
 
-def resolve_variables(
+def _resolve_variables(
     eval_time,
     path,
     requires,
@@ -424,11 +593,42 @@ def resolve_variables(
     forces=None,
     forces_decomposed=None,
 ):
-    """Return the cached path quantities the caller's integrands need.
+    """Return the path quantities that the integrands need at ``eval_time``.
 
-    Reuses prior values when ``time`` matches ``eval_time``; otherwise drops
-    them all and re-walks the path once at ``eval_time``. Quantities not
-    asked for are still threaded through if they are cached at ``eval_time``.
+    The keyword arguments are values computed earlier, at ``time``. If
+    ``time`` matches ``eval_time`` (to 1e-10), those values are reused and
+    only the missing required ones are computed; otherwise all are dropped
+    and the path is evaluated again at ``eval_time``. Required velocities
+    are recomputed whenever the path is evaluated, even if they were given,
+    since they come from the same ``path(...)`` call as the other missing
+    values. Values that are not required are still returned if they were
+    given for the same times. No caller in popcornn passes earlier values
+    at present (``evaluate_integrand_sum``'s ``cache`` is always None).
+
+    Parameters
+    ----------
+    eval_time : torch.Tensor
+        The values of ``t``, shape ``[N, 1]``.
+    path : BasePath
+        The path, with its potential set.
+    requires : iterable of str
+        The names of the variables needed. Names outside
+        ``INTEGRAND_VARIABLES`` (the TS loss's ``reactant_energy`` and
+        ``product_energy``, which ``evaluate_integrand_sum`` adds itself)
+        are ignored.
+    time : torch.Tensor or None, optional
+        The values of ``t`` at which the values below were computed.
+    positions, velocities, energies : torch.Tensor or None, optional
+        Values computed earlier at ``time``, as an earlier call returns
+        them.
+    energies_decomposed, forces, forces_decomposed : torch.Tensor or None, optional
+        As above.
+
+    Returns
+    -------
+    dict of str to torch.Tensor or None
+        Every name of ``INTEGRAND_VARIABLES``; a variable that was neither
+        required nor given is None.
     """
     requires = set(requires)
 
@@ -438,8 +638,8 @@ def resolve_variables(
         and torch.allclose(time, eval_time, atol=1e-10)
     )
     if not time_match:
-        # Values cached at other times are stale: every variable comes from
-        # the path at eval_time.
+        # Values computed at other times do not apply: every variable comes
+        # from the path at eval_time.
         positions = velocities = energies = None
         energies_decomposed = forces = forces_decomposed = None
 
@@ -491,23 +691,80 @@ def resolve_variables(
 
 
 def sine_envelope(s):
-    """``(1 - cos(pi s))/2``. Smooth at the midpoint (zero slope at s = 1)."""
+    r"""The ``"sine"`` integration envelope, $e(s) = (1 - \cos \pi s)/2$.
+
+    Smooth at the midpoint of the integral, where its slope is zero at
+    $s = 1$.
+
+    Parameters
+    ----------
+    s : torch.Tensor
+        Values in [0, 1].
+
+    Returns
+    -------
+    torch.Tensor
+        $e(s)$, of the shape of ``s``.
+    """
     return (1 - torch.cos(torch.pi * s)) / 2
 
 
 def poly_envelope(s, order=1.0):
-    """``s ** order``, ``order > 0``. A corner at the midpoint (its slope at
-    s = 1 is ``order``), which costs the adaptive quadrature refinement."""
+    """The ``"poly"`` integration envelope, $e(s) = s^p$ with ``order`` $p > 0$.
+
+    It has a corner at the midpoint of the integral (its slope at $s = 1$
+    is $p$, and the weight is mirrored there), which costs the adaptive
+    quadrature extra refinement.
+
+    Parameters
+    ----------
+    s : torch.Tensor
+        Values in [0, 1].
+    order : float, default 1.0
+        The power $p$.
+
+    Returns
+    -------
+    torch.Tensor
+        $e(s)$, of the shape of ``s``.
+
+    Raises
+    ------
+    ValueError
+        If ``order`` is not positive.
+    """
     if order <= 0:
         raise ValueError(f"integration_envelope.order must be > 0; it is {order}.")
     return s**order
 
 
 def gauss_envelope(s, variance):
-    """``exp(-16 (1 - s)^2 / variance) - (1 - s) exp(-16 / variance)``,
-    ``variance > 0``: a Gaussian about the midpoint, minus the linear term
-    that makes it 0 at s = 0 (the form of popcornn before 0.2.0). The linear
-    term leaves a corner of size ``exp(-16 / variance)`` at the midpoint."""
+    r"""The ``"gauss"`` integration envelope, a Gaussian about the midpoint that is 0 at $s = 0$.
+
+    $$e(s) = \exp\!\big(-16 (1 - s)^2/\sigma\big) - (1 - s)\exp(-16/\sigma),$$
+
+    with $\sigma$ the ``variance``. The linear term makes it 0 at $s = 0$,
+    and leaves a corner of size $\exp(-16/\sigma)$ at the midpoint.
+
+    Parameters
+    ----------
+    s : torch.Tensor
+        Values in [0, 1].
+    variance : float
+        $\sigma > 0$, a width parameter, not the Gaussian's variance: the
+        variance in $s$ is $\sigma/32$, since
+        $\exp(-16 (1 - s)^2/\sigma) = \exp\!\big(-(1 - s)^2/(2 \sigma/32)\big)$.
+
+    Returns
+    -------
+    torch.Tensor
+        $e(s)$, of the shape of ``s``.
+
+    Raises
+    ------
+    ValueError
+        If ``variance`` is not positive.
+    """
     if variance <= 0:
         raise ValueError(
             f"integration_envelope.variance must be > 0; it is {variance}."
@@ -516,31 +773,56 @@ def gauss_envelope(s, variance):
 
 
 def sine_gauss_envelope(s, variance):
-    """The product of ``sine_envelope`` and ``gauss_envelope``."""
+    """The ``"sine_gauss"`` integration envelope, ``sine_envelope`` times ``gauss_envelope``.
+
+    Parameters
+    ----------
+    s : torch.Tensor
+        Values in [0, 1].
+    variance : float
+        The ``variance`` of ``gauss_envelope``, > 0.
+
+    Returns
+    -------
+    torch.Tensor
+        $e(s)$, of the shape of ``s``.
+
+    Raises
+    ------
+    ValueError
+        If ``variance`` is not positive.
+    """
     return sine_envelope(s) * gauss_envelope(s, variance)
 
 
-# The integration envelopes by name: functions e(s, **parameters) of
-# s in [0, 1], with e(0) = 0 and e(1) = 1. Their arguments after s are their
-# parameters, which can be scheduled; an argument without a default is required.
 INTEGRATION_ENVELOPES = {
     "sine": sine_envelope,
     "poly": poly_envelope,
     "gauss": gauss_envelope,
     "sine_gauss": sine_gauss_envelope,
 }
-# The names above, which register_integration_envelope never replaces.
+"""The integration envelope functions by name, including those added with ``register_integration_envelope``.
+
+Each is a function ``e(s, <parameter>=<default>, ...)`` of ``s`` in [0, 1],
+with ``e(0) = 0`` and ``e(1) = 1``. Its arguments after ``s`` are its
+parameters, which can be scheduled; one without a default is required.
+"""
 BUILTIN_INTEGRATION_ENVELOPES = frozenset(INTEGRATION_ENVELOPES)
-# Names an envelope parameter cannot have: IntegrationEnvelope's own arguments.
+"""The names of the built-in envelopes, which ``register_integration_envelope`` cannot replace."""
+# The names an envelope parameter cannot have: IntegrationEnvelope's own
+# arguments.
 _RESERVED_PARAMETERS = frozenset({"name", "strength", "schedulers"})
 
 
 def register_integration_envelope(name: str, envelope) -> None:
-    """Make a user-defined integration envelope usable by name.
+    r"""Make a user-defined integration envelope usable by name.
 
-    After registration, ``name`` works as ``integration_envelope.name``. Call
-    it before ``Popcornn.optimize_path``. Registering a user name again
-    replaces the earlier function and logs a warning.
+    After registration, ``name`` works as the ``name`` of
+    ``integration_envelope`` in ``integrator_params``. Call it before
+    building the ``PathIntegrator`` that uses the name, since names are
+    looked up then (with ``Popcornn``, before ``optimize_path``).
+    Registering a user name again replaces the
+    earlier function and logs a warning. See [Custom envelopes][custom-envelopes].
 
     Parameters
     ----------
@@ -549,7 +831,7 @@ def register_integration_envelope(name: str, envelope) -> None:
         (``BUILTIN_INTEGRATION_ENVELOPES``).
     envelope : function
         ``e(s, <parameter>=<default>, ...)``: a Python function of the tensor
-        ``s`` in [0, 1], with ``e(0) = 0`` and ``e(1) = 1``, returning a
+        ``s`` in [0, 1], with ``e(0) = 0`` and ``e(1) = 1``, that returns a
         tensor of the shape of ``s``. Its arguments after ``s`` are its
         parameters: each is set in ``integration_envelope`` by name, can be
         scheduled, and is required unless it has a default. A parameter
@@ -564,6 +846,25 @@ def register_integration_envelope(name: str, envelope) -> None:
         If ``name`` is not a str, or ``envelope`` is not such a function.
     ValueError
         If ``name`` is a built-in envelope's name.
+
+    Examples
+    --------
+    A smoothstep envelope with a ``sharpness`` parameter. The weight is 1 at
+    the ends of the integral and $1/(1 + \lambda)$ at its midpoint, with
+    $\lambda$ the ``strength``:
+
+    >>> import torch
+    >>> from popcornn.tools import register_integration_envelope
+    >>> from popcornn.tools.integrand import IntegrationEnvelope
+    >>> def smoothstep(s, sharpness=1.0):
+    ...     if sharpness <= 0:
+    ...         raise ValueError(f"sharpness must be > 0; it is {sharpness}.")
+    ...     return (3 * s**2 - 2 * s**3) ** sharpness
+    >>> register_integration_envelope("smoothstep", smoothstep)
+    >>> envelope = IntegrationEnvelope(name="smoothstep", strength=100.0, sharpness=2.0)
+    >>> w = envelope(torch.tensor([[0.0], [0.5], [1.0]]), t_init=0.0, t_final=1.0)
+    >>> [round(value, 4) for value in w.flatten().tolist()]
+    [1.0, 0.0099, 1.0]
     """
     arguments = (
         list(inspect.signature(envelope).parameters.values())
@@ -573,7 +874,7 @@ def register_integration_envelope(name: str, envelope) -> None:
     # s is passed by position and the parameters by name, so *args and
     # **kwargs could never be set.
     named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    register(
+    _register(
         INTEGRATION_ENVELOPES,
         BUILTIN_INTEGRATION_ENVELOPES,
         name,
@@ -593,58 +894,67 @@ def register_integration_envelope(name: str, envelope) -> None:
 
 
 class IntegrationEnvelope:
-    r"""An integration envelope: a weight in time on the path integral.
+    r"""An integration envelope: a weight on the path integral that depends on ``t``.
 
-    The path integral becomes :math:`\int_{t_0}^{t_1} w(t)\, L(t)\, dt` with
+    The path integral becomes $\int_{t_0}^{t_1} w(t)\, L(t)\, dt$ with
 
-    .. math::
-        w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
-        s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2}, \qquad
-        t_m = \frac{t_0 + t_1}{2},
+    $$w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
+    s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2}, \qquad
+    t_m = \frac{t_0 + t_1}{2},$$
 
-    where :math:`t_0, t_1` are the integration bounds, :math:`\lambda` is
-    ``strength``, and :math:`s` runs from 0 at the bounds to 1 at their
-    midpoint :math:`t_m`. The envelope function :math:`e` is 0 at
-    :math:`s = 0` and 1 at :math:`s = 1`, so :math:`w` is 1 at the bounds and
-    :math:`1/(1 + \lambda)` at :math:`t_m`: the path's ends are weighted more
-    than its middle, and scheduling ``strength`` to 0 weights every time
-    evenly. This is the curriculum of Hegazy et al., arXiv:2611.22272 (2026),
-    Supplementary Note D. The envelope functions are those of
-    ``INTEGRATION_ENVELOPES``: ``sine_envelope``, ``poly_envelope``
-    (``order``), ``gauss_envelope`` and ``sine_gauss_envelope``
-    (``variance``), and any added with ``register_integration_envelope``.
+    where $t_0, t_1$ are the integration bounds, $\lambda$ is ``strength``,
+    and $s$ runs from 0 at the bounds to 1 at their midpoint $t_m$. The
+    envelope function $e$ is 0 at $s = 0$ and 1 at $s = 1$, so $w$ is 1 at
+    the bounds and $1/(1 + \lambda)$ at $t_m$: the path's ends are weighted
+    more than its middle, and scheduling ``strength`` to 0 ends with every
+    ``t`` weighted evenly. This is the growing-string-like curriculum
+    (a schedule that changes what the loss emphasizes during optimization)
+    of Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+    Supplementary Note D; the formula for $w$ is popcornn's own. The
+    envelope functions are those of ``INTEGRATION_ENVELOPES``:
+    ``sine_envelope``, ``poly_envelope`` (``order``), ``gauss_envelope``
+    and ``sine_gauss_envelope`` (``variance``), and any added with
+    ``register_integration_envelope``. See
+    [Integration envelope][integration-envelope].
 
-    The weight depends on :math:`t` alone, so the gradient of the weighted
-    integral is :math:`\int w(t)\, \partial L/\partial\theta\, dt`.
-
-    Parameters
-    ----------
-    name : str
-        The envelope's name in ``INTEGRATION_ENVELOPES``.
-    strength : float
-        :math:`\lambda \geq 0`, the starting value; schedule it to 0 to end
-        with an even weight.
-    schedulers : dict[str, dict], optional
-        Schedulers of ``strength`` or of the envelope's parameters, keyed by
-        parameter: settings of ``popcornn.tools.scheduler.build_scheduler``,
-        which start from the parameter's value.
-    **parameters
-        The envelope's parameters by name, for example ``order`` or
-        ``variance``; one with a default in the envelope's function may be
-        left out.
-
-    Raises
-    ------
-    ValueError
-        If ``name`` is unknown, a parameter is given to an envelope that does
-        not use it or a required one is missing, a scheduler names a
-        parameter the envelope does not use, ``strength`` is below 0, or the
-        envelope rejects its parameters or does not return a tensor of the
-        shape of s that is 0 at s = 0 and 1 at s = 1, here or (after
-        scheduling) when the weight is evaluated.
+    The weight depends on $t$ alone, so the gradient of the weighted
+    integral is $\int w(t)\, \partial L/\partial\theta\, dt$. It weights
+    only the path integral, not the TS losses.
     """
 
     def __init__(self, name, strength, schedulers=None, **parameters):
+        r"""Look up the envelope function and check its settings.
+
+        Parameters
+        ----------
+        name : str
+            The envelope's name in ``INTEGRATION_ENVELOPES``.
+        strength : float
+            $\lambda \geq 0$, the starting value; schedule it to 0 to end
+            with an even weight. Required.
+        schedulers : dict, optional
+            Schedulers of ``strength`` or of the envelope's parameters,
+            keyed by parameter (see [Schedulers][schedulers]); each starts
+            from the parameter's value.
+        **parameters
+            The envelope's parameters by name, for example ``order`` or
+            ``variance``; one with a default in the envelope's function may
+            be left out.
+
+        Raises
+        ------
+        ValueError
+            If ``name`` is unknown, a parameter is given to an envelope that
+            does not use it or a required one is missing, a scheduler names
+            a parameter the envelope does not use, or the starting values
+            are invalid: ``strength`` below 0, or an envelope that rejects its
+            parameters, returns a tensor of another shape than ``s``, or is
+            not 0 at ``s = 0`` and 1 at ``s = 1``.
+        TypeError
+            If ``strength`` or ``name`` is missing, or a starting value is
+            not a number (see
+            [`ScheduledValue`][popcornn.tools.scheduler.ScheduledValue]).
+        """
         if name not in INTEGRATION_ENVELOPES:
             raise ValueError(
                 f"integration_envelope.name must be one of "
@@ -685,11 +995,15 @@ class IntegrationEnvelope:
                 f"integration_envelope.schedulers has keys {sorted(stray)}, which "
                 f"are not parameters of the {name!r} envelope: {list(self.settings)}."
             )
-        self.check_settings()
+        self._check_settings()
 
-    def check_settings(self) -> tuple[float, dict[str, float]]:
-        """Check the current values and return them: ``strength`` and the
-        envelope's parameters.
+    def _check_settings(self) -> tuple[float, dict[str, float]]:
+        """Check the current, possibly scheduled, values and return them.
+
+        Returns
+        -------
+        tuple of (float, dict)
+            ``strength`` and the envelope's other parameters by name.
 
         Raises
         ------
@@ -706,7 +1020,8 @@ class IntegrationEnvelope:
                 "(scheduled values included)."
             )
         # s = 0 and s = 1, of shape [N, 1] like the s of __call__, where an
-        # envelope of another shape would broadcast w(t) L(t) to [N, N].
+        # envelope that returns another shape would broadcast w(t) L(t) to
+        # [N, N].
         s = torch.tensor([[0.0], [1.0]], dtype=torch.float64)
         ends = self.function(s, **parameters)
         if not (
@@ -722,18 +1037,40 @@ class IntegrationEnvelope:
         return strength, parameters
 
     def __call__(self, time, t_init, t_final):
-        """The weight ``w(t)``, ``[N, 1]``, at ``time`` (``[N, 1]``) for the
-        integration bounds ``t_init`` and ``t_final``."""
-        strength, parameters = self.check_settings()
+        """Return the weight $w(t)$ at ``time`` for the bounds ``t_init`` and ``t_final``.
+
+        Parameters
+        ----------
+        time : torch.Tensor
+            The values of ``t``, shape ``[N, 1]``.
+        t_init, t_final : float or torch.Tensor
+            The integration bounds.
+
+        Returns
+        -------
+        torch.Tensor
+            The weights, shape ``[N, 1]``.
+
+        Raises
+        ------
+        ValueError
+            If ``strength`` is below 0, or the envelope rejects its
+            parameters, does not return a tensor of the shape of ``s``, or is
+            not 0 at ``s = 0`` and 1 at ``s = 1`` (to 1e-10).
+        """
+        strength, parameters = self._check_settings()
         s = 1 - (time - (t_init + t_final) / 2).abs() / ((t_final - t_init) / 2)
-        # Rounding can put s slightly below 0 at a bound (padaquad evaluates
-        # panel ends), where s ** order is NaN for a non-integer order.
+        # Rounding can put s slightly below 0 at a bound (the Clenshaw-Curtis
+        # and Runge-Kutta methods evaluate panel ends), where s ** order is
+        # NaN for a non-integer order.
         s = s.clamp(0.0, 1.0)
         return 1 / (1 + strength * self.function(s, **parameters))
 
 
-# TODO: A sum of integrands could have its own class that handles this logic
-# internally. Its callers are PathIntegrator and the TS loss.
+# TODO: A sum of integrands could be a class that holds the terms and does what
+# this function does (resolve the variables once, check each term's shape,
+# apply the weights and the envelope). Its callers are PathIntegrator and the
+# TS losses.
 def evaluate_integrand_sum(
     terms,
     eval_time,
@@ -744,42 +1081,53 @@ def evaluate_integrand_sum(
     extra_variables=None,
     weight=None,
 ):
-    """Resolve variables once, then return ``w(t) Σ scale_i · integrand_i(variables)``.
+    r"""Return the weighted sum of the terms at ``eval_time``, and the path quantities used.
 
-    Each term's ``evaluate`` receives only the variables in its ``requires``,
-    so reading an undeclared variable raises ``KeyError``.
+    The sum is $w(t) \sum_i c_i\, \ell_i(t)$, with $c_i$ the current weight
+    of term $i$ and $w$ the optional ``weight``. The path quantities are
+    computed once for all terms, and each term's
+    ``evaluate`` receives only the variables in its ``requires``, so
+    reading an undeclared variable raises ``KeyError``.
 
     Parameters
     ----------
+    terms : list of IntegrandTerm
+        The weighted integrands.
+    eval_time : torch.Tensor
+        The values of ``t``, shape ``[N, 1]``.
+    path : BasePath
+        The path, with its potential set.
+    cache : dict, optional
+        Path quantities from an earlier call, reused if they were computed
+        at the same ``t``.
     also_resolve : iterable of str, optional
-        Extra cache keys to force-resolve in addition to those declared
-        by the terms. Used by ``PathIntegrator`` to capture
-        ``('energies', 'forces')`` for transition-state finding even when
-        the active integrand only requires forces.
+        Variables to compute even if no term requires them.
+        ``PathIntegrator`` asks for the energies, forces and velocities for
+        the TS search.
     extra_variables : dict, optional
-        Variables beyond ``INTEGRAND_VARIABLES``, added to the resolved ones
+        Variables beyond ``INTEGRAND_VARIABLES``, added to the computed ones
         (the TS loss's ``reactant_energy`` and ``product_energy``).
     weight : callable, optional
-        ``w(t)``: a function of ``eval_time`` returning ``[N, 1]`` weights that
-        multiply the sum (the path integral's ``IntegrationEnvelope``). None
-        weights every time by 1.
+        $w(t)$: a function of ``eval_time`` that returns ``[N, 1]`` weights
+        (the path integral's ``IntegrationEnvelope``). None weights every
+        ``t`` by 1.
 
     Returns
     -------
-    (loss, variables) : tuple
-        ``loss`` is the weighted integrand sum. ``variables`` is the
-        resolved cache, suitable for re-passing as ``cache=`` on the next
-        call to skip path re-evaluation when ``eval_time`` matches.
+    loss : torch.Tensor
+        The weighted sum, shape ``[N, 1]``, with its autograd graph.
+    variables : dict
+        The path quantities used, which can be passed as ``cache`` to a
+        later call at the same ``t``.
 
     Raises
     ------
     ValueError
-        If a term's output is not of shape ``[N, 1]``, with
-        ``N = eval_time.shape[0]``.
+        If a term's output is not of shape ``[N, 1]``.
     """
     requires = {r for term in terms for r in term.integrand.requires}
     requires |= set(also_resolve)
-    variables = resolve_variables(eval_time, path, requires, **(cache or {}))
+    variables = _resolve_variables(eval_time, path, requires, **(cache or {}))
     variables.update(extra_variables or {})
 
     expected = (eval_time.shape[0], 1)

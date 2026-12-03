@@ -1,3 +1,15 @@
+"""Run popcornn from a YAML configuration file and save the result.
+
+Usage: ``python run.py --config configs/muller_brown.yaml``. The file's
+``initialization_params`` are passed to ``Popcornn`` and its
+``optimization_params`` (a list, one entry per stage) to
+``Popcornn.optimize_path``. For atomic systems the optimized path is written
+to ``popcornn_path.xyz`` and the transition state, if one was found, to
+``popcornn_ts.xyz``. For two-dimensional analytic potentials the path is
+drawn on the potential's contours and saved to ``popcornn_path.pdf``. Files
+are written to the current directory.
+"""
+
 from __future__ import annotations
 
 import warnings
@@ -30,9 +42,13 @@ if __name__ == "__main__":
 
     # Write the final images, or plot them on the contours of a 2D potential
     final_images = my_path.get_discrete_path()
+    # get_ts raises ValueError when the final path has no peak higher than
+    # both endpoints or the last stage ran with track_ts off. Its message
+    # lists every possible reason, not the one that applies; see "When there
+    # is no TS" in docs/getting-started.md.
     try:
         ts_image = my_path.get_ts()
-    except ValueError as error:  # the path has no TS
+    except ValueError as error:
         warnings.warn(f"No transition state found: {error}", stacklevel=1)
         ts_image = None
     if isinstance(final_images[0], Atoms):
@@ -68,7 +84,7 @@ if __name__ == "__main__":
         )
         levels = np.arange(
             energies.min(), energies.max(), (ts_energy - energies.min()) / 5
-        )  # five contours below the TS
+        )  # spaced so that five levels lie below the TS energy
         plt.contour(
             x,
             y,
@@ -78,7 +94,8 @@ if __name__ == "__main__":
             vmax=2 * ts_energy - energies.min(),
             linestyles="solid",
             linewidths=1,
-        )  # white at the TS energy (without a TS, the path's highest energy)
+        )  # vmax centers the colormap, whose middle is white, on the TS energy
+        # (without a TS, on the path's highest energy)
         plt.plot(path[:, 0], path[:, 1], color="k", linewidth=2)
         if ts_image is not None:
             ts = np.array(ts_image["ts_positions"])

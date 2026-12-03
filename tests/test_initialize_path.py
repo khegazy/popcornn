@@ -38,7 +38,7 @@ def _assert_fits(path, times, targets, slack=0.0):
     coordinate's error by sqrt(N * D * INIT_LOSS_THRESHOLD): 2.45e-4 for
     Müller-Brown (N=3, D=2), 3.0e-4 for the periodic test (N=3, D=3). ``slack``
     is added to the threshold for a caller whose MSE is not computed the way
-    ``loss_init`` computes it.
+    ``_loss_init`` computes it.
     """
     with torch.no_grad():
         pred = path(times).positions
@@ -74,7 +74,7 @@ def test_initialize_path_periodic(device, dtype):
 
     One H atom in a 10 Å cubic cell. ``process_images`` unwraps the middle image
     against the reactant to x = -0.5, outside the cell, while the path's output is
-    always wrapped into the cell (x = 9.5). ``loss_init`` must take the
+    always wrapped into the cell (x = 9.5). ``_loss_init`` must take the
     minimum-image displacement, so that the fitted path crosses the boundary the
     short way (unwrapped x = -0.5). A path that runs back across the cell
     (unwrapped x = 9.5) has the same wrapped output, so the unwrapped position is
@@ -94,7 +94,7 @@ def test_initialize_path_periodic(device, dtype):
 
     # The wrapped path output can be compared with the stored, wrapped positions
     # directly: every stored coordinate is at least 0.5 Å from a cell face, and the
-    # fit error is about 3e-4 Å, so no coordinate wraps differently. ``loss_init``
+    # fit error is about 3e-4 Å, so no coordinate wraps differently. ``_loss_init``
     # wraps the displacement instead, so in float32 the two MSEs differ by rounding
     # at the 10 Å scale: at most 4.8e-11 over 30 seeds on CPU and 3.3e-11 on CUDA.
     # The slack is 10x that; it is far below the MSE of a wrong fit (> 1e-5).
