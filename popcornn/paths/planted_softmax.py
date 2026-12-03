@@ -88,7 +88,6 @@ class PlantedSoftmaxPath(BasePath):
             self.basis.bias.copy_(-0.5 * w * w)
 
         self.to(self.device)
-        self._neval = 0
 
         self.base = base if base is not None else LinearPath(**kwargs)
 

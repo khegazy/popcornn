@@ -46,7 +46,7 @@ from torch.optim import SGD, lr_scheduler
 
 from popcornn.tools import integrand as integrand_module
 from popcornn.tools import scheduler as scheduler_module
-from popcornn.tools.configs import import_yaml
+from popcornn.tools.configs import import_run_config
 from popcornn.tools.integrand import IntegrationEnvelope, register_integration_envelope
 from popcornn.tools.scheduler import (
     BUILTIN_SCHEDULERS,
@@ -77,7 +77,7 @@ from tests import (
 # hold, read from a config file with popcornn's loader, and the two whose one
 # argument is a Python function. The values are chosen so that each changes
 # within N_STEPS steps.
-TORCH_CASES = import_yaml(
+TORCH_CASES = import_run_config(
     Path(__file__).parent / "configs" / "scheduler_arguments.yaml"
 ) | {
     "LambdaLR": {"lr_lambda": lambda k: 1 / (k + 1)},
@@ -546,7 +546,7 @@ def test_registered_scheduler_is_used_by_name(
     values = []
     for _ in range(4):
         values.append(optimizer.scheduled_values["path_scale_pvre"].value)
-        optimizer.optimization_step(mb_path_cpu, update_path=False)
+        optimizer.optimization_step(update_path=False)
     # 0.2 + 0.8 * 0.5**k
     assert values == pytest.approx(
         [1.0, 0.6, 0.4, 0.3], rel=REFERENCE_TOL[torch.float64]
@@ -780,7 +780,7 @@ def test_registered_envelope_is_used_by_name(
         assert weight(t, *bounds).item() == pytest.approx(
             1 / (1 + 3.0 * 0.5**sharpness), rel=REFERENCE_TOL[torch.float64]
         )
-        optimizer.optimization_step(mb_path_cpu, update_path=False)
+        optimizer.optimization_step(update_path=False)
 
 
 @pytest.mark.parametrize(
@@ -895,7 +895,7 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
     optimizer = ts_optimizer(path, integrator, track_ts=False)
     times, gl = gauss_legendre([0.0, 0.5, 1.0], path)
     for scale, strength in [(1.0, 10.0), (0.75, 5.0), (0.5, 0.0), (0.5, 0.0)]:
-        losses = optimizer.optimization_step(path, update_path=False)
+        losses = optimizer.optimization_step(update_path=False)
         weights = gl * sine_weight(times[:, 0], strength)
         reference, _ = integrand_reference(path, ["E"], [scale], times, weights)
         # The same quadrature of a sine-weighted E as test 3's; measured worst
@@ -928,7 +928,7 @@ def test_ts_loss_off_then_on(mb_path_cpu):
         },
     )
     for weight in [0.0, 0.0, 2.0, 1.25, 0.5, 0.5]:
-        losses = optimizer.optimization_step(path, update_path=False)
+        losses = optimizer.optimization_step(update_path=False)
         if weight == 0.0:
             assert losses.ts_time_loss is None
             continue
@@ -980,7 +980,7 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
             assert value() == pytest.approx(
                 starts[name] * (1 - k / 4), rel=REFERENCE_TOL[torch.float64]
             ), (name, k)
-        optimizer.optimization_step(mb_path_cpu, update_path=False)
+        optimizer.optimization_step(update_path=False)
     assert set(optimizer.scheduled_values) == {
         "path_scale_pvre",
         "ts_scale_F_mag",
@@ -1026,7 +1026,7 @@ def test_two_scheduled_terms_reach_the_integrand(potential, shape):
     for k in range(total + 2):
         x = min(k, total) / total
         up = x if shape == "linear" else (1 - math.cos(math.pi * x)) / 2
-        optimizer.optimization_step(path, update_path=False)
+        optimizer.optimization_step(update_path=False)
         result = integrator.integral_output
         out = path(result.nodes, return_velocities=True, return_forces=True)
         v, f = out.velocities, out.forces
@@ -1040,7 +1040,7 @@ def test_two_scheduled_terms_reach_the_integrand(potential, shape):
 def converged_at(optimizer, path, n_iter: int = 8) -> int | None:
     """The first iteration after which ``optimizer`` reports convergence."""
     for k in range(n_iter):
-        optimizer.optimization_step(path, update_path=False)
+        optimizer.optimization_step(update_path=False)
         if optimizer.converged:
             return k
     return None

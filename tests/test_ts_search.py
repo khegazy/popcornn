@@ -87,12 +87,14 @@ def _samples(path: BasePath, times: list[float]) -> SamplesCache:
     return SamplesCache(time=time, energies=out.energies.detach(), dEdt=dEdt.detach())
 
 
-def _search(path: BasePath, samples: SamplesCache) -> None:
+def _search(
+    path: BasePath, samples: SamplesCache, max_batch: int | None = None
+) -> None:
     """Run ``ts_search`` after setting every field to a sentinel, so a field the
     search leaves unset fails the checks."""
     for name in (*TS_FIELDS, "n_peaks"):
         setattr(path, name, "unset")
-    path.ts_search(samples)
+    path.ts_search(samples, max_batch=max_batch)
 
 
 def _assert_no_ts(path: BasePath, n_peaks: int) -> None:
@@ -183,15 +185,23 @@ def test_peak_above_both_endpoints_is_the_ts(images, device):
     assert path.barrier.item() == path.ts_energy.item() - ends[0].item()
 
 
-def test_higher_of_two_peaks_is_the_ts(device):
+@pytest.mark.parametrize("max_batch", [None, 1, 3])
+def test_higher_of_two_peaks_is_the_ts(max_batch, device):
     """f = (1 + s) sin^2(2 pi s): peaks near s = 0.25 (f ≈ 1.25) and s = 0.75
-    (f ≈ 1.75), with a dip at s = 0.5 between them."""
+    (f ≈ 1.75), with a dip at s = 0.5 between them. The search evaluates 4
+    points (both ends and both peaks); in calls of ``max_batch`` points it gives
+    exactly the TS of one call, since the profile is evaluated point by point."""
     path = _line_path(
         lambda s: (1 + s) * torch.sin(2 * math.pi * s) ** 2, FORWARD, device
     )
-    _search(path, _samples(path, INTERIOR_TIMES))
+    samples = _samples(path, INTERIOR_TIMES)
+    path.ts_search(samples)
+    one_call = {name: getattr(path, name) for name in TS_FIELDS}
+    _search(path, samples, max_batch=max_batch)
     assert path.n_peaks == 2
     assert 0.5 < path.ts_time.item() < 1.0
+    for name, value in one_call.items():
+        assert torch.equal(getattr(path, name), value), name
 
 
 def test_peak_between_the_first_two_samples_is_found(device):

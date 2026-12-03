@@ -135,9 +135,8 @@ failed.
   [Memory options](memory-and-oom.md#memory-options)).
 - **`The integral did not converge: 3 of 28 accepted steps (10.7%) do not
   meet the tolerance (atol=0.0001, rtol=0) ...`** comes from the integral of
-  the loss itself, which popcornn computes only to report it: at every
-  iteration with `track_loss` on, and once at the end of each stage with
-  `track_ts` on. Its tolerances `atol=0.0001, rtol=0` (the integrator's
+  the loss itself, which popcornn computes only to report it, at every
+  iteration with `track_loss` on. Its tolerances `atol=0.0001, rtol=0` (the integrator's
   `loss_atol` and `loss_rtol`) ask for an absolute error of $10^{-4}$,
   which is small compared with a typical loss (about 170 to 280 in the run
   above), and some pieces of the path do not reach it within the allowed

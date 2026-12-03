@@ -135,11 +135,9 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
 
     Raises
     ------
-    AssertionError
-        If fewer than two images are given.
     ValueError
-        If the file type is not supported, the images are of an unsupported
-        type, the ``ase.Atoms`` images differ in number of atoms, atomic
+        If fewer than two images are given, the file type is not supported,
+        the images are of an unsupported type, the ``ase.Atoms`` images differ in number of atoms, atomic
         numbers, periodic boundary conditions, cell, constraints, tags,
         charge or spin, or a constraint other than ``FixAtoms`` is set. The
         comparison is exact, with no tolerance, and constraints are
@@ -159,7 +157,11 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         else:
             raise ValueError(f"Cannot handle file type for {raw_images}.")
 
-    assert len(raw_images) >= 2, "Must have at least two images."
+    if len(raw_images) < 2:
+        raise ValueError(
+            f"Need at least two images, the reactant and the product; got "
+            f"{len(raw_images)}."
+        )
     image_type = type(raw_images[0])
     if image_type in [np.ndarray, list]:
         raw_images = torch.tensor(raw_images, device=device, dtype=dtype)
@@ -243,6 +245,9 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
             spin=spin,
         )
     else:
-        raise ValueError(f"Cannot handle data type {dtype}.")
+        raise ValueError(
+            f"Cannot handle images of type {image_type.__name__}; give ase.Atoms, "
+            "lists, a numpy array or a torch tensor."
+        )
 
     return processed_images.to(device)

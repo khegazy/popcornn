@@ -71,7 +71,6 @@ class UMAPotential(BasePotential):
         super().__init__(**kwargs)
         self.task_name = task_name
         self.predictor = self._load_model(model_name, task_name)
-        self._n_eval = 0
 
     def _cuda_device_context(self):
         """Make ``self.device`` the current CUDA device inside a ``with`` block.
@@ -109,7 +108,6 @@ class UMAPotential(BasePotential):
         data = self._data_formatter(positions)
         with self._cuda_device_context():
             pred = self.predictor.predict(data)
-        self._n_eval += 1
         energies = (
             pred["energy"]
             .unsqueeze(-1)

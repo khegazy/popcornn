@@ -24,6 +24,7 @@ The TS loss and the TS region loss move into their own classes and take their se
 - The metrics file (written with `log_path`) gains the field `ts_time`, which the progress table already showed.
 - `PathIntegrator.integrate_path(..., settings_from=other)` adopts the settings another integrator learned while integrating; with padaquad, the batch size of its last call, after any out-of-memory reduction. The TS region integral passes the stage's integrator, so every iteration's region integral uses the batch size that iteration's path integral used. Before, it used the batch size the path integral had found at the first iteration with a TS, and never followed a later out-of-memory reduction.
 - `StepLosses.metrics()` and `BasePath.ts_metrics()` return the values of the progress table and the metrics file as Python floats, ints or `None`, under their metrics names.
+- `ts_search_rtol` and `ts_search_atol`, two optional keys of a stage: the tolerances of the integral that the TS search at the end of the stage reads. They default to the stage integrator's `rtol` and `atol`, as before, and are checked when the stage is built.
 
 ### Changed
 
@@ -34,19 +35,40 @@ The TS loss and the TS region loss move into their own classes and take their se
 - **Breaking:** the scheduler classes `SchedulerBase`, `Linear` and `Cosine`, `SCHEDULER_DICT` and `get_schedulers` are gone; use `anneal` or a torch class. `path_integrand_schedulers` moves from `optimizer_params`, where the docs put it but `PathOptimizer` rejected it, to `integrator_params`, next to `path_integrand_scales`.
 - **Breaking:** `IntegrandTerm.scale` is a `ScheduledValue`; read the current weight as `term.scale.value`. `PathIntegrator.update_integrand_scales`, the `integrand_scales` argument of `PathIntegrator.integrate_path` and `PathOptimizer.set_lr_scheduler` are gone: schedules now live with their terms, and `PathOptimizer` steps them.
 - A stage with `track_ts` off clears an earlier stage's TS once the stage is built, instead of at its end. Its rows, stage-end line and `get_ts()` behave as before; a stage whose settings raise leaves the earlier TS in place.
-- Names that only popcornn itself uses are now private (they start with `_`), so the documentation site no longer lists them: `PathOptimizer.set_optimizer`, `PathIntegrator.vector_norm` and `N_integrals`, `resolve_variables`, `IntegrationEnvelope.check_settings`, `popcornn.tools.scheduler.finish_step` (the attribute `ScheduledValue.finish_step` stays public), `popcornn.tools.registry.register`, `popcornn.optimization.initialize_path.loss_init`, the base class `TSLoss`, `TSRegionLoss.bounds`, the activations `TemperedSoftmax`, `SquaredSoftmax` and `SharpActivation`, `set_r0` of the `morse` and `harmonic` potentials, `load_model` and `data_formatter` of the machine-learned potentials, the evaluation counters `neval` (paths) and `n_eval` (potentials), `LinearPath.vec` and `MLPpath.layers`.
+- Names that only popcornn itself uses are now private (they start with `_`), so the documentation site no longer lists them: `PathOptimizer.set_optimizer`, `PathIntegrator.vector_norm` and `N_integrals`, `resolve_variables`, `IntegrationEnvelope.check_settings`, `popcornn.tools.scheduler.finish_step` (the attribute `ScheduledValue.finish_step` stays public), `popcornn.tools.registry.register`, `popcornn.optimization.initialize_path.loss_init`, the base class `TSLoss`, `TSRegionLoss.bounds`, the activations `TemperedSoftmax`, `SquaredSoftmax` and `SharpActivation`, `set_r0` of the `morse` and `harmonic` potentials, `load_model` and `data_formatter` of the machine-learned potentials, and `LinearPath.vec`.
 - Every docstring is rewritten in the NumPy format for chemistry readers, with units, tensor shapes and links to the docs pages. [docs/development/docstrings.md](https://github.com/khegazy/popcornn/blob/main/docs/development/docstrings.md) gives the writing rules.
 - The documentation pages are checked against the code and rewritten for chemistry readers, after four rounds of review by readers in that role. New pages: a [glossary](https://github.com/khegazy/popcornn/blob/main/docs/glossary.md) and [Input structures](https://github.com/khegazy/popcornn/blob/main/docs/structures.md) (accepted inputs, intermediate images, periodic cells, fixed atoms, charge and spin, outputs). Corrections include: the convergence recipe is the paper's (`pvre`, `rtol: 1.0`, `threshold: 0.1`), which the example configurations use, and the `pvre_pseudo_huber` threshold rule is marked unvalidated; the force target is a norm over all coordinates, not the largest force on one atom; the converged path is not a minimum-energy path; wrong integrator defaults, the unregistered `chgnet`, the broken `constant` and `escaip`, the neighbor caps of the MACE and Orb wrappers, and each potential's handling of periodic cells are documented as the code behaves.
+- **Breaking:** `PathOptimizer.optimization_step()` no longer takes a `path` argument; it steps the path the optimizer was built with. Before, a different path passed there got the gradient and the TS search while the optimizer stepped the parameters of its own path.
+- The TS search (`BasePath.ts_search`) evaluates its points (both ends and every energy peak) in calls of at most `max_batch` points, a new optional argument. popcornn passes the batch size padaquad found to fit for the stage's integrals, so the TS search no longer evaluates all its points in one call.
+- Importing popcornn sets `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` only if the variable is not already set, so a value the user set is kept.
+- Type hints: `Popcornn(images=...)` accepts a file name, a list, an array or a tensor; `optimize_path(*optimization_params)` takes one `dict` per stage; `radius_graph` returns a `dict` of tensors.
+- Missing or wrong settings raise a `ValueError` that names the setting, instead of an unrelated error or none:
+  - `Popcornn` without `path_params` (was `TypeError`), and a stage without `potential_params` (was `TypeError`).
+  - A stage without `integrator_params.path_integrand_names`, at the first `integrate_path` call (was `AttributeError: 'int' object has no attribute 'shape'`).
+  - `integrate_path` with a path on another device or in another dtype than the integrator's (was PyTorch's `RuntimeError`; with `device=None` padaquad picks a GPU when one is present), or with bounds outside `0 <= t_init < t_final <= 1` (was accepted).
+  - `norm` other than the string `'2'` or `'max'`, now when the integrator is built (was at the first integral).
+  - `threshold` that is not None or a finite number > 0, and `patience` that is not an integer >= 1 (both were accepted).
+  - A `PathIntegrator` `rtol`, `atol`, `loss_rtol` or `loss_atol` that is not a finite number >= 0, such as the string `"1e-2"` (padaquad accepted a string or a bool). The TS region loss's own check of its `rtol` and `atol` now comes from this one, so its message no longer starts with `ts_region_loss.`.
+  - An optimizer name that is not an optimizer class of `torch.optim` (was `KeyError`), and an `mlp` `activation` that is not an elementwise activation of `torch.nn` (was `KeyError`, or a later `TypeError` for names such as `linear`).
+  - Fewer than two images (was an `assert`, which `python -O` removes), and images of an unsupported type (the message named the dtype, not the type).
+- The integral at the end of a stage with `track_ts` on no longer computes the loss, which nothing read, unless `track_loss` is on. It was also the source of padaquad's "The integral did not converge" warning at the end of a stage.
 
 ### Removed
 
+- **Breaking:** `import_yaml`, which `import_run_config` only wrapped. `import_run_config` now loads the YAML file itself.
+- **Breaking:** the `softmax` path (`SoftMaxPath`). It was the same network as `mlp` with `activation: softmax` and `depth: 2`; use that, with `kappa` equal to the old `sharpening` squared.
+- **Breaking:** the `E_mean` integrand, which gave the same values as `E`.
+- **Breaking:** `MinimaUpdate`, which nothing in popcornn used.
+- The `find_ts` argument of `BasePath`, which nothing read; `track_ts` sets whether the TS search runs.
+- The evaluation counters of the paths and potentials, which nothing read, and `MLPpath`'s list of layers, which repeated `MLPpath.mlp`.
 - `popcornn/tools/tests.py` (#92), whose helpers used the API before 0.2.0, and the old scheduler and time-weighted-loss tests in `tests_ongoing`. `tests/test_schedulers.py` remakes them for the current code, with new stored trajectory benchmarks in `tests/benchmarks`.
 
 ### Fixed
 
-- `import_yaml` (and `import_run_config`) read `1e-5`-style numbers, which have no decimal point, as strings, as PyYAML does (YAML 1.1); a setting such as `lr: 1e-3` or `eta_min: 1e-5` reached its class as a string. They are now floats, as in YAML 1.2.
+- `import_run_config` read `1e-5`-style numbers, which have no decimal point, as strings, as PyYAML does (YAML 1.1); a setting such as `lr: 1e-3` or `eta_min: 1e-5` reached its class as a string. They are now floats, as in YAML 1.2.
 - An integrand that requires `positions` received `None`; it now receives the path's positions.
 - `resolve_variables`, given cached values at other times than the ones asked for, returned those stale values; it now evaluates the path at the new times. No popcornn caller passes such a cache.
+- A stage closes its metrics file (`log_path`) even when a step raises an error.
 
 ## [0.6.0] - 2026-11-30
 

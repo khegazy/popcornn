@@ -143,9 +143,9 @@ def test_no_ts_skips_the_loss(caplog, integrate_gradient):
     optimizer_on = ts_optimizer(path, integrator_on, ts_time_loss={"names": ["F_mag"]})
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         for _ in range(3):
-            optimizer_off.optimization_step(path, update_path=False)
+            optimizer_off.optimization_step(update_path=False)
             grad_off = flat_grad(path)
-            losses = optimizer_on.optimization_step(path, update_path=False)
+            losses = optimizer_on.optimization_step(update_path=False)
             assert path.ts_time is None
             assert torch.equal(flat_grad(path), grad_off)
             assert losses.ts_time_loss is None
@@ -155,7 +155,7 @@ def test_no_ts_skips_the_loss(caplog, integrate_gradient):
         next_stage = ts_optimizer(
             path, integrator_on, ts_time_loss={"names": ["F_mag"]}
         )
-        next_stage.optimization_step(path, update_path=False)
+        next_stage.optimization_step(update_path=False)
         assert next_stage.ts_loss_skips == 1
 
     warnings = [r for r in caplog.records if TS_LOSS_SKIP_WARNING in r.getMessage()]
@@ -180,7 +180,7 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
             patience=1,
             **ts_loss,
         )
-        optimizer.optimization_step(path, update_path=False)
+        optimizer.optimization_step(update_path=False)
         return optimizer.converged
 
     # The path gradient alone, and the TS gradients of F_mag and E at weight 1.
@@ -298,7 +298,7 @@ def test_ts_loss_refuses_a_stale_ts(mb_path_cpu):
     integrator = ts_integrator(mb_path_cpu.device, True, track_ts=False)
     optimizer = ts_optimizer(mb_path_cpu, integrator, ts_time_loss={"names": ["F_mag"]})
     with pytest.raises(ValueError, match="build it with track_ts=True"):
-        optimizer.optimization_step(mb_path_cpu, update_path=False)
+        optimizer.optimization_step(update_path=False)
 
 
 # ---------------------------------------------------------------------------
@@ -319,9 +319,9 @@ def _record_constructions(monkeypatch, events: list) -> None:
         monkeypatch.setattr(popcornn.popcornn, name, build)
     search = BasePath.ts_search
 
-    def counted_search(self, samples):
+    def counted_search(self, samples, **kwargs):
         events.append("ts_search")
-        return search(self, samples)
+        return search(self, samples, **kwargs)
 
     monkeypatch.setattr(BasePath, "ts_search", counted_search)
 

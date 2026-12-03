@@ -100,7 +100,6 @@ class BasePath(torch.nn.Module):
         images: Images,
         device: torch.device,
         dtype: torch.dtype,
-        find_ts: bool = True,
     ) -> None:
         """Store the endpoints and the system's metadata.
 
@@ -118,14 +117,8 @@ class BasePath(torch.nn.Module):
         dtype : torch.dtype
             Floating-point precision of the path (``torch.float32`` or
             ``torch.float64``).
-        find_ts : bool, default True
-            Stored as ``self.find_ts`` but not read anywhere in popcornn.
-            Whether the TS search runs is set by ``track_ts`` (see
-            [`Popcornn`][popcornn.popcornn.Popcornn]).
         """
         super().__init__()
-        self._neval = 0
-        self.find_ts = find_ts
         self.potential = None
         self.initial_position = images.positions[0]
         self.final_position = images.positions[-1]
@@ -345,8 +338,6 @@ class BasePath(torch.nn.Module):
         """
         time = self._reshape_in(time)
 
-        self._neval += time.numel()
-
         positions = self.get_positions(time)
         if self.transform is not None:
             positions = self.transform(positions)
@@ -428,6 +419,7 @@ class BasePath(torch.nn.Module):
     def ts_search(
         self,
         samples: SamplesCache,
+        max_batch: int | None = None,
     ) -> None:
         r"""Locate the transition state (TS): the highest energy peak strictly between the endpoints, if it is higher than both.
 
@@ -457,8 +449,9 @@ class BasePath(torch.nn.Module):
            ``+``) are minima and never a TS.
         2. The rate-limiting point is the highest one. On a path with several
            peaks the sampled energies can rank them wrongly, so the path is
-           evaluated again at every peak (one batched evaluation, which also
-           evaluates ``t = 0`` and ``t = 1``) and the highest peak is kept.
+           evaluated again at every peak and at ``t = 0`` and ``t = 1``, in
+           calls of at most ``max_batch`` points, and the highest peak is
+           kept.
         3. The sign of $dE/dt$ at the reactant and product is not trusted:
            they are minima, where $dE/dt$ is zero up to rounding. Samples at
            exactly ``t = 0`` or ``t = 1`` (the Clenshaw-Curtis and
@@ -479,6 +472,11 @@ class BasePath(torch.nn.Module):
             point, sorted by ``t``, from
             [`PathIntegrator.integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]
             with ``track_ts=True``.
+        max_batch : int, optional
+            The most points evaluated in one call of the path and potential.
+            popcornn passes the batch size padaquad found to fit in memory for
+            the integrator (``IntegrationState.max_batch``). If None, all
+            points are evaluated in one call.
 
         Raises
         ------
@@ -510,7 +508,8 @@ class BasePath(torch.nn.Module):
         None.
 
         The extra evaluation has ``2 + n_peaks`` points: usually 3, but 20 or
-        more on a path with many wiggles, and it must fit in GPU memory.
+        more on a path with many wiggles. It is split into calls of at most
+        ``max_batch`` points.
         """
         time = samples.time
         dEdt = samples.dEdt
@@ -540,8 +539,9 @@ class BasePath(torch.nn.Module):
         n_peaks = int(candidate_times.numel())
 
         if n_peaks > 0:
-            # One batched fresh forward at t=0, t=1 and every peak. Rows 0 and
-            # 1 are the reactant and product energies, not candidates.
+            # A fresh forward at t=0, t=1 and every peak, in calls of at most
+            # max_batch points. Rows 0 and 1 are the reactant and product
+            # energies, not candidates.
             times = torch.cat(
                 [
                     self.t_init.reshape(1),
@@ -550,14 +550,18 @@ class BasePath(torch.nn.Module):
                 ],
                 dim=0,
             )
-            cand_out = self.forward(
-                times,
-                return_velocities=False,
-                return_energies=True,
-                return_forces=True,
-            )
-            energies = cand_out.energies.detach().cpu()
-            forces = cand_out.forces.detach().cpu()
+            energies, forces = [], []
+            for batch in times.split(max_batch or len(times)):
+                batch_out = self.forward(
+                    batch,
+                    return_velocities=False,
+                    return_energies=True,
+                    return_forces=True,
+                )
+                energies.append(batch_out.energies.detach().cpu())
+                forces.append(batch_out.forces.detach().cpu())
+            energies = torch.cat(energies)
+            forces = torch.cat(forces)
             if energies.shape[-1] != 1:
                 raise ValueError(
                     "ts_search needs one energy column; the potential returned "

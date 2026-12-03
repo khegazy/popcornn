@@ -149,7 +149,7 @@ Details:
   Python, but not from a YAML file. To use such a schedule from YAML,
   write it as a [custom scheduler](#custom-schedulers) and refer to it by
   name.
-- **Numbers in YAML.** popcornn's YAML loader (`import_yaml`, used by
+- **Numbers in YAML.** popcornn's YAML loader (`import_run_config`, used by
   `examples/run.py`) reads `1e-5` as a number. Plain PyYAML
   (`yaml.safe_load`) reads it as the string `"1e-5"`, which torch then
   rejects or misuses; write `1.0e-5` if you load configs that way.
@@ -725,9 +725,10 @@ when `track_loss` is off.
 At the end of each stage with `track_ts` on, after the last iteration,
 popcornn integrates the path once more and runs one more TS search, so
 that the stage-end line and `get_ts()` describe the final path. That
-integral also computes the loss, whatever `track_loss` says, but the value
-is not used: it appears neither in the stage-end line nor in the metrics
-file. The stage-end line reports
+integral uses the stage's `rtol` and `atol`, unless the stage sets
+`ts_search_rtol` or `ts_search_atol` (see
+[`optimization_params`](configuration.md#optimization_params)). The
+stage-end line reports
 the barrier (eV) and the Euclidean norm of the force at the TS (eV/Å):
 
 ```

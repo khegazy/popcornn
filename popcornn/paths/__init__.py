@@ -13,7 +13,6 @@ from .linear import LinearPath
 from .mlp import MLPpath
 from .planted_softmax import PlantedSoftmaxPath
 from .soft_one_hot import SoftOneHotPath
-from .softmax import SoftMaxPath
 
 # The names accepted by get_path. To use your own path class, add it here
 # (see the "Adding your own path representation" section of the paths page).
@@ -22,7 +21,6 @@ path_dict = {
     "linear": LinearPath,
     "soft_one_hot": SoftOneHotPath,
     "planted_softmax": PlantedSoftmaxPath,
-    "softmax": SoftMaxPath,
 }
 
 logger = logging.getLogger(__name__)
@@ -37,8 +35,8 @@ def get_path(name, **config):
         The representation's name, case-insensitive: one of the keys of
         ``path_dict``. ``"mlp"`` is popcornn's standard neural-network path;
         ``"linear"`` is the straight line, which has nothing to
-        optimize; ``"softmax"``, ``"planted_softmax"`` and ``"soft_one_hot"``
-        are experimental variants of the neural-network path. See
+        optimize; ``"planted_softmax"`` and ``"soft_one_hot"`` are
+        experimental variants of the neural-network path. See
         [available representations][available-representations].
     **config
         Passed to the path's constructor. Every path needs ``images`` (an

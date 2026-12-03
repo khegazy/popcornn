@@ -300,7 +300,7 @@ def step_without_update(
     Returns the step's losses and the flat ``param.grad`` it left.
     """
     losses = ts_optimizer(path, integrator, **optimizer_kwargs).optimization_step(
-        path, update_path=False
+        update_path=False
     )
     return losses, flat_grad(path)
 

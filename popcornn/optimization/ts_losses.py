@@ -348,14 +348,6 @@ class TSRegionLoss(_TSLoss):
                 f"The {window['name']!r} TS region window needs {parameter} "
                 f"to be {values}; got {value!r}."
             )
-        # Checked here as well as in padaquad, which accepts a bool or a string.
-        for key, tol in (("rtol", rtol), ("atol", atol)):
-            if isinstance(tol, bool) or not (
-                isinstance(tol, int | float) and math.isfinite(tol) and tol >= 0
-            ):
-                raise ValueError(
-                    f"ts_region_loss.{key} must be a finite number >= 0; got {tol!r}."
-                )
         self.window = window
         # The region integrator: the stage integrator's settings, with no
         # integrand names, since its terms are this loss's own (set below).

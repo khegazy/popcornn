@@ -99,7 +99,6 @@ class SoftOneHotPath(BasePath):
         self.out = nn.Linear(self.n, D, dtype=self.dtype, bias=True)
 
         self.to(self.device)
-        self._neval = 0
 
         self.base = base if base is not None else LinearPath(**kwargs)
 

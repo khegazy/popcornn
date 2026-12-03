@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import numbers
 from dataclasses import dataclass
 
 import torch
@@ -233,14 +235,13 @@ class PathOptimizer:
             integrate and advance the schedules but no longer step the
             path, so a loop of your own should stop once ``converged`` is
             True (``Popcornn`` ends the stage). The TS losses never enter
-            this check. None turns the check off. Not checked for being
-            positive. See [Convergence][convergence].
+            this check. None turns the check off. See
+            [Convergence][convergence].
         patience : int, default 1
             The number of consecutive steps the norm must stay below
             ``threshold``. Above 1, a stage is much less likely to stop at
             the default ``rtol`` of 1.0, whose readings are noisy; see
-            [How to pick `patience`][how-to-pick-patience]. Not checked: 0
-            or a negative value acts as 1.
+            [How to pick `patience`][how-to-pick-patience].
         start_threshold_after : int, optional
             The step (counting from 0) from which the ``threshold`` check
             runs; earlier steps never count toward convergence. None starts
@@ -277,14 +278,15 @@ class PathOptimizer:
             ``torch.optim`` class does not take.
         ValueError
             If a TS loss is set while ``track_ts`` is False, or its class
-            rejects its settings; if ``start_threshold_after`` is not an
-            integer >= 0; if ``threshold`` is set, ``start_threshold_after``
+            rejects its settings; if ``threshold`` is not None or a finite
+            number > 0; if ``patience`` is not an integer >= 1; if
+            ``start_threshold_after`` is not an integer >= 0; if ``threshold`` is set, ``start_threshold_after``
             is None and a scheduled value has no finish step; if
-            ``optimizer`` is None; or if a scheduler's settings are rejected
-            (see [`build_scheduler`][popcornn.tools.scheduler.build_scheduler],
+            ``optimizer`` is None; if ``optimizer["name"]`` is not an
+            optimizer of ``torch.optim``; or if a scheduler's settings are
+            rejected (see
+            [`build_scheduler`][popcornn.tools.scheduler.build_scheduler],
             which also raises ``TypeError``).
-        KeyError
-            If ``optimizer["name"]`` is not a class of ``torch.optim``.
         """
         super().__init__()
 
@@ -352,6 +354,21 @@ class PathOptimizer:
             )
 
         #####  When the convergence check starts  #####
+        if threshold is not None and (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, numbers.Real)
+            or not math.isfinite(threshold)
+            or threshold <= 0
+        ):
+            raise ValueError(
+                f"threshold must be None or a finite number > 0; got {threshold!r}."
+            )
+        if (
+            isinstance(patience, bool)
+            or not isinstance(patience, numbers.Integral)
+            or patience < 1
+        ):
+            raise ValueError(f"patience must be an integer >= 1; got {patience!r}.")
         if start_threshold_after is not None and (
             isinstance(start_threshold_after, bool)
             or not isinstance(start_threshold_after, int)
@@ -408,17 +425,23 @@ class PathOptimizer:
 
         Raises
         ------
-        KeyError
-            If ``name`` is not a name in ``torch.optim``.
+        ValueError
+            If ``name`` is not an optimizer class of ``torch.optim``.
         """
         optimizer_dict = {
-            key.lower(): key for key in dir(optim) if not key.startswith("_")
+            key.lower(): cls
+            for key, cls in vars(optim).items()
+            if isinstance(cls, type)
+            and issubclass(cls, optim.Optimizer)
+            and cls is not optim.Optimizer
         }
-        name = optimizer_dict[name.lower()]
-        optimizer_class = getattr(optim, name)
-        self.optimizer = optimizer_class(self.path.parameters(), **config)
+        if name.lower() not in optimizer_dict:
+            raise ValueError(
+                f"Unknown optimizer {name!r}; choose one of {sorted(optimizer_dict)}."
+            )
+        self.optimizer = optimizer_dict[name.lower()](self.path.parameters(), **config)
 
-    def optimization_step(self, path, t_init=0.0, t_final=1.0, update_path=True):
+    def optimization_step(self, t_init=0.0, t_final=1.0, update_path=True):
         r"""Run one optimizer step and return its losses.
 
         1. Clear the gradients, then integrate the path with the
@@ -446,12 +469,6 @@ class PathOptimizer:
 
         Parameters
         ----------
-        path : BasePath
-            The path (a [`BasePath`][popcornn.paths.base_path.BasePath]),
-            the same one the optimizer was built with. This is
-            not checked: with another path, the gradient and the TS search
-            go to the path passed here, but the optimizer steps the
-            parameters of the path it was built with.
         t_init, t_final : float, default 0.0 and 1.0
             The bounds of the path integral in the path parameter ``t``.
         update_path : bool, default True
@@ -470,18 +487,17 @@ class PathOptimizer:
         ValueError
             If a TS loss is in use but the integrator returned no samples
             (it was built with ``track_ts=False``), or if
-            ``path.ts_search``, a TS loss or ``integrate_path`` raises it.
-        RuntimeError, AttributeError
-            As raised by
-            [`integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path],
-            for example when the path is not on the integrator's device.
+            ``path.ts_search``, a TS loss or
+            [`integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]
+            raises it, for example when the path is not on the integrator's
+            device.
         """
         self.optimizer.zero_grad()
 
         # 1. The path integral. integrate_path writes its gradient into the
         # parameters' .grad itself, so there is no .backward() call here.
         integral_output = self.integrator.integrate_path(
-            path,
+            self.path,
             t_init=t_init,
             t_final=t_final,
         )
@@ -490,10 +506,11 @@ class PathOptimizer:
         # 2. The TS search. It reads the (t, E, dE/dt) samples the integrator
         # recorded at its quadrature points, brackets the peaks of E between
         # the endpoints, interpolates t linearly at each, and evaluates the
-        # path once at all peaks and both endpoints to keep the highest peak
-        # that is above both endpoints (or no TS).
+        # path at all peaks and both endpoints, in batches no larger than the
+        # integrator's padaquad batch size, to keep the highest peak that is
+        # above both endpoints (or no TS).
         if self.track_ts and samples is not None:
-            path.ts_search(samples)
+            self.path.ts_search(samples, max_batch=self.integrator._state.max_batch)
 
         # 3. The TS losses (Eqs. B47 and B48 of arXiv:2611.22272). Both read
         # the TS of the search above, which is held fixed: no gradient flows
@@ -510,7 +527,7 @@ class PathOptimizer:
                     "The TS losses need this step's ts_search, but the integrator "
                     "returned no samples: build it with track_ts=True."
                 )
-            if path.ts_time is None:
+            if self.path.ts_time is None:
                 self.ts_loss_skips += 1
                 if self.ts_loss_skips == 1:
                     logger.warning(
@@ -522,11 +539,11 @@ class PathOptimizer:
             else:
                 if use_ts_time_loss:
                     ts_time_loss_result = self.ts_time_loss.add_gradient(
-                        path, self.integrator, samples
+                        self.path, self.integrator, samples
                     )
                 if use_ts_region_loss:
                     ts_region_loss_result = self.ts_region_loss.add_gradient(
-                        path, self.integrator, samples
+                        self.path, self.integrator, samples
                     )
 
         path_loss = integral_output.loss

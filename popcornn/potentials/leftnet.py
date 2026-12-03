@@ -58,7 +58,6 @@ class LeftNetPotential(BasePotential):
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)
         self.use_autograd = use_autograd
-        self._n_eval = 0
         # Keep the one-hot columns of H, C, N, O and atomic number 0, in this
         # order; every other element maps to a row of zeros.
         self.one_hots = one_hot(self.atomic_numbers, num_classes=118)[
@@ -83,7 +82,6 @@ class LeftNetPotential(BasePotential):
             pred = self.model.forward_autograd(data)
         else:
             pred = self.model.forward(data)
-        self._n_eval += 1
         energies = pred[0]
         forces = pred[1]
         energies = energies.view(*positions.shape[:-1], 1)

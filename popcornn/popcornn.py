@@ -7,20 +7,21 @@ import os
 # The integrator calls the potential on batches whose size changes from call
 # to call, which fragments the GPU memory of PyTorch's default allocator.
 # Expandable segments avoid that, and must be set before CUDA allocates
-# memory (see docs/memory-and-oom.md, section 1). This overrides any value
-# the user set.
+# memory (see docs/memory-and-oom.md, section 1). A value the user set
+# before importing popcornn is kept.
 # TODO: move this assignment to the top of the integrator module, which also
 # runs at import time. It must not move into PathIntegrator itself: an
 # integrator is built per stage, after the path and the potential have
 # already allocated CUDA memory, which is too late.
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import contextlib
 import json
 import logging
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from ase import Atoms
@@ -29,6 +30,9 @@ from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.paths import get_path
 from popcornn.potentials import get_potential
 from popcornn.tools import PathIntegrator, output_to_atoms, process_images
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -287,7 +291,7 @@ class Popcornn:
 
     def __init__(
         self,
-        images: list[Atoms],
+        images: str | list | np.ndarray | torch.Tensor,
         unwrap_positions: bool = True,
         path_params: dict[str, Any] | None = None,
         track_loss: bool = False,
@@ -381,16 +385,18 @@ class Popcornn:
         ------
         ValueError
             If ``dtype`` is neither ``"float32"`` nor ``"float64"``, if
-            ``images`` names a file of another type, if the images differ in
-            their atoms, periodic boundary conditions, cell, constraints,
-            tags, charge or spin, if a constraint other than ``FixAtoms`` is
-            set, or if the fit through intermediate images gives a loss that
-            is NaN or infinite.
-        TypeError
-            If ``path_params`` has no ``name``.
-        AssertionError
-            If fewer than two images are given.
+            ``path_params`` is not a dict with a ``name``, if fewer than two
+            images are given, if ``images`` names a file of another type, if
+            the images differ in their atoms, periodic boundary conditions,
+            cell, constraints, tags, charge or spin, if a constraint other
+            than ``FixAtoms`` is set, or if the fit through intermediate
+            images gives a loss that is NaN or infinite.
         """
+        if not isinstance(path_params, Mapping) or "name" not in path_params:
+            raise ValueError(
+                "path_params must be a dict with the path's 'name', for example "
+                f"{{'name': 'mlp'}}; got {path_params!r}."
+            )
         # Set device
         if device is None:
             device = (
@@ -437,7 +443,7 @@ class Popcornn:
             # Get path prediction method
             self.path = get_path(
                 images=self.images,
-                **(path_params or {}),
+                **path_params,
                 device=self.device,
                 dtype=self.dtype,
             )
@@ -518,7 +524,7 @@ class Popcornn:
 
     def optimize_path(
         self,
-        *optimization_params: list[dict],
+        *optimization_params: dict,
     ):
         """Run one or more optimization stages on the path, in order.
 
@@ -557,6 +563,14 @@ class Popcornn:
                 Whether this stage runs the TS search (at every iteration
                 and at the end of the stage) and may use a TS loss. If
                 absent, the constructor's ``track_ts`` applies.
+            ``ts_search_rtol``, ``ts_search_atol`` : float, optional
+                The relative and absolute tolerances of the integral whose
+                points the TS search at the end of the stage reads (see
+                [`PathIntegrator`][popcornn.tools.integrator.PathIntegrator]'s
+                ``rtol`` and ``atol``). The TS search at each iteration reads
+                the points of that iteration's gradient integral, so these
+                do not change it. If absent, the stage integrator's ``rtol``
+                and ``atol`` apply.
 
         Returns
         -------
@@ -570,14 +584,13 @@ class Popcornn:
         Raises
         ------
         TypeError
-            If a stage dict has an unknown key, lacks the potential's
-            ``name``, or has a ``track_ts`` that is not a bool.
+            If a stage dict has an unknown key, or has a ``track_ts`` that is
+            not a bool.
         ValueError
             If a stage's settings are rejected (see the classes above), for
-            example a stage without ``optimizer_params.optimizer``.
-        AttributeError
-            ``'int' object has no attribute 'shape'``, at the stage's first
-            iteration, if its ``integrator_params`` has no
+            example a stage without ``optimizer_params.optimizer``, a stage
+            whose ``potential_params`` has no ``name``, or, at the stage's
+            first iteration, a stage whose ``integrator_params`` has no
             ``path_integrand_names``.
         """
         self.converged = []
@@ -689,6 +702,8 @@ class Popcornn:
         optimizer_params: dict[str, Any] | None = None,
         num_optimizer_iterations: int = 1000,
         track_ts: bool | None = None,
+        ts_search_rtol: float | None = None,
+        ts_search_atol: float | None = None,
         stage_idx: int = 0,
     ):
         """Run one optimization stage and return whether it converged.
@@ -699,12 +714,9 @@ class Popcornn:
         logging one table row and one metrics line per iteration. With
         ``track_ts`` on it then runs one more ``integrate_path`` and
         ``ts_search``, so that the stage-end line and ``get_ts`` use the
-        final path. That call has the integrator's ``track_loss`` switched
-        on, so it also integrates the loss, but nothing reads that value:
-        the stage-end line shows only the TS values, no metrics line is
-        written for it, and the method returns only the convergence flag.
-        The switch costs one loss integral per stage and could be removed.
-        A stage with
+        final path. That integral uses the stage's integrator, or, when
+        ``ts_search_rtol`` or ``ts_search_atol`` is set, a copy of it with
+        those tolerances. A stage with
         ``track_ts`` off instead clears the path's TS fields once the stage
         is built and before its first iteration, so that its rows, its
         stage-end line and ``get_ts`` never show the TS of an earlier stage.
@@ -724,6 +736,10 @@ class Popcornn:
             Whether this stage runs the TS search and may use a TS loss.
             None (the key absent from the stage dict) uses
             ``self.track_ts``.
+        ts_search_rtol, ts_search_atol : float or None, optional
+            The tolerances of the integral for the TS search at the end of
+            the stage. None uses the stage integrator's ``rtol`` or
+            ``atol``.
         stage_idx : int, default 0
             Index of this stage in ``optimize_path``, used in the log lines,
             the error messages and the metrics file name.
@@ -736,6 +752,8 @@ class Popcornn:
 
         Raises
         ------
+        ValueError
+            If ``potential_params`` is not a dict with a ``name``.
         TypeError
             If the stage's ``track_ts`` (or, without one, the constructor's)
             is not a bool.
@@ -750,9 +768,15 @@ class Popcornn:
             )
 
         # The stage's potential, attached to the path.
+        if not isinstance(potential_params, Mapping) or "name" not in potential_params:
+            raise ValueError(
+                f"Stage {stage_idx}: potential_params must be a dict with the "
+                "potential's 'name', for example {'name': 'muller_brown'}; got "
+                f"{potential_params!r}."
+            )
         potential = get_potential(
             images=self.images,
-            **(potential_params or {}),
+            **potential_params,
             device=self.device,
             dtype=self.dtype,
         )
@@ -766,6 +790,32 @@ class Popcornn:
             device=self.device,
             dtype=self.dtype,
         )
+
+        # The integrator of the TS search at the end of the stage: the stage's
+        # own, or, with ts_search_rtol or ts_search_atol set, a copy with those
+        # tolerances that shares the stage's integrand and envelope objects, so
+        # that their scheduled values at the end of the stage apply. The copy
+        # starts from initial_mesh (not from the stage's last mesh) and from the
+        # stage integrator's batch size. It is built here so that its settings
+        # are checked before the stage runs.
+        search_integrator = integrator
+        if track_ts and (ts_search_rtol is not None or ts_search_atol is not None):
+            search_integrator = PathIntegrator(
+                **{
+                    **(integrator_params or {}),
+                    "rtol": integrator.rtol
+                    if ts_search_rtol is None
+                    else ts_search_rtol,
+                    "atol": integrator.atol
+                    if ts_search_atol is None
+                    else ts_search_atol,
+                },
+                track_ts=True,
+                device=self.device,
+                dtype=self.dtype,
+            )
+            search_integrator.terms = integrator.terms
+            search_integrator.integration_envelope = integrator.integration_envelope
 
         # The optimizer, its schedules, the convergence check and the TS losses.
         optimizer = PathOptimizer(
@@ -815,62 +865,69 @@ class Popcornn:
             else None,
         )
 
-        # With num_optimizer_iterations=0 the loop never runs, but the stage-end
-        # line still reads optim_idx.
-        optim_idx = -1
+        # Close the metrics file even if a step raises.
+        try:
+            # With num_optimizer_iterations=0 the loop never runs, but the stage-end
+            # line still reads optim_idx.
+            optim_idx = -1
 
-        for optim_idx in range(num_optimizer_iterations):
-            # The learning rate and the scheduled values this step uses, read
-            # before the step advances them.
-            lr = optimizer.optimizer.param_groups[0]["lr"]
-            scheduled = {
-                name: value.value for name, value in optimizer.scheduled_values.items()
-            }
-            t_step = time.perf_counter()
-            losses = optimizer.optimization_step(self.path)
-            step_s = time.perf_counter() - t_step
+            for optim_idx in range(num_optimizer_iterations):
+                # The learning rate and the scheduled values this step uses, read
+                # before the step advances them.
+                lr = optimizer.optimizer.param_groups[0]["lr"]
+                scheduled = {
+                    name: value.value
+                    for name, value in optimizer.scheduled_values.items()
+                }
+                t_step = time.perf_counter()
+                losses = optimizer.optimization_step()
+                step_s = time.perf_counter() - t_step
 
-            # One dict for the progress-table row and the metrics file. The
-            # path's TS fields are those of this step's ts_search, or None
-            # (no TS, or track_ts off, whose stage cleared them at its start).
-            fields = {
-                "iter": optim_idx,
-                **losses.metrics(),
-                "ts_loss_skips": optimizer.ts_loss_skips,
-                "lr": lr,
-                **scheduled,
-                "step_s": step_s,
-                "wall_s": stage_log.wall_s(),
-                "converged": bool(optimizer.converged),
-                **self.path.ts_metrics(),
-            }
-            stage_log.row(fields)
-            stage_log.metrics(fields)
+                # One dict for the progress-table row and the metrics file. The
+                # path's TS fields are those of this step's ts_search, or None
+                # (no TS, or track_ts off, whose stage cleared them at its start).
+                fields = {
+                    "iter": optim_idx,
+                    **losses.metrics(),
+                    "ts_loss_skips": optimizer.ts_loss_skips,
+                    "lr": lr,
+                    **scheduled,
+                    "step_s": step_s,
+                    "wall_s": stage_log.wall_s(),
+                    "converged": bool(optimizer.converged),
+                    **self.path.ts_metrics(),
+                }
+                stage_log.row(fields)
+                stage_log.metrics(fields)
 
-            if optimizer.converged:
-                stage_log.converged(
-                    optim_idx,
-                    fields["grad_norm"],
-                    optimizer.threshold,
-                    optimizer.patience,
+                if optimizer.converged:
+                    stage_log.converged(
+                        optim_idx,
+                        fields["grad_norm"],
+                        optimizer.threshold,
+                        optimizer.patience,
+                    )
+                    break
+
+            # With track_ts on, integrate once more and search for the TS on the
+            # final path (the last iteration's step changed it, unless the stage
+            # converged), so that the stage-end line and get_ts describe it. This
+            # takes no optimizer step. With track_ts off, the TS fields stay as
+            # the start of the stage cleared them.
+            if track_ts:
+                integral_output = search_integrator.integrate_path(
+                    self.path,
+                    settings_from=None
+                    if search_integrator is integrator
+                    else integrator,
                 )
-                break
+                self.path.ts_search(
+                    integral_output.samples,
+                    max_batch=search_integrator._state.max_batch,
+                )
 
-        # With track_ts on, integrate once more and search for the TS on the
-        # final path (the last iteration's step changed it, unless the stage
-        # converged), so that the stage-end line and get_ts describe it. This
-        # takes no optimizer step. Switching track_loss on makes the call also
-        # integrate the loss, but nothing reads integral_output.loss: only
-        # .samples is used, and the stage-end line shows only the TS values.
-        # The switch therefore only costs one loss integral per stage. With
-        # track_ts off, the TS fields stay as the start of the stage cleared
-        # them.
-        if track_ts:
-            integrator.track_loss = True
-            integral_output = integrator.integrate_path(self.path)
-            self.path.ts_search(integral_output.samples)
-
-        stage_log.end(optim_idx, self.path.ts_metrics())
-        stage_log.close()
+            stage_log.end(optim_idx, self.path.ts_metrics())
+        finally:
+            stage_log.close()
 
         return bool(optimizer.converged)

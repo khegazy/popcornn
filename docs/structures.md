@@ -259,8 +259,8 @@ raises `ValueError`. The constraint must be the same in every image. ASE's
 extended XYZ format stores `FixAtoms` (as a `move_mask` column), so an
 `.xyz` file written by ASE carries it.
 
-The neural-network paths (`mlp` and the experimental `softmax`,
-`soft_one_hot` and `planted_softmax`) add no learned correction to the
+The neural-network paths (`mlp` and the experimental `soft_one_hot`
+and `planted_softmax`) add no learned correction to the
 coordinates of fixed atoms, so a fixed atom moves on the straight line
 between its reactant and product positions. If, as usual, it has the same
 position in both, it does not move at all. Three consequences:

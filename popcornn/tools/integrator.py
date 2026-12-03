@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import functools
+import math
+import numbers
 from dataclasses import dataclass
 
 import torch
@@ -145,8 +147,7 @@ class PathIntegrator:
             [Loss functions][loss-functions]) or names added with
             ``register_integrand``. Required in practice: an integrator
             built without them is accepted, but its ``integrate_path``
-            raises ``AttributeError`` (``'int' object has no attribute
-            'shape'``).
+            raises ``ValueError``.
         path_integrand_scales : float or list of float, optional
             The starting weight of each integrand; default all 1.
         path_integrand_kwargs : dict, optional
@@ -262,16 +263,14 @@ class PathIntegrator:
         device : torch.device or str, optional
             The device of the integration and its results. It must be the
             path's device (for example ``mep.device`` for a ``Popcornn``
-            object ``mep``), or ``integrate_path`` raises PyTorch's
-            ``RuntimeError`` "Expected all tensors to be on the same
-            device". None leaves the choice to padaquad, which then uses a
+            object ``mep``), or ``integrate_path`` raises ``ValueError``.
+            None leaves the choice to padaquad, which then uses a
             GPU when one is available, so on a machine with a GPU a path on
             the CPU needs ``device="cpu"``.
         dtype : torch.dtype, optional
             The floating-point type of the integration bounds, the mesh and
             hence the integral. It must be the path's dtype (for example
-            ``mep.dtype``), or ``integrate_path`` raises PyTorch's
-            ``RuntimeError`` "mat1 and mat2 must have the same dtype". None
+            ``mep.dtype``), or ``integrate_path`` raises ``ValueError``. None
             runs the integral in torch's default dtype (float32 unless
             changed), which suits a path in float32 only.
         initial_mesh : torch.Tensor or sequence, optional
@@ -303,13 +302,28 @@ class PathIntegrator:
             If the integrand names, scales, kwargs or schedulers, or the
             integration envelope, are rejected (see
             [`build_integrand_terms`][popcornn.tools.integrand.build_integrand_terms]),
-            or padaquad rejects a setting.
+            if ``norm`` is not the string ``"2"`` or ``"max"``, if
+            ``rtol``, ``atol``, ``loss_rtol`` or ``loss_atol`` is not a
+            finite number >= 0, or if padaquad rejects a setting.
         TypeError
             If an integrand does not take an argument given for it in
             ``path_integrand_kwargs`` (for example ``{"pvre": {"delta":
             1.0}}``), or ``integration_envelope`` lacks ``name`` or
             ``strength``.
         """
+        if norm not in ("2", "max"):
+            raise ValueError(f"norm must be the string '2' or 'max'; got {norm!r}.")
+        # Checked here because padaquad also accepts a bool or a numeric string.
+        for key, tol in (
+            ("rtol", rtol),
+            ("atol", atol),
+            ("loss_rtol", loss_rtol),
+            ("loss_atol", loss_atol),
+        ):
+            if isinstance(tol, bool) or not (
+                isinstance(tol, numbers.Real) and math.isfinite(tol) and tol >= 0
+            ):
+                raise ValueError(f"{key} must be a finite number >= 0; got {tol!r}.")
         self.method = method
         self.integrate_gradient = integrate_gradient
         self.atol = atol
@@ -434,9 +448,8 @@ class PathIntegrator:
             integrator's ``device`` and in its ``dtype``.
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0
             The bounds of the integral in the path parameter ``t``, with
-            ``t_init < t_final``. They should lie in [0, 1]; this is not
-            checked, and a bound outside it integrates the path beyond the
-            reactant or product. The previous call's mesh is cut to them, or
+            ``0 <= t_init < t_final <= 1`` (the path's ``t_init`` and
+            ``t_final``). The previous call's mesh is cut to them, or
             extended if a bound lies outside it.
         settings_from : PathIntegrator, optional
             Another integrator whose run-time settings this call adopts:
@@ -478,18 +491,35 @@ class PathIntegrator:
         Raises
         ------
         ValueError
-            If ``norm`` is not ``"2"`` or ``"max"`` (the string; the
-            integer 2 is rejected too), if ``t_init`` is not below
-            ``t_final``, if an integrand returns the wrong shape, or if
-            padaquad rejects the integral (for example a NaN or infinite
-            integrand with ``runtime_checks`` on).
-        RuntimeError
-            If the path is not on this integrator's ``device`` or not in its
-            ``dtype`` (PyTorch's message names the mismatch).
-        AttributeError
-            If the integrator was built without ``path_integrand_names``
-            (``'int' object has no attribute 'shape'``).
+            If the integrator has no integrands (it was built without
+            ``path_integrand_names``), if the path is not on this
+            integrator's ``device`` or not in its ``dtype``, if the bounds do
+            not satisfy ``0 <= t_init < t_final <= 1``, if an integrand
+            returns the wrong shape, or if padaquad rejects the integral (for
+            example a NaN or infinite integrand with ``runtime_checks`` on).
         """
+        if not self.terms:
+            raise ValueError(
+                "The integrator has no integrands: set path_integrand_names, "
+                "for example to 'pvre', in integrator_params."
+            )
+        # padaquad resolves device=None to a device with an index (cuda:0), as
+        # torch does for the path's tensors, so the two compare equal.
+        dtype = self.dtype if self.dtype is not None else torch.get_default_dtype()
+        if path.t_init.device != self._solver.device or path.t_init.dtype != dtype:
+            raise ValueError(
+                f"The path is on {path.t_init.device} in {path.t_init.dtype}, but "
+                f"the integrator runs on {self._solver.device} in {dtype}: build "
+                "PathIntegrator with device=path.device and dtype=path.dtype."
+            )
+        if not (
+            float(path.t_init) <= float(t_init) < float(t_final) <= float(path.t_final)
+        ):
+            raise ValueError(
+                f"The integration bounds must satisfy {float(path.t_init):g} <= "
+                f"t_init < t_final <= {float(path.t_final):g}; got "
+                f"t_init={float(t_init)}, t_final={float(t_final)}."
+            )
         # padaquad wants the bounds as 1-D tensors of shape [1], not 0-d. On the
         # first call their dtype sets the solver's working precision; later
         # calls follow the mesh passed, which has that dtype (see __init__).
@@ -753,17 +783,10 @@ class PathIntegrator:
         -------
         torch.Tensor
             The norm, a 0-d tensor.
-
-        Raises
-        ------
-        ValueError
-            If ``norm`` is neither ``"2"`` nor ``"max"``.
         """
         if self.norm == "2":
             return flat.norm()
-        if self.norm == "max":
-            return flat.abs().max()
-        raise ValueError(f"Unsupported norm {self.norm!r} (choose '2' or 'max').")
+        return flat.abs().max()
 
     def _samples_from_result(self, result):
         """Build a ``SamplesCache`` from padaquad's result at the accepted points.

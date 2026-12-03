@@ -61,7 +61,6 @@ class MacePotential(BasePotential):
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)
-        self._n_eval = 0
         # One-hot element encoding over the elements the model was trained on,
         # in the model's order.
         self.node_attrs = one_hot(self.atomic_numbers, num_classes=118)[
@@ -85,7 +84,6 @@ class MacePotential(BasePotential):
         data = self._data_formatter(positions)
         pred = self.model(data.to_dict(), compute_force=False)
         # pred = self.model(data.to_dict(), training=True)
-        self._n_eval += 1
         energies = pred["energy"].view(*positions.shape[:-1], 1)
         # forces = pred['forces'].view(*positions.shape)
         forces = self.calculate_conservative_forces(energies, positions)
