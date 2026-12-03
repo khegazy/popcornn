@@ -470,3 +470,97 @@ def test_failing_native_route_falls_back_to_finite_differences(monkeypatch, capl
         )
     assert isinstance(potential, CalculatorPotential)
     assert "differs from the calculator" in caplog.text
+
+
+def _check_native_route(calc, images_path, potential_class, dtype, tol, weights):
+    """Check a native route against its calculator: values, Hessian-vector product, weights left alone.
+
+    ``tol`` bounds the energy and force differences; the Hessian-vector product
+    of the first configuration is compared with a central finite difference of
+    the calculator's forces (step 1e-3 Å), to relative 1e-2. A ``.backward()``
+    through the potential, as with ``integrate_gradient=False``, must leave
+    the model's ``weights`` without gradients and with their ``requires_grad``.
+    """
+    frames = read(images_path, index=":")
+    for atoms in frames:
+        atoms.info.update(charge=0, spin=1)
+    images = process_images(frames, device=CPU, dtype=dtype)
+    potential = get_potential(calculator=calc, images=images, device=CPU, dtype=dtype)
+    assert type(potential) is potential_class
+    assert potential.calculator is calc
+
+    x = images.positions.clone().requires_grad_()
+    output = potential(x)
+    weights = torch.randn_like(x)
+    (grad,) = torch.autograd.grad(
+        (output.forces * weights).sum(-1),
+        x,
+        grad_outputs=torch.eye(len(x), dtype=dtype),
+        is_grads_batched=True,
+    )
+    reference = frames[0].copy()
+    reference.calc = calc
+    for i in range(len(x)):
+        reference.positions = x[i].detach().double().numpy().reshape(-1, 3)
+        assert output.energies[i].item() == pytest.approx(
+            reference.get_potential_energy(), abs=tol
+        )
+        np.testing.assert_allclose(
+            output.forces[i].detach().double().numpy(),
+            reference.get_forces().reshape(-1),
+            atol=tol,
+        )
+    vector = weights[0].detach().double().numpy()
+    step = 1e-3 * vector / np.linalg.norm(vector)
+    x0 = x[0].detach().double().numpy()
+    forces = []
+    for sign in (1, -1):
+        reference.positions = (x0 + sign * step).reshape(-1, 3)
+        forces.append(reference.get_forces().reshape(-1))
+    finite_difference = (forces[0] - forces[1]) / 2e-3 * np.linalg.norm(vector)
+    hvp = grad[0, 0].double().numpy()
+    assert np.linalg.norm(hvp - finite_difference) < 1e-2 * np.linalg.norm(
+        finite_difference
+    )
+
+    requires_grad = [weight.requires_grad for weight in weights]
+    output = potential(images.positions.clone().requires_grad_())
+    (output.energies.sum() + output.forces.square().sum()).backward()
+    assert all(weight.grad is None for weight in weights)
+    assert [weight.requires_grad for weight in weights] == requires_grad
+    return frames
+
+
+@pytest.mark.slow
+def test_uma_calculator_runs_natively():
+    """A FAIRChemCalculator runs its UMA model natively, with fairchem's default (compiled, merged) settings."""
+    fairchem = pytest.importorskip("fairchem.core")
+    from popcornn.potentials.uma import UMAPotential  # noqa: PLC0415
+
+    try:
+        predictor = fairchem.pretrained_mlip.get_predict_unit("uma-s-1p1", device="cpu")
+    except Exception as error:  # no Hugging Face access to the UMA weights
+        pytest.skip(f"UMA weights are not available: {error}")
+    calc = fairchem.FAIRChemCalculator(predictor, task_name="omol")
+    # fairchem builds (merges and compiles) the model at the first call, so the
+    # model's flags are compared from after one call on.
+    warm_up = read(str(IMAGES_DIR / "T1x.xyz"))
+    warm_up.info.update(charge=0, spin=1)
+    warm_up.calc = calc
+    warm_up.get_potential_energy()
+    model = calc.predictor.model
+    flags = {name: module.training for name, module in model.named_modules()}
+    # A stage is not run: on a CPU one UMA iteration takes minutes. The TS
+    # attachment is the same for every calculator (see the tests above).
+    # fairchem-core before about 2.2x leaves the weights trainable, and popcornn
+    # leaves them as they are (see UMAPotential.forward); only frozen weights
+    # are checked.
+    _check_native_route(
+        calc,
+        str(IMAGES_DIR / "T1x.xyz"),
+        UMAPotential,
+        torch.float32,
+        1e-3,
+        [weight for weight in model.parameters() if not weight.requires_grad],
+    )
+    assert flags == {name: module.training for name, module in model.named_modules()}
