@@ -16,7 +16,7 @@ by whole cell vectors; see
 
 You choose a representation with `path_params` in `initialization_params`
 (the `path_params` argument of `Popcornn`). Its `name` is required: there is
-no default, and leaving it out raises `TypeError`. The other keys are the
+no default, and leaving it out raises `ValueError`. The other keys are the
 representation's own settings.
 
 ```yaml
@@ -96,7 +96,7 @@ weights (set by the `seed`) give the path a random bend.
 | --- | --- | --- |
 | `width` | `128` | Number of units in each hidden layer. Calibrated, together with the defaults of `depth`, `activation` and `kappa`, so that $\sigma_{\min} \approx 1$ at the middle of the path; see [below](#sigma_min-calibration-why-width128). |
 | `depth` | `2` | Number of linear layers. `depth: 2` is one hidden layer: `Linear(1, width)`, the activation, `Linear(width, D)`. |
-| `activation` | `"gelu"` | The nonlinear function between the layers: the name of any class in `torch.nn` that can be built without arguments (`gelu`, `tanh`, `silu`, ...), case-insensitive. `"softmax"` is a special case, described with `kappa`. |
+| `activation` | `"gelu"` | The nonlinear function between the layers: the name of an elementwise activation in `torch.nn` (`gelu`, `tanh`, `silu`, `elu`, ...), case-insensitive; another name raises `ValueError`, which lists the names. `"softmax"` is a special case, described with `kappa`. |
 | `kappa` | `1.0` | Sharpness of the activation. A value other than 1 narrows the range of inputs over which the activation bends, by a factor `1/kappa`, so the path can form sharper features. With `activation: softmax` (which needs `depth: 2`), the hidden layer becomes $\mathrm{softmax}(-\kappa z^2)$ over the units, a set of bumps along the path. |
 
 The convergence `threshold` of the recipe assumes all four defaults.
@@ -108,18 +108,16 @@ unstable (this is the developers' experience, not a published result).
 
 ### Experimental representations
 
-These three share the form of `mlp`: the straight line plus
+These two share the form of `mlp`: the straight line plus
 $(1 - t)\,t$ times a learned correction, with fixed atoms following the
-straight line. They differ in the hidden layer, which in all three is a
+straight line. They differ in the hidden layer, which in both is a
 set of *bumps*: hidden units that are each active mainly on their own
 stretch of the path and whose values sum to 1 at every `t`. Their
 docstrings say to use `mlp` unless you are comparing representations, and
-the convergence recipe is calibrated for `mlp` only.
+the convergence recipe is calibrated for `mlp` only. `mlp` with
+`activation: softmax` and `depth: 2` also has a hidden layer of bumps (see
+`kappa` above).
 
-- **`softmax`** is the same network as
-  `mlp` with `activation: softmax`, `depth: 2` and
-  `kappa` = `sharpening`². Keys: `width` (default 128, the number of
-  bumps) and `sharpening` (default 1; larger values give narrower bumps).
 - **`soft_one_hot`** uses Gaussian bumps in $z = 2t - 1$ with trainable
   centers $c_i$ and a shared trainable width, normalized to sum to 1. The
   centers start evenly spaced from $-1$ to $1$. Keys: `n` (default 128, the

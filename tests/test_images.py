@@ -1181,9 +1181,15 @@ def test_charge_spin(device):
     assert images.spin == 1
 
 
-def test_empty():
-    with pytest.raises(AssertionError, match=r"Must have at least two images\."):
-        process_images([], device=torch.device("cpu"), dtype=torch.float32)
+@pytest.mark.parametrize("raw_images", [[], [[0.0, 0.0]]], ids=["none", "one"])
+def test_fewer_than_two_images_raise(raw_images):
+    with pytest.raises(ValueError, match="Need at least two images"):
+        process_images(raw_images, device=torch.device("cpu"), dtype=torch.float32)
+
+
+def test_bad_input():
+    with pytest.raises(ValueError, match="Cannot handle images of type str"):
+        process_images(["a", "b"], device=torch.device("cpu"), dtype=torch.float32)
 
     with pytest.raises(ValueError, match=r"Cannot handle file type for invalid\.txt\."):
         process_images("invalid.txt", device=torch.device("cpu"), dtype=torch.float32)

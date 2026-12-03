@@ -198,9 +198,10 @@ class MLPpath(BasePath):
             Number of linear layers. The default, 2, is one hidden layer:
             ``Linear(1, width)``, the activation, ``Linear(width, D)``.
         activation : str, default "gelu"
-            The activation between the linear layers: the name of any class in
-            ``torch.nn`` that can be built without arguments (``"gelu"``,
-            ``"tanh"``, ``"silu"``, ...), case-insensitive. The special value
+            The activation between the linear layers: the name of an
+            elementwise activation class in ``torch.nn.modules.activation``
+            (``"gelu"``, ``"tanh"``, ``"silu"``, ...), case-insensitive. The
+            special value
             ``"softmax"`` uses a softmax over the hidden units,
             $h = \mathrm{softmax}(-\kappa z^2)$, and needs ``depth=2``.
         kappa : float, default 1.0
@@ -223,9 +224,8 @@ class MLPpath(BasePath):
         Raises
         ------
         ValueError
-            If ``activation="softmax"`` and ``depth`` is not 2.
-        KeyError
-            If ``activation`` is not a name in ``torch.nn``.
+            If ``activation="softmax"`` and ``depth`` is not 2, or
+            ``activation`` is not one of the names above.
         """
         super().__init__(**kwargs)
 
@@ -239,12 +239,31 @@ class MLPpath(BasePath):
                 )
             self.activation = _SquaredSoftmax(tau=kappa)
         else:
+            # The elementwise activations: the classes left out need
+            # constructor arguments, mix the hidden units, hold their own
+            # float32 weights (PReLU) or are random while training (RReLU).
             activation_dict = {
-                key.lower(): key for key in dir(nn) if not key.startswith("_")
+                name.lower(): getattr(nn, name)
+                for name in nn.modules.activation.__all__
+                if name
+                not in (
+                    "Threshold",
+                    "GLU",
+                    "PReLU",
+                    "RReLU",
+                    "MultiheadAttention",
+                    "Softmin",
+                    "Softmax",
+                    "Softmax2d",
+                    "LogSoftmax",
+                )
             }
-            name = activation_dict[activation.lower()]
-            activation_class = getattr(nn, name)
-            base_activation = activation_class()
+            if activation.lower() not in activation_dict:
+                raise ValueError(
+                    f"Unknown activation {activation!r}; choose 'softmax' or one "
+                    f"of {sorted(activation_dict)}."
+                )
+            base_activation = activation_dict[activation.lower()]()
             if kappa != 1.0:
                 self.activation = _SharpActivation(base_activation, kappa)
             else:
@@ -257,19 +276,20 @@ class MLPpath(BasePath):
         output_sizes = [*input_sizes[1:], self.final_position.shape[-1]]
         # Linear layers at even positions, the (shared) activation module
         # between them.
-        self._layers = [
-            nn.Linear(
-                input_sizes[i // 2], output_sizes[i // 2], dtype=self.dtype, bias=True
+        self.mlp = nn.Sequential(
+            *(
+                nn.Linear(
+                    input_sizes[i // 2],
+                    output_sizes[i // 2],
+                    dtype=self.dtype,
+                    bias=True,
+                )
+                if i % 2 == 0
+                else self.activation
+                for i in range(depth * 2 - 1)
             )
-            if i % 2 == 0
-            else self.activation
-            for i in range(depth * 2 - 1)
-        ]
-
-        self.mlp = nn.Sequential(*self._layers)
+        )
         self.mlp.to(self.device)
-
-        self._neval = 0
 
         self.base = base if base is not None else LinearPath(**kwargs)
 

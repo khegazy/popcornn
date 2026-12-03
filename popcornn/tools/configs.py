@@ -25,41 +25,26 @@ _ConfigLoader.add_implicit_resolver(
 )
 
 
-def import_yaml(address):
-    """Load a YAML file safely, reading numbers such as ``1e-5`` as floats.
+def import_run_config(name):
+    """Load a YAML configuration file safely, reading numbers such as ``1e-5`` as floats.
+
+    The run configurations of ``examples/run.py`` are read with it. The
+    configuration is not checked here.
 
     Parameters
     ----------
-    address : str or os.PathLike
+    name : str or os.PathLike
         Path to the YAML file.
 
     Returns
     -------
     dict or list or None
         The file's contents as plain Python data (whatever the top level of
-        the file is; None for an empty file).
-    """
-    with Path(address).open() as file:
-        # _ConfigLoader is a SafeLoader: it builds only plain data, never objects.
-        return yaml.load(file, Loader=_ConfigLoader)
-
-
-def import_run_config(name):
-    """Load a run configuration file, such as those read by ``examples/run.py``.
-
-    It returns ``import_yaml(name)`` unchanged; the configuration is not
-    checked here.
-
-    Parameters
-    ----------
-    name : str or os.PathLike
-        Path to the YAML configuration file.
-
-    Returns
-    -------
-    dict
-        The configuration. A popcornn run configuration has the keys
-        ``initialization_params`` and ``optimization_params`` (see
+        the file is; None for an empty file). A popcornn run configuration is
+        a dict with the keys ``initialization_params`` and
+        ``optimization_params`` (see
         [the configuration reference][initialization_params]).
     """
-    return import_yaml(name)
+    with Path(name).open() as file:
+        # _ConfigLoader is a SafeLoader: it builds only plain data, never objects.
+        return yaml.load(file, Loader=_ConfigLoader)

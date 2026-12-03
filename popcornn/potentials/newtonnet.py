@@ -54,7 +54,6 @@ class NewtonNetPotential(BasePotential):
         # Neighbor-graph builder with the cutoff radius the model was built
         # with.
         self.transform = RadiusGraph(self.model.embedding_layer.norm.r)
-        self._n_eval = 0
 
     def forward(self, positions):
         """Evaluate the energies and forces.
@@ -71,7 +70,6 @@ class NewtonNetPotential(BasePotential):
         """
         data = self._data_formatter(positions)
         pred = self.model(data.z, data.disp, data.edge_index, data.batch)
-        self._n_eval += 1
         energies = pred.energy.unsqueeze(-1)
         forces = pred.gradient_force
         # energies_decomposed = energies_decomposed.view(-1, self.n_atoms)

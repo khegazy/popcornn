@@ -61,7 +61,7 @@ def test_weighted_sum_matches_linear_combination():
     pairs = [
         ("pvre", "vre"),
         ("pvre", "F_mag"),
-        ("E_mean", "F_mag"),
+        ("E", "F_mag"),
     ]
     for name_a, name_b in pairs:
         terms = build_integrand_terms([name_a, name_b], scales)

@@ -4,7 +4,7 @@
 # that no argument is missing and that each class behaves as torch's own.
 # Values differ from the defaults where possible, so that a dropped argument
 # changes the schedule. Numbers such as 1e-2 have no decimal point on purpose:
-# plain PyYAML reads them as strings; popcornn's import_yaml reads them as
+# plain PyYAML reads them as strings; popcornn's import_run_config reads them as
 # floats.
 ChainedScheduler:
   schedulers:

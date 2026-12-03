@@ -25,7 +25,8 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
-from tests import NO_TS_IMAGES, NO_TS_MESSAGE, stage_metrics
+from popcornn.tools import PathIntegrator
+from tests import CHEAP_TOLERANCES, NO_TS_IMAGES, NO_TS_MESSAGE, stage_metrics
 
 RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"
 
@@ -73,6 +74,53 @@ def test_optimize_path_returns_ts_image(cheap_integrator_params):
     # it must at least be a real Tensor with finite contents.
     assert torch.isfinite(mep.path.ts_energy).all()
     assert torch.isfinite(mep.path.ts_force).all()
+
+
+@pytest.mark.parametrize(
+    "search_tolerances",
+    [{}, {"ts_search_rtol": 1e-3}, {"ts_search_atol": 1e-3}],
+    ids=["stage_tolerances", "own_rtol", "own_atol"],
+)
+def test_stage_end_search_tolerances(
+    search_tolerances, monkeypatch, cheap_integrator_params
+):
+    """The integral of the stage-end TS search runs at ``ts_search_rtol`` and
+    ``ts_search_atol``, each defaulting to the stage's, and without the loss
+    integral."""
+    stage = (CHEAP_TOLERANCES["rtol"], CHEAP_TOLERANCES["atol"], False)
+    search = (
+        search_tolerances.get("ts_search_rtol", CHEAP_TOLERANCES["rtol"]),
+        search_tolerances.get("ts_search_atol", CHEAP_TOLERANCES["atol"]),
+        False,
+    )
+    calls = []
+    integrate_path = PathIntegrator.integrate_path
+
+    def recorded(self, *args, **kwargs):
+        calls.append((self.rtol, self.atol, self.track_loss))
+        return integrate_path(self, *args, **kwargs)
+
+    monkeypatch.setattr(PathIntegrator, "integrate_path", recorded)
+    mep = Popcornn(
+        images=[[-0.558, 1.442], [0.623, 0.028]],
+        path_params={"name": "mlp", "width": 8},
+        device="cpu",
+        dtype="float64",
+    )
+    mep.optimize_path(
+        {
+            "potential_params": {"name": "muller_brown"},
+            "integrator_params": {
+                **cheap_integrator_params,
+                "path_integrand_names": "pvre",
+            },
+            "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
+            "num_optimizer_iterations": 2,
+            **search_tolerances,
+        },
+    )
+    assert calls == [stage, stage, search]
+    assert mep.path.ts_time is not None
 
 
 def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):

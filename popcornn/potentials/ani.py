@@ -53,7 +53,6 @@ class AniPotential(BasePotential):
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)
-        self._n_eval = 0
 
     def forward(self, positions):
         """Evaluate the energies and forces.
@@ -71,7 +70,6 @@ class AniPotential(BasePotential):
         """
         data = self._data_formatter(positions)
         pred = self.model(data)
-        self._n_eval += 1
         energies = pred.energies.view(*positions.shape[:-1], 1) * HARTREE_TO_EV
         forces = self.calculate_conservative_forces(energies, positions)
         return PotentialOutput(energies=energies, forces=forces)

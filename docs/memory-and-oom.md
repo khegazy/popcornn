@@ -14,10 +14,10 @@ that variability causes most OOM errors.
 `popcornn/popcornn.py` sets
 
 ```python
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 ```
 
-when it is imported, which avoids most of them. If you still run out of
+when it is imported, unless you set the variable yourself, which avoids most of them. If you still run out of
 memory, first see which computation ran out
 ([Which out-of-memory errors stop a run](#which-out-of-memory-errors-stop-a-run))
 and what its memory grows with
@@ -88,9 +88,11 @@ one of the following, which the end of the traceback tells apart:
    path at $t = 0$, $t = 1$ and each energy peak (`ts_search` in the
    traceback), the TS loss evaluates the path and its gradient at the TS
    (`ts_losses.py`), and each stage loads its potential. padaquad does
-   not protect these. They use only a few points, so they run out of
-   memory only when the GPU is nearly full already, for example when
-   another process shares it or the MLIP itself barely fits.
+   not protect these. The TS search splits its points into calls no
+   larger than the batch size padaquad found to fit for the stage's
+   integrals, and the TS loss uses one point, so they run out of memory
+   only when the GPU is nearly full already, for example when another
+   process shares it or the MLIP itself barely fits.
 5. **No traceback, only "Killed".** On a CPU the operating system ended
    the process; pin `max_batch` (see [step 2](#2-max_batch)).
 
@@ -107,8 +109,8 @@ too small for the next request, and a call can fail even though enough
 memory is free in total.
 
 popcornn sets this environment variable when `popcornn.popcornn` is
-imported (for example by `from popcornn import Popcornn`), and it
-replaces any value you set before. The variable takes effect only if it
+imported (for example by `from popcornn import Popcornn`), unless you
+set it before. The variable takes effect only if it
 is set before PyTorch first allocates GPU memory. If your script uses the
 GPU before importing popcornn, set it yourself
 

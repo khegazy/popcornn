@@ -185,13 +185,6 @@ lowers the average energy along the whole path. As a TS loss or a TS
 region loss it lowers the energy at or around the TS (see
 [Transition-state losses](advanced.md#transition-state-losses)).
 
-### `E_mean`
-
-The mean of the `energies` tensor over its last dimension. That dimension
-has length 1 (`energies` has shape `[N, 1]`, one energy per point), so
-`E_mean` gives the same values as `E`, and there is no reason to prefer
-it.
-
 ## Picking a loss
 
 | What you want | Integrand |

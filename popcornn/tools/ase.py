@@ -186,7 +186,7 @@ def radius_graph(
     cutoff: float | None = None,
     max_neighbors: int | None = None,
     method: str = "mic",
-) -> torch.Tensor:
+) -> dict[str, torch.Tensor]:
     """List the atom pairs closer than a cutoff, with their distances, for a batch of configurations.
 
     Parameters
@@ -241,7 +241,7 @@ def _radius_graph_mic(
     cell: torch.Tensor,
     pbc: torch.Tensor,
     cutoff: float | None = None,
-) -> torch.Tensor:
+) -> dict[str, torch.Tensor]:
     """List every atom pair ``i < j`` of every configuration once, with its wrapped displacement, optionally cut off.
 
     Used by ``radius_graph(method="mic")``; arguments and returned dictionary
@@ -295,7 +295,7 @@ def _radius_graph_fairchem(
     pbc: torch.Tensor,
     cutoff: float,
     max_neighbors: int,
-) -> torch.Tensor:
+) -> dict[str, torch.Tensor]:
     """Build the neighbor graph of every configuration with fairchem's ``generate_graph``.
 
     Used by ``radius_graph(method="fairchem")``. Each configuration becomes a

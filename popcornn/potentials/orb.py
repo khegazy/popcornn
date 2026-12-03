@@ -62,7 +62,6 @@ class OrbPotential(BasePotential):
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)
         self.use_autograd = use_autograd
-        self._n_eval = 0
         self.atomic_numbers_embedding = one_hot(
             self.atomic_numbers, num_classes=118
         ).to(self.dtype)
@@ -84,7 +83,6 @@ class OrbPotential(BasePotential):
         data = self._data_formatter(positions)
         pred = self.model.predict(data)
         # pred = self.model(data.to_dict(), training=True)
-        self._n_eval += 1
         if self.use_autograd:
             # Forces are not computed on this branch.
             energies = pred["graph_pred"].view(*positions.shape[:-1], 1)

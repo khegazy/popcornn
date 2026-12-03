@@ -318,18 +318,6 @@ class Energy(PathIntegrand):
         return variables["energies"]
 
 
-class EnergyMean(PathIntegrand):
-    """The mean of ``energies`` over its last dimension.
-
-    ``energies`` has one column (shape ``[N, 1]``), so this equals ``E``.
-    """
-
-    requires = ("energies",)
-
-    def evaluate(self, variables):
-        return torch.mean(variables["energies"], dim=-1, keepdim=True)
-
-
 class VREError(PathIntegrand):
     r"""The variational error, ``vre`` minus ``pvre``.
 
@@ -378,7 +366,6 @@ PATH_INTEGRANDS: dict[str, type[PathIntegrand]] = {
     "vre": VRE,
     "vre_error": VREError,
     "E": Energy,
-    "E_mean": EnergyMean,
     "F_mag": ForceMagnitude,
 }
 """Every integrand class by its name in a config: the built-in ones and those added with ``register_integrand``."""

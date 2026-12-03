@@ -47,7 +47,6 @@ class CHGNetPotential(BasePotential):
         # wrapper.
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)
-        self._n_eval = 0
         self.node_attrs = one_hot(self.atomic_numbers, num_classes=118)[
             :, self.model.atomic_numbers
         ].double()
@@ -56,7 +55,6 @@ class CHGNetPotential(BasePotential):
         """Draft evaluation that returns energies only; unreachable while the constructor raises."""
         data = self._data_formatter(positions)
         pred = self.model(data.to_dict(), compute_force=False)
-        self._n_eval += 1
         energies = pred["energy"].view(*positions.shape[:-1], 1)
         # forces = pred['forces'].view(*positions.shape)
         return PotentialOutput(energies=energies)
