@@ -45,12 +45,15 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7.4.0", "pytest-cov>=3.0.0", "ruff>=0.0.285", "pre-commit"]
 docs = [
-    "mkdocs-material>=9.4.0",
-    "mkdocstrings[python]>=0.22.0",
-    "mkdocs-gen-files>=0.5.0",
-    "mkdocs-literate-nav>=0.6.0",
-    "pillow>=10.0.0",
-    "cairosvg>=2.7.1"
+    # The combination the documentation is built and tested with.
+    "sphinx>=9.1",
+    "numpydoc>=1.11",
+    "myst-parser>=5.0",
+    "pydata-sphinx-theme>=0.24",
+    "sphinx-design>=0.6",
+    "sphinx-copybutton>=0.5",
+    # Writes llms.txt and llms-full.txt, plain-text copies of the site for agents.
+    "sphinx-llms-txt>=0.7",
 ]
 
 [project.urls]
