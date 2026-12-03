@@ -564,3 +564,70 @@ def test_uma_calculator_runs_natively():
         [weight for weight in model.parameters() if not weight.requires_grad],
     )
     assert flags == {name: module.training for name, module in model.named_modules()}
+
+
+def test_mace_calculator_runs_natively(cheap_integrator_params):
+    """A MACECalculator runs its model natively; a small random MACE model needs no download."""
+    pytest.importorskip("mace")
+    from e3nn import o3  # noqa: PLC0415
+    from mace import modules  # noqa: PLC0415
+    from mace.calculators import MACECalculator  # noqa: PLC0415
+
+    from popcornn.potentials.mace import MacePotential  # noqa: PLC0415
+
+    torch.manual_seed(0)
+    model = modules.ScaleShiftMACE(
+        r_max=5.0,
+        num_bessel=8,
+        num_polynomial_cutoff=5,
+        max_ell=2,
+        interaction_cls=modules.interaction_classes[
+            "RealAgnosticResidualInteractionBlock"
+        ],
+        interaction_cls_first=modules.interaction_classes[
+            "RealAgnosticResidualInteractionBlock"
+        ],
+        num_interactions=2,
+        num_elements=4,
+        hidden_irreps=o3.Irreps("16x0e+16x1o"),
+        MLP_irreps=o3.Irreps("16x0e"),
+        gate=torch.nn.functional.silu,
+        atomic_energies=np.array([-13.6, -1029.0, -1484.0, -2041.0]),
+        avg_num_neighbors=8.0,
+        atomic_numbers=[1, 6, 7, 8],
+        correlation=3,
+        radial_type="bessel",
+        atomic_inter_scale=1.0,
+        atomic_inter_shift=0.0,
+    )
+    calc = MACECalculator(models=model, device="cpu", default_dtype="float64")
+    calc.models[0].requires_grad_(True)  # trainable, as a user's own model may be
+    frames = _check_native_route(
+        calc,
+        str(IMAGES_DIR / "T1x.xyz"),
+        MacePotential,
+        torch.float64,
+        1e-8,
+        list(calc.models[0].parameters()),
+    )
+
+    mep = Popcornn(
+        images=frames,
+        path_params={"name": "mlp", "width": 8, "depth": 2},
+        device="cpu",
+        dtype="float64",
+        quiet=True,
+    )
+    mep.optimize_path(
+        {
+            "potential_params": {"calculator": calc},
+            "integrator_params": {
+                **cheap_integrator_params,
+                "path_integrand_names": "pvre",
+                "integrate_gradient": False,
+            },
+            "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
+            "num_optimizer_iterations": 1,
+        }
+    )
+    assert mep.get_ts().calc is calc
