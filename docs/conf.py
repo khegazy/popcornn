@@ -86,6 +86,14 @@ html_theme = "pydata_sphinx_theme"
 html_title = f"popcornn {release}"
 html_theme_options = {
     "github_url": "https://github.com/khegazy/popcornn",
+    # The method paper, linked from the header of every page.
+    "icon_links": [
+        {
+            "name": "Paper (arXiv:2611.22272)",
+            "url": "https://arxiv.org/abs/2611.22272",
+            "icon": "fa-solid fa-file-lines",
+        }
+    ],
     "use_edit_page_button": True,
     "navigation_with_keys": False,
     "show_toc_level": 2,

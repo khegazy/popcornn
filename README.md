@@ -10,7 +10,8 @@ MACE or Orb. The method is described in Hegazy et al., 2026, "Neural Network
 Path Optimization for Finding Transition States on a Machine Learned
 Potential", [arXiv:2611.22272](https://arxiv.org/abs/2611.22272).
 
-**Documentation: <https://khegazy.github.io/popcornn/>**
+**Documentation: <https://khegazy.github.io/popcornn/>** ·
+**Paper: [arXiv:2611.22272](https://arxiv.org/abs/2611.22272)**
 
 Three things to know before the first run:
 
