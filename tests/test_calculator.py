@@ -631,3 +631,47 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
         }
     )
     assert mep.get_ts().calc is calc
+
+
+def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
+    """A NewtonNet MLAseCalculator runs its model natively and leaves its trainable weights untouched."""
+    pytest.importorskip("newtonnet")
+    from newtonnet.utils.ase_interface import MLAseCalculator  # noqa: PLC0415
+
+    from popcornn.potentials.newtonnet import NewtonNetPotential  # noqa: PLC0415
+
+    try:
+        calc = MLAseCalculator("t1x", properties=["energy", "forces"], device="cpu")
+    except Exception as error:  # the checkpoint is downloaded on first use
+        pytest.skip(f"The NewtonNet t1x checkpoint is not available: {error}")
+    weights = list(calc.models[0].parameters())
+    requires_grad = [p.requires_grad for p in weights]
+    frames = _check_native_route(
+        calc,
+        str(IMAGES_DIR / "T1x.xyz"),
+        NewtonNetPotential,
+        torch.float32,
+        1e-3,
+        weights,
+    )
+    mep = Popcornn(
+        images=frames,
+        path_params={"name": "mlp", "width": 8, "depth": 2},
+        device="cpu",
+        quiet=True,
+    )
+    mep.optimize_path(
+        {
+            "potential_params": {"calculator": calc},
+            "integrator_params": {
+                **cheap_integrator_params,
+                "path_integrand_names": "pvre",
+                "integrate_gradient": False,  # .backward() must not reach the weights
+            },
+            "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
+            "num_optimizer_iterations": 1,
+        }
+    )
+    assert mep.get_ts().calc is calc
+    assert [p.requires_grad for p in weights] == requires_grad
+    assert all(p.grad is None for p in weights)

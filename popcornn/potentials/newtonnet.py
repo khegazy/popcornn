@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import torch
 from newtonnet.data.neighbors import RadiusGraph
 from newtonnet.utils.ase_interface import MLAseCalculator
-from torch_geometric.data import Data
+from torch_geometric.data import Batch, Data
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, _frozen_weights
 
 
 class NewtonNetPotential(BasePotential):
@@ -37,23 +39,78 @@ class NewtonNetPotential(BasePotential):
     1, 333-343, `doi:10.1039/D2DD00008C <https://doi.org/10.1039/D2DD00008C>`__.
     """
 
-    def __init__(self, model_path, **kwargs):
-        """Load the model and its neighbor-graph builder.
+    def __init__(self, model_path=None, calculator=None, **kwargs):
+        """Load the model and its neighbor-graph builder, or take those of a calculator.
 
         Parameters
         ----------
-        model_path : str
-            Path to a NewtonNet checkpoint, as accepted by NewtonNet's
-            ``MLAseCalculator``.
+        model_path : str, optional
+            Path to a NewtonNet checkpoint, as accepted by NewtonNet's ``MLAseCalculator``. Required without ``calculator``.
+        calculator : newtonnet.utils.ase_interface.MLAseCalculator, optional
+            Your own calculator, in place of ``model_path``. Its models (the average of a committee, as the calculator takes it), precision, device and neighbor-graph builder are used, and the cell of the images is passed as the calculator passes it (periodic copies by the minimum-image convention when the cell is not zero). The models are not changed: the settings that keep the forces differentiable are switched on for each call and back off after it. Passed by :func:`~popcornn.potentials.get_potential` for ``potential_params: {calculator: calc}``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.potentials.base_potential.BasePotential`.
+
+        Raises
+        ------
+        ValueError
+            If both or neither of ``model_path`` and ``calculator`` are given.
         """
         super().__init__(**kwargs)
-        self.model = self._load_model(model_path)
-        # Neighbor-graph builder with the cutoff radius the model was built
-        # with.
-        self.transform = RadiusGraph(self.model.embedding_layer.norm.r)
+        if (model_path is None) == (calculator is None):
+            raise ValueError(
+                "The newtonnet potential needs either model_path or a NewtonNet "
+                "MLAseCalculator as 'calculator', not both or neither."
+            )
+        if calculator is None:
+            self.model = self._load_model(model_path)
+            # Neighbor-graph builder with the cutoff radius the model was built
+            # with.
+            self.transform = RadiusGraph(self.model.embedding_layer.norm.r)
+            self._model_dtype, self._model_device = self.dtype, self.device
+            # A zero cell: no periodic images.
+            self._model_cell = torch.zeros((3, 3), device=self.device, dtype=self.dtype)
+        else:
+            # Stored outside nn.Module's registry (see CalculatorPotential): the
+            # calculator's models are not popcornn's and keep their weights
+            # trainable.
+            object.__setattr__(self, "calculator", calculator)
+            self.transform = calculator.radius_graph
+            self._model_dtype = calculator.dtype
+            self._model_device = calculator.device[0]
+            self._model_cell = self.cell.to(
+                device=self._model_device, dtype=self._model_dtype
+            )
+
+    def _models(self):
+        """Return the models to average: popcornn's own, or the calculator's committee."""
+        return [self.model] if self.calculator is None else self.calculator.models
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _differentiable_forces(model):
+        """Inside the block, make ``model`` return forces that can be differentiated, without gradients for its weights.
+
+        The derivative layers keep their graph (``create_graph``), the embedding does not mark the displacements as leaves (``requires_dr``), and the weights do not require gradients, so that a backward pass never reaches them. Everything is put back on exit.
+        """
+        layers = [
+            layer for layer in model.output_layers if hasattr(layer, "create_graph")
+        ]
+        saved = (
+            model.embedding_layer.requires_dr,
+            [layer.create_graph for layer in layers],
+        )
+        model.embedding_layer.requires_dr = False
+        for layer in layers:
+            layer.create_graph = True
+        try:
+            with _frozen_weights(model):
+                yield
+        finally:
+            model.embedding_layer.requires_dr = saved[0]
+            for layer, create_graph in zip(layers, saved[1], strict=True):
+                layer.create_graph = create_graph
 
     def forward(self, positions):
         """Evaluate the energies and forces.
@@ -66,16 +123,24 @@ class NewtonNetPotential(BasePotential):
         Returns
         -------
         PotentialOutput
-            ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``.
+            ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``, in the dtype and on the device of ``positions``.
         """
-        data = self._data_formatter(positions)
-        pred = self.model(data.z, data.disp, data.edge_index, data.batch)
-        energies = pred.energy.unsqueeze(-1)
-        forces = pred.gradient_force
-        # energies_decomposed = energies_decomposed.view(-1, self.n_atoms)
-        # return PotentialOutput(energies_decomposed=energies_decomposed)
-        forces = forces.view(*positions.shape)
-        return PotentialOutput(energies=energies, forces=forces)
+        shape = positions.shape
+        x = positions.reshape(-1, shape[-1]).to(
+            device=self._model_device, dtype=self._model_dtype
+        )
+        data = self._data_formatter(x)
+        models = self._models()
+        energies = forces = 0.0
+        for model in models:
+            with self._differentiable_forces(model):
+                pred = model(data.z, data.disp, data.edge_index, data.batch)
+            energies = energies + pred.energy
+            forces = forces + pred.gradient_force
+        return PotentialOutput(
+            energies=(energies / len(models)).reshape(*shape[:-1], 1).to(positions),
+            forces=(forces / len(models)).reshape(shape).to(positions),
+        )
 
     def _load_model(self, model_path):
         """Load the first model of a NewtonNet ASE calculator and prepare it for popcornn.
@@ -100,14 +165,11 @@ class NewtonNetPotential(BasePotential):
     def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into a batched graph with NewtonNet's neighbor list.
 
-        The cell of every structure is zero, so no periodic images are used.
+        Every structure gets the model cell: zero for a model loaded by name, so that no periodic images are used, or the images' cell for a calculator's models, as the calculator passes it. The neighbor list is built for each structure and then batched: NewtonNet's builder considers every pair of the atoms it is given, so building it for the whole batch at once would cost the square of the batch's atom count.
         """
-        n_atoms = self.n_atoms
-        n_data = pos.numel() // (n_atoms * 3)
-        z = self.atomic_numbers.repeat(n_data)
-        pos = pos.view(n_data * n_atoms, 3)
-        cell = torch.zeros((n_data, 3, 3), device=self.device)
-        batch = torch.arange(n_data, device=self.device).repeat_interleave(n_atoms)
-        data = Data(pos=pos, z=z, cell=cell, batch=batch)
-
-        return self.transform(data)
+        z = self.atomic_numbers.to(pos.device)
+        data_list = [
+            self.transform(Data(pos=x.view(-1, 3), z=z, cell=self._model_cell))
+            for x in pos
+        ]
+        return Batch.from_data_list(data_list)
