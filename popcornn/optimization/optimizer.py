@@ -5,9 +5,9 @@ from dataclasses import dataclass
 
 import torch
 from torch import optim
-from torch.optim import lr_scheduler
 
 from popcornn.optimization.ts_losses import TSLossResult, TSRegionLoss, TSTimeLoss
+from popcornn.tools.scheduler import build_scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,9 @@ class PathOptimizer:
     Owns the underlying ``torch.optim`` optimizer, the (optional) LR
     scheduler, the convergence-trigger state, and the optional
     transition-state (TS) losses (see ``popcornn.optimization.ts_losses``).
-    One instance per ``Popcornn._optimize`` stage.
+    It steps every scheduled value of the stage (see
+    ``popcornn.tools.scheduler``) once per optimizer step. One instance per
+    ``Popcornn._optimize`` stage, so every schedule restarts with each stage.
     """
 
     def __init__(
@@ -113,9 +115,9 @@ class PathOptimizer:
         optimizer=None,
         track_ts=False,
         lr_scheduler=None,
-        # path_integrand_schedulers=None,
         threshold=None,
         patience=1,
+        start_threshold_after=None,
         ts_time_loss=None,
         ts_region_loss=None,
     ):
@@ -135,19 +137,35 @@ class PathOptimizer:
             (the integrator must be built with ``track_ts=True`` too).
             Required by the TS losses.
         lr_scheduler : dict, optional
-            ``{"name": <torch.optim.lr_scheduler class>, ...kwargs}``.
-        path_integrand_schedulers : dict, optional
-            Schedules for per-integrand-term scales.
+            ``{"name": <scheduler class>, ...kwargs}``: settings of
+            ``popcornn.tools.scheduler.build_scheduler``, for example
+            ``{"name": "cosineannealinglr", "T_max": 1000}``.
         threshold : float, optional
             Convergence trigger on the path integral's gradient norm
-            (``grad_norm``, with the integrator's ``norm``). The TS losses are
-            optimized but never enter this check. ``None`` disables.
+            (``grad_norm``, with the integrator's ``norm``): the stage stops
+            once the norm is below ``threshold`` for ``patience`` consecutive
+            iterations, counted from iteration ``start_threshold_after``. The
+            TS losses are optimized but never enter this check. ``None``
+            disables it.
         patience : int, default=1
             Number of consecutive iterations the trigger must hold.
+        start_threshold_after : int, optional
+            The iteration (counting from 0) from which the ``threshold`` check
+            runs; earlier iterations never count toward convergence. ``None``
+            (default) starts it once every scheduled loss weight and
+            integration-envelope parameter has stopped changing: the latest
+            ``finish_step`` of ``scheduled_values`` (0 without schedules),
+            since until then the loss the stage minimizes is still changing
+            (the TS losses' weights count too: they are not in the gradient
+            the check reads, but they steer the path). A schedule with no
+            finish step (for example ``cosineannealinglr``, which is periodic)
+            needs it given. The learning-rate scheduler does not count: it
+            changes the step size, not the loss. Not used when ``threshold``
+            is None.
         ts_time_loss : dict, optional
             The TS loss: the arguments of ``TSTimeLoss``, for example
-            ``{"names": ["F_mag"], "scales": [1.0]}``. ``None`` (default) sets
-            no TS loss.
+            ``{"names": ["F_mag"], "scales": [1.0]}``, with optional
+            ``schedulers`` of the scales. ``None`` (default) sets no TS loss.
         ts_region_loss : dict, optional
             The TS region loss: the arguments of ``TSRegionLoss``, for example
             ``{"names": ["E"], "window": {"name": "fixed", "half_width":
@@ -161,7 +179,9 @@ class PathOptimizer:
             one (``names``; ``window`` for the region loss).
         ValueError
             If a TS loss is set while ``track_ts`` is False, or if its class
-            rejects its settings.
+            rejects its settings; if ``start_threshold_after`` is not an
+            integer >= 0; or if ``threshold`` is set, ``start_threshold_after``
+            is None and a scheduled value has no finish step.
         """
         super().__init__()
 
@@ -208,7 +228,53 @@ class PathOptimizer:
         self.ts_loss_skips = 0
 
         #####  Initialize schedulers  #####
-        # self.integrand_schedulers = get_schedulers(path_integrand_schedulers)
+        # Every scheduled value of the stage, under its name in the metrics
+        # file: the scales of the path integral's terms and of each TS loss's
+        # terms (the region integrator's terms are the region loss's), and the
+        # integration envelope's parameters. Constant ones step as no-ops.
+        prefixes = {"ts_time_loss": "ts_scale", "ts_region_loss": "tsr_scale"}
+        self.scheduled_values = {
+            f"{prefix}_{term.name}": term.scale
+            for prefix, terms in (
+                ("path_scale", integrator.terms),
+                *((prefixes[key], loss.terms) for key, loss in losses.items()),
+            )
+            for term in terms
+        }
+        if integrator.integration_envelope is not None:
+            self.scheduled_values.update(
+                (f"integration_envelope_{name}", value)
+                for name, value in integrator.integration_envelope.settings.items()
+            )
+
+        #####  When the convergence check starts  #####
+        if start_threshold_after is not None and (
+            isinstance(start_threshold_after, bool)
+            or not isinstance(start_threshold_after, int)
+            or start_threshold_after < 0
+        ):
+            raise ValueError(
+                "start_threshold_after must be an integer >= 0; got "
+                f"{start_threshold_after!r}."
+            )
+        if threshold is not None and start_threshold_after is None:
+            unsettled = sorted(
+                name
+                for name, value in self.scheduled_values.items()
+                if value.finish_step is None
+            )
+            if unsettled:
+                raise ValueError(
+                    f"The schedules of {unsettled} have no step after which they "
+                    "stop changing (or popcornn cannot tell it), so the iteration "
+                    "from which to check the threshold is unknown: set "
+                    "optimizer_params.start_threshold_after."
+                )
+            start_threshold_after = max(
+                (value.finish_step for value in self.scheduled_values.values()),
+                default=0,
+            )
+        self.start_threshold_after = start_threshold_after
 
         #####  Initialize optimizer  #####
         self.path = path
@@ -220,10 +286,11 @@ class PathOptimizer:
             )
 
         #####  Initialize learning rate scheduler  #####
-        if lr_scheduler is not None:
-            self.set_lr_scheduler(**lr_scheduler)
-        else:
-            self.lr_scheduler = None
+        self.lr_scheduler = (
+            None
+            if lr_scheduler is None
+            else build_scheduler(self.optimizer, lr_scheduler)
+        )
         self.converged = False
 
     def set_optimizer(self, name, **config):
@@ -240,21 +307,6 @@ class PathOptimizer:
         name = optimizer_dict[name.lower()]
         optimizer_class = getattr(optim, name)
         self.optimizer = optimizer_class(self.path.parameters(), **config)
-
-    def set_lr_scheduler(self, name, **config):
-        """
-        Attach a ``torch.optim.lr_scheduler`` by class name. Same
-        case-insensitive name resolution as ``set_optimizer``.
-        """
-        scheduler_dict = {
-            key.lower(): key for key in dir(lr_scheduler) if not key.startswith("_")
-        }
-        assert name.lower() in scheduler_dict, (
-            f"Scheduler class does not support '{name}', either add this functionality or select from {list(scheduler_dict.keys())}"
-        )
-        name = scheduler_dict[name.lower()]
-        scheduler_class = getattr(lr_scheduler, name)
-        self.lr_scheduler = scheduler_class(self.optimizer, **config)
 
     def optimization_step(self, path, t_init=0.0, t_final=1.0, update_path=True):
         """
@@ -273,9 +325,10 @@ class PathOptimizer:
            loss, adds its gradient into ``param.grad`` (see
            ``popcornn.optimization.ts_losses``).
         4. Update the convergence trigger from the path integral's gradient
-           norm alone.
-        5. Step the optimizer (unless converged or ``update_path`` is False)
-           and the LR scheduler.
+           norm alone, from iteration ``start_threshold_after`` on.
+        5. Step the optimizer (unless converged or ``update_path`` is False),
+           then the LR scheduler and every scheduled value, so step ``k``
+           uses each schedule's value at ``k``, starting from ``k = 0``.
 
         Returns
         -------
@@ -291,15 +344,11 @@ class PathOptimizer:
             or if a TS loss raises.
         """
         self.optimizer.zero_grad()
-        # integrand_scales = {
-        #     name : schd.get_value() for name, schd in self.integrand_schedulers.items()
-        # }
 
         # 1. The path integral. integrate_path scatters dL/dθ into
         # path.parameters().grad directly; no .backward() call here.
         integral_output = self.integrator.integrate_path(
             path,
-            # integrand_scales=integrand_scales,
             t_init=t_init,
             t_final=t_final,
         )
@@ -356,10 +405,11 @@ class PathOptimizer:
         )
 
         # 4. Convergence: the path integral's gradient norm alone (never a TS
-        # loss's) below threshold for `patience` consecutive iterations.
+        # loss's) below threshold for `patience` consecutive iterations, from
+        # iteration start_threshold_after on, once the schedules have settled.
         # Patience guards against single-step dips driven by
         # adaptive-quadrature error wiggling around the threshold.
-        if self.threshold is not None:
+        if self.threshold is not None and self.iteration >= self.start_threshold_after:
             if losses.path_grad_norm.item() < self.threshold:
                 self._below_threshold_count += 1
                 if self._below_threshold_count >= self.patience:
@@ -371,10 +421,10 @@ class PathOptimizer:
         if not self.converged and update_path:
             self.optimizer.step()
         # Update schedulers
-        # for name, sched in self.integrand_schedulers.items():
-        #     sched.step()
         if self.lr_scheduler is not None:
             self.lr_scheduler.step()
+        for value in self.scheduled_values.values():
+            value.step()
 
         self.iteration = self.iteration + 1
 

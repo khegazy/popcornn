@@ -56,14 +56,25 @@ class _StageLogger:
     )
 
     def __init__(
-        self, stage_idx, integrand_terms, lr, threshold, n_iter, n_params, log_path=None
+        self,
+        stage_idx,
+        integrand_terms,
+        lr,
+        threshold,
+        n_iter,
+        n_params,
+        log_path=None,
+        start_threshold_after=None,
     ):
         self.stage_idx = stage_idx
         self.n_iter = n_iter
         terms_str = (
-            " + ".join(f"{t.name}×{t.scale:g}" for t in integrand_terms) or "<none>"
+            " + ".join(f"{t.name}×{t.scale.value:g}" for t in integrand_terms)
+            or "<none>"
         )
         thr = "—" if threshold is None else f"{threshold:.1e}"
+        if threshold is not None and start_threshold_after:
+            thr += f" from iter {start_threshold_after}"
         logger.info(
             f"── stage {stage_idx} ──  integrand: {terms_str}   "
             f"lr={lr:.1e}   threshold={thr}   "
@@ -514,6 +525,21 @@ class Popcornn:
             **(optimizer_params or {}),
             track_ts=track_ts,
         )
+        # A convergence check that starts after the stage's last iteration can
+        # never end it early: say so, since the start may come from schedules.
+        if (
+            optimizer.threshold is not None
+            and optimizer.start_threshold_after >= num_optimizer_iterations
+        ):
+            logger.warning(
+                f"Stage {stage_idx}: the convergence check starts at iteration "
+                f"{optimizer.start_threshold_after} (start_threshold_after, or the "
+                "step at which the schedules stop changing), but the stage runs "
+                f"only {num_optimizer_iterations} iterations, so threshold="
+                f"{optimizer.threshold:g} can never end it early. Lower "
+                "start_threshold_after, shorten the schedules, or raise "
+                "num_optimizer_iterations."
+            )
 
         # The per-iter big JSON dump (gated on output_dir) reads the quadrature
         # nodes/values off the returned result (padaquad: .nodes / .y).
@@ -542,6 +568,7 @@ class Popcornn:
             integrand_terms=integrator.terms,
             lr=optimizer.optimizer.param_groups[0]["lr"],
             threshold=optimizer.threshold,
+            start_threshold_after=optimizer.start_threshold_after,
             n_iter=num_optimizer_iterations,
             n_params=sum(p.numel() for p in self.path.parameters() if p.requires_grad),
             log_path=f"{self.log_path}/stage_{stage_idx}_metrics.jsonl"
@@ -556,7 +583,11 @@ class Popcornn:
 
         # Optimize the path
         for optim_idx in range(num_optimizer_iterations):
+            # The learning rate and the scheduled values this step uses.
             lr = optimizer.optimizer.param_groups[0]["lr"]
+            scheduled = {
+                name: value.value for name, value in optimizer.scheduled_values.items()
+            }
             t_step = time.perf_counter()
             losses = optimizer.optimization_step(self.path)
             step_s = time.perf_counter() - t_step
@@ -569,6 +600,7 @@ class Popcornn:
                 **losses.metrics(),
                 "ts_loss_skips": optimizer.ts_loss_skips,
                 "lr": lr,
+                **scheduled,
                 "step_s": step_s,
                 "wall_s": stage_log.wall_s(),
                 "converged": bool(optimizer.converged),

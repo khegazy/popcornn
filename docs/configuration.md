@@ -77,6 +77,8 @@ and `task_name`; NewtonNet needs a `model_path`).
 | `path_integrand_names` | `str` or list | `None` | Per-point integrand (or list of them). Options: `geodesic`, `pvre`, `pvre_squared`, `pvre_huber`, `pvre_pseudo_huber`, `pvre_mag`, `vre`, `vre_error`, `E`, `E_mean`, `F_mag`, or a name added with `register_integrand`. See [Loss functions](loss-functions.md) and [Custom integrands](custom-integrands.md). |
 | `path_integrand_scales` | float or list | `1.0` | Per-term weighting when `path_integrand_names` is a list. |
 | `path_integrand_kwargs` | `dict` | `{}` | Per-term constructor kwargs, e.g. `{pvre_pseudo_huber: {delta: 0.05}}`. |
+| `path_integrand_schedulers` | `dict` | `{}` | Per-term schedulers of `path_integrand_scales`, keyed by name, e.g. `{vre: {name: anneal, end_value: 0.1, total_iters: 100}}`; each starts from the term's scale. See [Scheduler dict](#scheduler-dict). |
+| `integration_envelope` | `dict` or `None` | `None` | The integration envelope, a weight in time on the path integral: `name` (`sine`, `poly`, `gauss`, `sine_gauss`, or a name added with `register_integration_envelope`), `strength`, the envelope's parameters (`order` for `poly`, `variance` for `gauss` and `sine_gauss`), and `schedulers` of these, keyed by parameter. `None` weights every time by 1. See [Advanced](advanced.md#integration-envelope), and [Custom envelopes](advanced.md#custom-envelopes) to write your own. |
 | `method` | `str` | `"gk7"` | Adaptive Gauss–Kronrod rule. `gk7` is 7-point, the popcornn default. |
 | `rtol` | `float` | `0.5` | Relative tolerance. |
 | `atol` | `float` | `2.5e-3` | Absolute tolerance. |
@@ -94,30 +96,34 @@ and `task_name`; NewtonNet needs a `model_path`).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `optimizer` | `dict` | required | `{"name": "<torch.optim class>", ...kwargs}`. Names are case-insensitive (`adam`, `sgd`, `lbfgs`, …). All extra keys forward to the optimizer constructor (`lr`, `weight_decay`, …). |
-| `lr_scheduler` | `dict` or `None` | `None` | `{"name": "<torch.optim.lr_scheduler class>", ...kwargs}`. Same convention. |
+| `lr_scheduler` | `dict` or `None` | `None` | A scheduler of the learning rate; see [Scheduler dict](#scheduler-dict). |
 | `threshold` | `float` or `None` | `None` | `|g|_2` convergence trigger. `None` disables the trigger and runs the full `num_optimizer_iterations`. See [Convergence](convergence.md) for the derivation. |
 | `patience` | `int` | `1` | Number of consecutive iterations the trigger must hold before the stage exits. |
-| `path_integrand_schedulers` | `dict` | `None` | Schedulers on `path_integrand_scales`. Useful for ramping a geodesic term down as a pVRE term ramps up. See [Advanced](advanced.md). |
-| `ts_time_loss` | `dict` or `None` | `None` | The TS loss: integrands evaluated at the predicted transition-state time each iteration. Keys: `names` (required; a name or list, for example `F_mag` or `E`, built-in or [registered](custom-integrands.md)), `scales` (constant weights, default all `1.0`) and `kwargs` (constructor arguments per name). Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
-| `ts_region_loss` | `dict` or `None` | `None` | The TS region loss: integrands integrated over a window around the predicted transition-state time each iteration. Keys: `names` (required, as for `ts_time_loss`), `window` (required: `{name: fixed, half_width: h}`, `{name: samples, n_samples: k}`, `{name: energy, delta_energy: dE}` or `{name: barrier_fraction, fraction: a}`), `scales` (default all `1.0`), `kwargs`, `rtol` (default `0.01`) and `atol` (default `0.0`) of the region integral. Needs `track_ts` on in the stage, else `ValueError`. Never used for the convergence check. See [Advanced](advanced.md#ts-region-loss). |
+| `start_threshold_after` | `int` or `None` | `None` | The iteration (counting from 0) from which the `threshold` check runs. `None` starts it once every scheduled loss weight and integration-envelope parameter has stopped changing; a schedule that never stops (for example `cosineannealinglr`) needs it set when `threshold` is set. A start at or after `num_optimizer_iterations` logs a warning, since the check can then never end the stage. See [Advanced](advanced.md#schedulers). |
+| `ts_time_loss` | `dict` or `None` | `None` | The TS loss: integrands evaluated at the predicted transition-state time each iteration. Keys: `names` (required; a name or list, for example `F_mag` or `E`, built-in or [registered](custom-integrands.md)), `scales` (weights, default all `1.0`), `kwargs` (constructor arguments per name) and `schedulers` (a [scheduler](#scheduler-dict) of the weight per name). Needs `track_ts` on in the stage, else `ValueError`. It is optimized but never used for the convergence check, so a large weight can keep the stage from converging. See [Advanced](advanced.md#transition-state-losses). |
+| `ts_region_loss` | `dict` or `None` | `None` | The TS region loss: integrands integrated over a window around the predicted transition-state time each iteration. Keys: `names` (required, as for `ts_time_loss`), `window` (required: `{name: fixed, half_width: h}`, `{name: samples, n_samples: k}`, `{name: energy, delta_energy: dE}` or `{name: barrier_fraction, fraction: a}`), `scales` (default all `1.0`), `kwargs`, `schedulers`, `rtol` (default `0.01`) and `atol` (default `0.0`) of the region integral. Needs `track_ts` on in the stage, else `ValueError`. Never used for the convergence check. See [Advanced](advanced.md#ts-region-loss). |
 
 #### Scheduler dict
 
-A scheduler entry has the form:
+A scheduler has the form:
 
 ```yaml
 path_integrand_schedulers:
   pvre:
-    value: 1.0
-    name: cosine          # or 'linear'
-    start_value: 1.0
-    end_value: 0.0
-    last_step: 99
+    name: cosineannealinglr   # any torch.optim.lr_scheduler class, or anneal
+    T_max: 100
 ```
 
-The `name` selects the scheduler class (`linear` or `cosine`); the
-remaining keys are passed to its constructor. Schedulers step once
-per optimization iteration.
+`name` is any class of `torch.optim.lr_scheduler` (case-insensitive)
+except `reducelronplateau`, popcornn's `anneal` (`end_value`,
+`total_iters`, `shape`), or a class added with `register_scheduler`
+(example in [Custom schedulers](advanced.md#custom-schedulers));
+every other key is passed to the class's constructor, so each class
+takes its own arguments (`T_max`, `gamma`, `milestones`, …). The
+scheduled value starts from its configured value (the scale, parameter
+or learning rate). Every scheduler steps once per optimization
+iteration, and each stage restarts them. See
+[Advanced](advanced.md#schedulers).
 
 ## Shipped example: `gg3.yaml`
 

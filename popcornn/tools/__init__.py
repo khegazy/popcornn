@@ -6,10 +6,13 @@ from .configs import import_run_config, import_yaml  # , import_path_config
 from .images import Images, process_images
 from .integrand import (
     INTEGRAND_VARIABLES,
+    INTEGRATION_ENVELOPES,
     PATH_INTEGRANDS,
     PathIntegrand,
     build_integrand_terms,
     evaluate_integrand_sum,
     register_integrand,
+    register_integration_envelope,
 )
 from .integrator import PathIntegrator, SamplesCache
+from .scheduler import SCHEDULERS, register_scheduler

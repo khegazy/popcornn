@@ -244,7 +244,16 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
         ({"names": ["nope"]}, ValueError, "Unknown integrand"),
         ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
         ({"names": ["F_mag"], "scheduler": {}}, TypeError, "unexpected keyword"),
-        ({"names": ["F_mag"], "schedulers": {}}, TypeError, "unexpected keyword"),
+        (
+            {"names": ["F_mag"], "schedulers": {"E": {"name": "anneal"}}},
+            ValueError,
+            "schedulers have keys not in names",
+        ),
+        (
+            {"names": ["F_mag"], "schedulers": {"F_mag": {"name": "nope"}}},
+            ValueError,
+            "Unknown scheduler",
+        ),
         (["F_mag"], TypeError, "ts_time_loss must be a dict"),
     ],
     ids=[
@@ -252,7 +261,8 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
         "unknown_name",
         "count_mismatch",
         "scheduler",
-        "schedulers",
+        "schedulers_stray_name",
+        "schedulers_unknown_class",
         "not_a_dict",
     ],
 )

@@ -12,12 +12,17 @@ themselves stay pure and never reach into the path object. The docs page
 
 from __future__ import annotations
 
+import inspect
 import logging
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 import torch
+
+from popcornn.tools.registry import register
+from popcornn.tools.scheduler import ScheduledValue
 
 logger = logging.getLogger(__name__)
 
@@ -278,39 +283,35 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     ValueError
         If ``name`` is a built-in integrand's name.
     """
-    if not isinstance(name, str):
-        raise TypeError(f"register_integrand: name must be a str; got {name!r}.")
-    if not (
-        isinstance(integrand_class, type) and issubclass(integrand_class, PathIntegrand)
-    ):
-        raise TypeError(
-            "register_integrand: integrand_class must be a subclass of "
-            f"PathIntegrand; got {integrand_class!r}."
-        )
-    if name in BUILTIN_INTEGRANDS:
-        raise ValueError(
-            f"register_integrand: {name!r} is a built-in integrand's name; "
-            "choose another name."
-        )
-    if name in PATH_INTEGRANDS:
-        logger.warning(
-            f"register_integrand: {name!r} named {PATH_INTEGRANDS[name].__name__}; "
-            f"it now names {integrand_class.__name__}."
-        )
-    PATH_INTEGRANDS[name] = integrand_class
+    register(
+        PATH_INTEGRANDS,
+        BUILTIN_INTEGRANDS,
+        name,
+        integrand_class,
+        valid=isinstance(integrand_class, type)
+        and issubclass(integrand_class, PathIntegrand),
+        expected="integrand_class must be a subclass of PathIntegrand",
+        caller="register_integrand",
+        kind="integrand",
+        logger=logger,
+    )
 
 
 @dataclass
 class IntegrandTerm:
-    """One ``(name, integrand, scale)`` entry in an integrand sum."""
+    """One ``(name, integrand, scale)`` entry in an integrand sum.
+
+    ``scale`` is a ``ScheduledValue``: its ``value`` is the weight at the
+    current optimizer step, constant unless the term has a scheduler.
+    """
 
     name: str
     integrand: PathIntegrand
-    scale: float
+    scale: ScheduledValue
 
 
 def build_integrand_terms(
-    names, scales=None, kwargs=None, extra_variables=()
+    names, scales=None, kwargs=None, extra_variables=(), schedulers=None
 ) -> list[IntegrandTerm]:
     """Look ``names`` up in ``PATH_INTEGRANDS``, instantiate, pair with scales.
 
@@ -330,12 +331,17 @@ def build_integrand_terms(
     extra_variables : tuple of str, default ()
         Variables the caller provides beyond ``INTEGRAND_VARIABLES`` (the TS
         loss's ``reactant_energy`` and ``product_energy``).
+    schedulers : dict[str, dict] or None
+        Per-term schedulers of the scale, keyed by name: settings of
+        ``popcornn.tools.scheduler.build_scheduler``, which start from the
+        term's scale. A term without an entry keeps its scale constant.
 
     Raises
     ------
     ValueError
         On unknown names, duplicate names, scale-length mismatch, ``kwargs``
-        keys that don't appear in ``names``, an integrand whose ``requires``
+        or ``schedulers`` keys that don't appear in ``names``, a scheduler
+        that ``build_scheduler`` rejects, an integrand whose ``requires``
         is a string instead of a tuple of names, or an integrand that requires
         a variable outside ``INTEGRAND_VARIABLES`` and ``extra_variables``.
     """
@@ -357,14 +363,15 @@ def build_integrand_terms(
             f"number of scales ({len(scales)})."
         )
 
-    if kwargs is None:
-        kwargs = {}
-    stray = set(kwargs) - set(names)
-    if stray:
-        raise ValueError(
-            f"The integrand kwargs have keys not in names: {sorted(stray)}; "
-            f"names = {names}."
-        )
+    kwargs = kwargs or {}
+    schedulers = schedulers or {}
+    for label, per_term in (("kwargs", kwargs), ("schedulers", schedulers)):
+        stray = set(per_term) - set(names)
+        if stray:
+            raise ValueError(
+                f"The integrand {label} have keys not in names: {sorted(stray)}; "
+                f"names = {names}."
+            )
 
     available = (*INTEGRAND_VARIABLES, *extra_variables)
     seen: set[str] = set()
@@ -394,7 +401,13 @@ def build_integrand_terms(
                     f"{list(available)}; the docs page 'Custom integrands' "
                     "says where each variable is available."
                 )
-        terms.append(IntegrandTerm(name=name, integrand=integrand, scale=float(scale)))
+        terms.append(
+            IntegrandTerm(
+                name=name,
+                integrand=integrand,
+                scale=ScheduledValue(scale, schedulers.get(name)),
+            )
+        )
     return terms
 
 
@@ -477,6 +490,248 @@ def resolve_variables(
     }
 
 
+def sine_envelope(s):
+    """``(1 - cos(pi s))/2``. Smooth at the midpoint (zero slope at s = 1)."""
+    return (1 - torch.cos(torch.pi * s)) / 2
+
+
+def poly_envelope(s, order=1.0):
+    """``s ** order``, ``order > 0``. A corner at the midpoint (its slope at
+    s = 1 is ``order``), which costs the adaptive quadrature refinement."""
+    if order <= 0:
+        raise ValueError(f"integration_envelope.order must be > 0; it is {order}.")
+    return s**order
+
+
+def gauss_envelope(s, variance):
+    """``exp(-16 (1 - s)^2 / variance) - (1 - s) exp(-16 / variance)``,
+    ``variance > 0``: a Gaussian about the midpoint, minus the linear term
+    that makes it 0 at s = 0 (the form of popcornn before 0.2.0). The linear
+    term leaves a corner of size ``exp(-16 / variance)`` at the midpoint."""
+    if variance <= 0:
+        raise ValueError(
+            f"integration_envelope.variance must be > 0; it is {variance}."
+        )
+    return torch.exp(-16 * (1 - s) ** 2 / variance) - (1 - s) * math.exp(-16 / variance)
+
+
+def sine_gauss_envelope(s, variance):
+    """The product of ``sine_envelope`` and ``gauss_envelope``."""
+    return sine_envelope(s) * gauss_envelope(s, variance)
+
+
+# The integration envelopes by name: functions e(s, **parameters) of
+# s in [0, 1], with e(0) = 0 and e(1) = 1. Their arguments after s are their
+# parameters, which can be scheduled; an argument without a default is required.
+INTEGRATION_ENVELOPES = {
+    "sine": sine_envelope,
+    "poly": poly_envelope,
+    "gauss": gauss_envelope,
+    "sine_gauss": sine_gauss_envelope,
+}
+# The names above, which register_integration_envelope never replaces.
+BUILTIN_INTEGRATION_ENVELOPES = frozenset(INTEGRATION_ENVELOPES)
+# Names an envelope parameter cannot have: IntegrationEnvelope's own arguments.
+_RESERVED_PARAMETERS = frozenset({"name", "strength", "schedulers"})
+
+
+def register_integration_envelope(name: str, envelope) -> None:
+    """Make a user-defined integration envelope usable by name.
+
+    After registration, ``name`` works as ``integration_envelope.name``. Call
+    it before ``Popcornn.optimize_path``. Registering a user name again
+    replaces the earlier function and logs a warning.
+
+    Parameters
+    ----------
+    name : str
+        The envelope's name. It cannot be a built-in name
+        (``BUILTIN_INTEGRATION_ENVELOPES``).
+    envelope : function
+        ``e(s, <parameter>=<default>, ...)``: a Python function of the tensor
+        ``s`` in [0, 1], with ``e(0) = 0`` and ``e(1) = 1``, returning a
+        tensor of the shape of ``s``. Its arguments after ``s`` are its
+        parameters: each is set in ``integration_envelope`` by name, can be
+        scheduled, and is required unless it has a default. A parameter
+        cannot be named ``name``, ``strength`` or ``schedulers``, and there
+        can be no ``*args`` or ``**kwargs``. To reject a parameter value,
+        raise ``ValueError``. ``IntegrationEnvelope`` checks the shape,
+        ``e(0) = 0`` and ``e(1) = 1`` whenever it is built or evaluated.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str, or ``envelope`` is not such a function.
+    ValueError
+        If ``name`` is a built-in envelope's name.
+    """
+    arguments = (
+        list(inspect.signature(envelope).parameters.values())
+        if inspect.isfunction(envelope)
+        else []
+    )
+    # s is passed by position and the parameters by name, so *args and
+    # **kwargs could never be set.
+    named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    register(
+        INTEGRATION_ENVELOPES,
+        BUILTIN_INTEGRATION_ENVELOPES,
+        name,
+        envelope,
+        valid=bool(arguments)
+        and arguments[0].kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        and all(argument.kind in named for argument in arguments[1:])
+        and not _RESERVED_PARAMETERS & {argument.name for argument in arguments[1:]},
+        expected="envelope must be a Python function e(s, ...) whose other "
+        "arguments are its parameters, named (no *args or **kwargs) and none "
+        "named name, strength or schedulers",
+        caller="register_integration_envelope",
+        kind="integration envelope",
+        logger=logger,
+    )
+
+
+class IntegrationEnvelope:
+    r"""An integration envelope: a weight in time on the path integral.
+
+    The path integral becomes :math:`\int_{t_0}^{t_1} w(t)\, L(t)\, dt` with
+
+    .. math::
+        w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
+        s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2}, \qquad
+        t_m = \frac{t_0 + t_1}{2},
+
+    where :math:`t_0, t_1` are the integration bounds, :math:`\lambda` is
+    ``strength``, and :math:`s` runs from 0 at the bounds to 1 at their
+    midpoint :math:`t_m`. The envelope function :math:`e` is 0 at
+    :math:`s = 0` and 1 at :math:`s = 1`, so :math:`w` is 1 at the bounds and
+    :math:`1/(1 + \lambda)` at :math:`t_m`: the path's ends are weighted more
+    than its middle, and scheduling ``strength`` to 0 weights every time
+    evenly. This is the curriculum of Hegazy et al., arXiv:2611.22272 (2026),
+    Supplementary Note D. The envelope functions are those of
+    ``INTEGRATION_ENVELOPES``: ``sine_envelope``, ``poly_envelope``
+    (``order``), ``gauss_envelope`` and ``sine_gauss_envelope``
+    (``variance``), and any added with ``register_integration_envelope``.
+
+    The weight depends on :math:`t` alone, so the gradient of the weighted
+    integral is :math:`\int w(t)\, \partial L/\partial\theta\, dt`.
+
+    Parameters
+    ----------
+    name : str
+        The envelope's name in ``INTEGRATION_ENVELOPES``.
+    strength : float
+        :math:`\lambda \geq 0`, the starting value; schedule it to 0 to end
+        with an even weight.
+    schedulers : dict[str, dict], optional
+        Schedulers of ``strength`` or of the envelope's parameters, keyed by
+        parameter: settings of ``popcornn.tools.scheduler.build_scheduler``,
+        which start from the parameter's value.
+    **parameters
+        The envelope's parameters by name, for example ``order`` or
+        ``variance``; one with a default in the envelope's function may be
+        left out.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is unknown, a parameter is given to an envelope that does
+        not use it or a required one is missing, a scheduler names a
+        parameter the envelope does not use, ``strength`` is below 0, or the
+        envelope rejects its parameters or does not return a tensor of the
+        shape of s that is 0 at s = 0 and 1 at s = 1, here or (after
+        scheduling) when the weight is evaluated.
+    """
+
+    def __init__(self, name, strength, schedulers=None, **parameters):
+        if name not in INTEGRATION_ENVELOPES:
+            raise ValueError(
+                f"integration_envelope.name must be one of "
+                f"{sorted(INTEGRATION_ENVELOPES)}; got {name!r}."
+            )
+        self.name = name
+        self.function = INTEGRATION_ENVELOPES[name]
+        # The envelope's parameters: its arguments after s, with defaults.
+        defaults = {
+            argument.name: argument.default
+            for argument in list(inspect.signature(self.function).parameters.values())[
+                1:
+            ]
+        }
+        for parameter in parameters:
+            if parameter not in defaults:
+                raise ValueError(
+                    f"The {name!r} integration envelope does not use {parameter}."
+                )
+        values = {
+            parameter: parameters.get(parameter, default)
+            for parameter, default in defaults.items()
+        }
+        for parameter, value in values.items():
+            if value is inspect.Parameter.empty:
+                raise ValueError(
+                    f"The {name!r} integration envelope needs {parameter}."
+                )
+        schedulers = schedulers or {}
+        # The scheduled parameters: strength and the envelope's own.
+        self.settings = {
+            parameter: ScheduledValue(value, schedulers.get(parameter))
+            for parameter, value in {"strength": strength, **values}.items()
+        }
+        stray = set(schedulers) - set(self.settings)
+        if stray:
+            raise ValueError(
+                f"integration_envelope.schedulers has keys {sorted(stray)}, which "
+                f"are not parameters of the {name!r} envelope: {list(self.settings)}."
+            )
+        self.check_settings()
+
+    def check_settings(self) -> tuple[float, dict[str, float]]:
+        """Check the current values and return them: ``strength`` and the
+        envelope's parameters.
+
+        Raises
+        ------
+        ValueError
+            If ``strength`` is below 0, or the envelope rejects its parameters,
+            does not return a tensor of the shape of ``s``, or is not 0 at
+            s = 0 and 1 at s = 1 (to 1e-10).
+        """
+        parameters = {name: setting.value for name, setting in self.settings.items()}
+        strength = parameters.pop("strength")
+        if strength < 0:
+            raise ValueError(
+                f"integration_envelope.strength must be >= 0; it is {strength} "
+                "(scheduled values included)."
+            )
+        # s = 0 and s = 1, of shape [N, 1] like the s of __call__, where an
+        # envelope of another shape would broadcast w(t) L(t) to [N, N].
+        s = torch.tensor([[0.0], [1.0]], dtype=torch.float64)
+        ends = self.function(s, **parameters)
+        if not (
+            isinstance(ends, torch.Tensor)
+            and ends.shape == s.shape
+            and torch.allclose(ends.to(s.dtype), s, rtol=0.0, atol=1e-10)
+        ):
+            raise ValueError(
+                f"The {self.name!r} integration envelope must return a tensor of "
+                f"the shape of s, 0 at s = 0 and 1 at s = 1; at s = {s.tolist()} "
+                f"with {parameters} it gives {ends!r}."
+            )
+        return strength, parameters
+
+    def __call__(self, time, t_init, t_final):
+        """The weight ``w(t)``, ``[N, 1]``, at ``time`` (``[N, 1]``) for the
+        integration bounds ``t_init`` and ``t_final``."""
+        strength, parameters = self.check_settings()
+        s = 1 - (time - (t_init + t_final) / 2).abs() / ((t_final - t_init) / 2)
+        # Rounding can put s slightly below 0 at a bound (padaquad evaluates
+        # panel ends), where s ** order is NaN for a non-integer order.
+        s = s.clamp(0.0, 1.0)
+        return 1 / (1 + strength * self.function(s, **parameters))
+
+
 # TODO: A sum of integrands could have its own class that handles this logic
 # internally. Its callers are PathIntegrator and the TS loss.
 def evaluate_integrand_sum(
@@ -487,8 +742,9 @@ def evaluate_integrand_sum(
     cache=None,
     also_resolve=(),
     extra_variables=None,
+    weight=None,
 ):
-    """Resolve variables once, then return ``Σ scale_i · integrand_i(variables)``.
+    """Resolve variables once, then return ``w(t) Σ scale_i · integrand_i(variables)``.
 
     Each term's ``evaluate`` receives only the variables in its ``requires``,
     so reading an undeclared variable raises ``KeyError``.
@@ -503,6 +759,10 @@ def evaluate_integrand_sum(
     extra_variables : dict, optional
         Variables beyond ``INTEGRAND_VARIABLES``, added to the resolved ones
         (the TS loss's ``reactant_energy`` and ``product_energy``).
+    weight : callable, optional
+        ``w(t)``: a function of ``eval_time`` returning ``[N, 1]`` weights that
+        multiply the sum (the path integral's ``IntegrationEnvelope``). None
+        weights every time by 1.
 
     Returns
     -------
@@ -533,6 +793,8 @@ def evaluate_integrand_sum(
                 f"Integrand {term.name!r} returned shape {tuple(value.shape)}; "
                 f"integrands must return shape {expected} here, one value per time."
             )
-        total = total + term.scale * value
+        total = total + term.scale.value * value
+    if weight is not None:
+        total = total * weight(eval_time)
 
     return total, variables

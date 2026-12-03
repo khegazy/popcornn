@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import torch
 
 from popcornn import Popcornn
@@ -150,6 +152,18 @@ def starting_mesh(seed: int) -> torch.Tensor:
         msg = f"starting_mesh({seed}) is not strictly increasing; choose another seed."
         raise ValueError(msg)
     return mesh
+
+
+def cheap_integrator_settings() -> dict:
+    """The settings of the ``cheap_integrator_params`` fixture (conftest.py,
+    whose docstring explains each), for code outside a test function. A new
+    dict on every call."""
+    return {
+        **CHEAP_TOLERANCES,
+        "max_batch": 500,
+        "runtime_checks": True,
+        "initial_mesh": starting_mesh(TEST_SEED),
+    }
 
 
 def progress_table_rows(screen: list[str]) -> list[dict[str, str]]:
@@ -340,8 +354,33 @@ def integrand_reference(
     return value.detach(), torch.cat([g.reshape(-1) for g in grads])
 
 
-def mb_stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:
-    """A Muller-Brown pvre stage dict, as a YAML config would give it.
+# Gauss-Legendre nodes per interval of gauss_legendre.
+GL_NODES = 200
+
+
+def gauss_legendre(
+    edges: list[float], path: BasePath
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Gauss-Legendre nodes and weights, ``GL_NODES`` on each interval between
+    consecutive ``edges``, in the path's dtype and device: the ``times``
+    (``[K, 1]``) and ``weights`` (``[K]``) of ``integrand_reference``."""
+    x, w = np.polynomial.legendre.leggauss(GL_NODES)
+    times, weights = [], []
+    for lo, hi in itertools.pairwise(edges):
+        times.append(0.5 * (hi - lo) * x + 0.5 * (hi + lo))
+        weights.append(0.5 * (hi - lo) * w)
+    as_tensor = {"dtype": path.dtype, "device": path.device}
+    return (
+        torch.tensor(np.concatenate(times), **as_tensor)[:, None],
+        torch.tensor(np.concatenate(weights), **as_tensor),
+    )
+
+
+def mb_stage(
+    integrator_params: dict, n_iter: int = 1, potential: str = "muller_brown", **keys
+) -> dict:
+    """A stage dict on ``potential`` (Muller-Brown by default), as a YAML
+    config would give it; pvre unless ``integrator_params`` names integrands.
 
     ``keys`` are extra stage keys (``track_ts``) or, under ``optimizer``,
     extra ``optimizer_params`` (the TS-loss keys).
@@ -349,8 +388,8 @@ def mb_stage(integrator_params: dict, n_iter: int = 1, **keys) -> dict:
     optimizer_params = {"optimizer": {"name": "adam", "lr": 1e-3}}
     optimizer_params.update(keys.pop("optimizer", {}))
     return {
-        "potential_params": {"name": "muller_brown"},
-        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
+        "potential_params": {"name": potential},
+        "integrator_params": {"path_integrand_names": "pvre", **integrator_params},
         "optimizer_params": optimizer_params,
         "num_optimizer_iterations": n_iter,
         **keys,
