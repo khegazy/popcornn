@@ -232,9 +232,8 @@ fewer points if that call runs out of memory.
 **{meth}`~popcornn.Popcornn.get_ts`** returns the
 {term}`transition state` found at the end of the last stage, evaluated on
 the last stage's potential. The `ase.Atoms` holds the energy and forces (eV
-and eV/Å for most atomistic potentials; see {ref}`units`) in a
-`SinglePointCalculator`, so `atoms.get_potential_energy()` and
-`atoms.get_forces()` work. Its ASE velocities are set to
+and eV/Å for most atomistic potentials; see {ref}`units`), so
+`atoms.get_potential_energy()` and `atoms.get_forces()` work. When the last stage took your ASE calculator ({confval}`potential_params.calculator`), the calculator itself is attached, with its energy and forces computed at the TS, so the TS can go straight to a saddle-point optimizer (see {ref}`your-own-ase-calculator`); otherwise they are frozen in a `SinglePointCalculator`. Its ASE velocities are set to
 $\mathrm{d}x/\mathrm{d}t$, the derivative of the positions along the path,
 which is not a physical velocity; ASE stores velocities as momenta (mass
 times velocity), so the `momenta` column of an XYZ file written from it

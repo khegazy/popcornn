@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+A stage can take your own ASE calculator as its potential, and the TS comes back with that calculator attached, so one calculator object relaxes the endpoints, finds the path and refines the TS.
+
+### Added
+
+- `potential_params: {calculator: calc}` (Python only): any ASE calculator as a stage's potential, in place of `name`. For fairchem's `FAIRChemCalculator` (UMA), MACE's `MACECalculator` (including `mace_mp()` and `mace_off()`) and NewtonNet's `MLAseCalculator`, popcornn runs the calculator's own PyTorch model on batches of configurations and differentiates it exactly, in the model's own precision and on its own device, without changing the calculator. Any other calculator runs through the new `CalculatorPotential` (`popcornn.potentials.calculator`), one configuration at a time, with the Hessian-vector products the force-based losses need taken by central finite differences of its forces (`finite_difference_step`, default 1e-3 Å), about three calculator calls per point of the path integral. See the [potentials page](https://khegazy.github.io/popcornn/user_guide/potentials.html#your-own-ase-calculator).
+- `BasePotential.calculator`: the ASE calculator a potential evaluates, or None for a potential built by name.
+- A native calculator is checked when the stage is built: popcornn calls it once on the reactant through ASE and compares its own run of the model with it. If they differ, if the forces cannot be differentiated, or if popcornn cannot run the model (for example after a change in the MLIP package), it logs a warning and uses the finite-difference route instead.
+- `Images.template`: a copy of the first input image as given. Calculator stages hand the calculator copies of it with only the positions changed, so it sees your `atoms.info` (charge and spin included, with no defaults filled in by popcornn) and per-atom arrays; the TS of such a stage is built from it too.
+- The `mace` and `newtonnet` potentials take `calculator=` (a `MACECalculator` or a NewtonNet `MLAseCalculator`) in place of `model_path`, and `uma` takes a `FAIRChemCalculator` in place of `model_name` and `task_name`. A MACE calculator's configurations are converted as the calculator converts them, with periodic copies and without the 32-neighbor cap of `name: mace`; a committee of models is averaged, as the calculator averages it.
+
+### Changed
+
+- `get_ts()` returns the TS with the last stage's calculator attached when that stage took one, with the calculator's energy and forces computed at the TS, so it can go straight to `ase.io.write` or a saddle-point optimizer such as Sella. A last stage given by `name` still returns a `SinglePointCalculator`.
+- `get_potential(name=None, calculator=None, **kwargs)`: `name` is optional when `calculator` is given; giving both or neither raises `ValueError`, as does a stage's `potential_params` with both or neither.
+- `newtonnet` builds the neighbor list of each configuration separately and batches them. NewtonNet's builder considers every pair of the atoms it is given, so building it for a whole batch at once cost the square of the batch's atom count; the edges are the same.
+
+### Fixed
+
+- `name: uma` returned energies and forces detached from the positions with fairchem-core 2.26 (whose predictor detaches its outputs unless the model is in training mode), so the force-based losses got no gradient through the forces, and nothing failed. The model is now called directly, with only the force head set to keep its graph during the call, and put back afterwards; this also works with predictors that fairchem compiled or whose experts it merged.
+
 ## [0.7.0] - 2026-12-03
 
 The TS loss and the TS region loss move into their own classes and take their settings as one dict each. Users can now write their own integrands and use them in the path integral, the TS loss and the TS region loss. Schedulers return: the weights of the path integral, the TS loss and the TS region loss can change during a stage, driven by any `torch.optim.lr_scheduler` class, and the path integral can be weighted in time by an integration envelope. The documentation website is rebuilt with Sphinx, with a configuration reference generated from the docstrings and plain-text copies of the site for AI agents.

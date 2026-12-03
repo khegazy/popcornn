@@ -22,10 +22,7 @@ Three things to know before the first run:
   targets the transition state. Refine the reported transition state with a
   saddle-point optimizer, and run an intrinsic reaction coordinate
   calculation from it if you need the minimum-energy path.
-- **The energy model must be a PyTorch model whose forces can be
-  differentiated**, because each iteration differentiates the forces along
-  the path. popcornn runs on MLIPs and analytic potentials, not on a
-  quantum-chemistry code.
+- **Each iteration differentiates the forces along the path.** popcornn does this exactly, and fast, for PyTorch models: the analytic potentials, UMA, MACE and NewtonNet, given by name or as your own ASE calculator. Any other ASE calculator also works, with the derivatives taken by finite differences of its forces, at about three calculator calls per point of the path; that suits fast models, not a quantum-chemistry code.
 
 ## Installation
 

@@ -164,7 +164,7 @@ on an A100 GPU and 105 to 366 s on 8 CPU threads (see
 - **The stage.** Replace the UMA stage's `potential_params` with
   `{name: mace, model_path: path/to/model.model}`, a MACE model saved
   whole with `torch.save`, such as the MACE-OFF `.model` files; the other
-  keys of the stage stay as they are. See {ref}`mace`.
+  keys of the stage stay as they are. See {ref}`mace`. In Python, `{"calculator": calc}` with your `MACECalculator` (for example `mace_off()`) works too, and also handles periodic boxes; see {ref}`your-own-ase-calculator`.
 - **The install.** `pip install mace-torch`, plus the `torch-cluster`
   wheel that matches your PyTorch and CUDA versions; without
   `torch-cluster` the stage fails at its first evaluation. See
@@ -180,9 +180,17 @@ on an A100 GPU and 105 to 366 s on 8 CPU threads (see
 
 ### The same run in Python
 
+In Python, the UMA stage can take the calculator you relaxed the endpoints with, `calc` below, instead of a `name`: popcornn then runs that calculator's own model, and returns the TS with the calculator attached (see {ref}`your-own-ase-calculator`). Any ASE calculator works this way; those of UMA, MACE and NewtonNet run as fast as the potential by `name`.
+
 ```python
 from ase.io import read, write
+from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from popcornn import Popcornn
+
+# The calculator of step 1.
+calc = FAIRChemCalculator(
+    pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda"), task_name="omol"
+)
 
 images = read("my_reaction.xyz", index=":")
 for atoms in images:
@@ -209,11 +217,7 @@ converged = mep.optimize_path(
         "track_ts": False,  # no TS search in the interpolation stage
     },
     {
-        "potential_params": {
-            "name": "uma",
-            "model_name": "uma-s-1p1",
-            "task_name": "omol",
-        },
+        "potential_params": {"calculator": calc},  # or {"name": "uma", ...} as in the YAML
         "integrator_params": {
             "path_integrand_names": "pvre",
             "rtol": 1.0,
@@ -280,6 +284,8 @@ from ase.io import read
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from sella import IRC, Sella
 
+# After the Python run of step 3 with {"calculator": calc}, mep.get_ts() comes
+# back with calc attached: ts = mep.get_ts() replaces the four lines below.
 predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
 ts = read("popcornn_ts.xyz")
 ts.info.update(charge=0, spin=1)  # as in the popcornn run

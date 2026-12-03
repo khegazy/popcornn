@@ -26,6 +26,46 @@ optimization_params:
 In Python, {func}`~popcornn.potentials.get_potential` builds a potential by
 the same name. An unknown name raises `ValueError`.
 
+In Python, a stage can instead take the ASE calculator you already use, with {confval}`potential_params.calculator` in place of `name`; see {ref}`your-own-ase-calculator`. This is the simplest way to run popcornn on an MLIP.
+
+(your-own-ase-calculator)=
+## Your own ASE calculator
+
+Pass the calculator object itself as the stage's potential. The same object then relaxes the endpoints, finds the path and refines the TS, so all three steps use the same model, task, precision and device, and popcornn loads nothing a second time:
+
+```python
+from fairchem.core import FAIRChemCalculator, pretrained_mlip
+from sella import Sella
+
+calc = FAIRChemCalculator(
+    pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda"), task_name="omol"
+)
+# ... relax the reactant and the product with calc, then:
+mep.optimize_path(
+    {"potential_params": {"name": "repel"}, ...},  # geodesic interpolation
+    {"potential_params": {"calculator": calc}, ...},  # the TS-finding stage
+)
+ts = mep.get_ts()  # ts.calc is calc, with its energy and forces at the TS
+Sella(ts).run(fmax=0.01)
+```
+
+A calculator is a Python object, so it cannot be given in a YAML file; there, use the potential's `name` and keys as before. The two ways can be mixed: a stage by name, such as `repel`, followed by a stage on a calculator.
+
+**How popcornn runs it.** popcornn's losses need the derivative of the forces with respect to the positions, which an ASE calculator does not return. popcornn gets it in one of two ways:
+
+| Calculator | How it runs | Cost |
+| --- | --- | --- |
+| fairchem's `FAIRChemCalculator` (UMA), MACE's `MACECalculator` (including `mace_mp()` and `mace_off()`), NewtonNet's `MLAseCalculator` | Natively: popcornn calls the calculator's own PyTorch model on whole batches of configurations and differentiates it exactly by {term}`autograd`. Each configuration is converted as the calculator converts it, so the results are the calculator's: for MACE this includes periodic copies and no neighbor cap, unlike `name: mace`. | Like the potential by `name`. |
+| Any other ASE calculator, including other MLIPs, semiempirical methods and DFT codes | Generically ({class}`~popcornn.potentials.calculator.CalculatorPotential`): the calculator is called one configuration at a time, and the derivative of the forces along the direction the loss needs (a Hessian-vector product) is a central finite difference of two more force calls. | About three calculator calls per point of the path integral, one after the other. |
+
+When a stage is built, popcornn calls a native calculator once on the reactant, through ASE, and checks that its own run of the model gives the same energy and forces, with forces it can differentiate. If not, or if the calculator's package has changed in a way popcornn does not know, it logs a warning and runs the calculator by the generic route instead.
+
+The generic route takes one more key, `finite_difference_step`, the displacement of the finite difference in Å (default `1e-3`, which suits forces computed in single or double precision). It assumes the forces are the negative gradient of the energy; for a model that predicts forces directly, the derivative is approximate. Both routes hand the calculator copies of your first image with only the positions changed: its `atoms.info` (such as `charge` and `spin`) and per-atom arrays (such as initial magnetic moments) as you set them, with no defaults filled in by popcornn, so that the calculator sees what it sees on your own structures. Constraints are left out, so the forces are the raw ones.
+
+**What popcornn does not do to your calculator.** It does not copy it, retrain it, or change its settings: the model's weights never join the path's parameters, and a native calculator's model runs in its own precision and on its own device, with the positions converted to them and the results converted back. The calculator's `results` afterwards are those of the last structure it evaluated.
+
+**The TS comes back with the calculator.** {meth}`~popcornn.Popcornn.get_ts` attaches the calculator of the last stage to the TS and computes the energy and forces there, so `ts.get_potential_energy()`, `ts.get_forces()`, `ase.io.write` and a saddle-point optimizer all use it directly. An ASE calculator holds the results of its last call only: ASE recomputes them when you ask the TS again after using the calculator on another structure, but `ase.io.write` reads them as they are, so write the TS before you use the calculator elsewhere, or call `ts.get_potential_energy()` again first. A last stage given by `name` returns the TS with its energy and forces frozen in a `SinglePointCalculator`, as before.
+
 (built-in-analytic-potentials)=
 ## Built-in analytic and pair potentials
 
@@ -123,7 +163,7 @@ Keys: `model_name`, a UMA checkpoint name such as `uma-s-1p1`, and
 `task_name`, the chemical domain whose output the model uses: `omol`
 (molecules), `omat` (inorganic materials), `oc20` (catalysis on surfaces),
 `odac` (metal-organic frameworks) or `omc` (molecular crystals). Both are
-required; see {class}`~popcornn.potentials.uma.UMAPotential`.
+required; see {class}`~popcornn.potentials.uma.UMAPotential`. In Python, your own `FAIRChemCalculator` as `{"calculator": calc}` replaces both, with its own task, precision, device and inference settings (see {ref}`your-own-ase-calculator`).
 
 The wrapper also passes the total charge, the spin and the tags from the
 images to the model. Only `omol` uses the charge and the spin, and you must
@@ -150,6 +190,8 @@ is needed. Mixed `pbc` such as `[True, True, False]`, which
 
 Key: `model_path`, a MACE model saved whole with `torch.save` (not a state
 dictionary); see {class}`~popcornn.potentials.mace.MacePotential`.
+
+In Python, passing your `MACECalculator` (for example from `mace_off()` or `mace_mp()`) as `{"calculator": calc}` avoids the limits below: popcornn then builds each configuration's input as the calculator does, with periodic copies, no neighbor cap, and the calculator's precision, head and units (see {ref}`your-own-ase-calculator`). The rest of this section is about `name: mace`.
 
 The `.model` files that MACE distributes are of this kind: MACE's own ASE
 calculator loads them with `torch.load` in the same way. They include the

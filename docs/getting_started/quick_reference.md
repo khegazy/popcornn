@@ -60,6 +60,7 @@ from popcornn import Popcornn
 mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
 converged = mep.optimize_path(
     {
+        # Or {"calculator": calc}, your own ASE calculator, which get_ts attaches.
         "potential_params": {
             "name": "uma",
             "model_name": "uma-s-1p1",
@@ -106,7 +107,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | --- | --- |
 | {confval}`initialization_params.images` | The reactant, optional intermediates, and the product ({ref}`accepted-inputs`). |
 | {confval}`path_params.name` | No default; `mlp` for every real run ({ref}`available-representations`). |
-| {confval}`potential_params.name` | Per stage; plus that potential's own required keys, for example `model_name` and `task_name` for `uma` ({doc}`../user_guide/potentials`). |
+| {confval}`potential_params.name` | Per stage; plus that potential's own required keys, for example `model_name` and `task_name` for `uma` ({doc}`../user_guide/potentials`). In Python, {confval}`potential_params.calculator` (your ASE calculator) can replace them ({ref}`your-own-ase-calculator`). |
 | {confval}`integrator_params.path_integrand_names` | Per stage; without it the stage raises `ValueError` ({ref}`loss-functions`). |
 | {confval}`optimizer_params.optimizer` | Per stage: a `torch.optim` class name and its arguments. |
 
@@ -131,7 +132,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | Output | What it is |
 | --- | --- |
 | `optimize_path(...)` return value, also `mep.converged` | One bool per stage: True if the convergence check ended the stage. Not proof of a TS. |
-| `mep.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates). Raises `ValueError` without a TS. |
+| `mep.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates); when the last stage took your ASE calculator, that calculator is attached. Raises `ValueError` without a TS. |
 | `mep.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
 | `mep.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
 | `mep.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.paths.base_path.BasePath.ts_metrics`). |

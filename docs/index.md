@@ -24,7 +24,8 @@ run.optimize_path(
         "integrator_params": {"path_integrand_names": "geodesic"},
         "optimizer_params": adam,
     },
-    # Stage 2: move the path across the lowest barrier on the MLIP.
+    # Stage 2: move the path across the lowest barrier on the MLIP. In Python,
+    # {"calculator": calc} also works: your own ASE calculator, attached to the TS.
     {
         "potential_params": {
             "name": "uma",
@@ -101,10 +102,7 @@ errors. Also the starting point for AI agents.
   determined. Refine the reported transition state with a saddle-point
   optimizer, and run an intrinsic reaction coordinate calculation from it if
   you need the minimum-energy path ({ref}`what-the-barrier-is`).
-- **The energy model must be a PyTorch model whose forces can be
-  differentiated.** Each iteration differentiates the forces along the path,
-  so popcornn runs on MLIPs and analytic potentials, not on a
-  quantum-chemistry code ({doc}`user_guide/how_it_works`).
+- **Each iteration differentiates the forces along the path** ({doc}`user_guide/how_it_works`). popcornn does this exactly, and fast, for PyTorch models: the analytic potentials, UMA, MACE and NewtonNet, given by name or as your own ASE calculator. Any other ASE calculator also works, with the derivatives taken by finite differences of its forces, at about three calculator calls per point of the path; that suits fast models, not a quantum-chemistry code ({ref}`your-own-ase-calculator`).
 
 ## Find it fast
 
