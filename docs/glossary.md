@@ -34,6 +34,14 @@ energy units (eV for most atomistic potentials; see
 table. It is always positive, because popcornn only reports a TS that is
 higher than both the reactant and the product.
 
+It is a difference of potential energies on the chosen potential, with no
+zero-point, thermal or entropy corrections, measured from the reactant
+structure you gave (see
+[endpoints must be minima](structures.md#endpoints-must-be-minima)) to an
+unrefined TS. It is therefore not directly comparable with a measured
+activation energy or a free energy of activation; see
+[what the barrier is](concepts.md#what-the-barrier-is).
+
 ## Configuration {#configuration}
 
 The positions of all atoms at one point on the [path](#path): a vector of
@@ -386,7 +394,8 @@ Docstrings give array shapes with these letters:
   `energies_decomposed` raises `ValueError`.
 - `n_atoms`, `n_images`: the number of atoms and of [images](#images).
 - `B`, `C`: the two leading dimensions of a three-dimensional batch of
-  `t` values, `[B, C, 1]`, which the integrator passes to the path.
+  `t` values, `[B, C, 1]`, which a path also accepts. The integrator
+  does not use this form: it passes `t` as `[N, 1]`.
 
 ## Trainable parameters {#trainable-parameters}
 

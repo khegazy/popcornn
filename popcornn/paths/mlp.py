@@ -269,13 +269,6 @@ class MLPpath(BasePath):
         self.mlp = nn.Sequential(*self._layers)
         self.mlp.to(self.device)
 
-        # self.embed = nn.Sequential(
-        #     nn.Linear(1, width, bias=True, dtype=self.dtype, device=self.device),
-        #     self.activation,
-        #     nn.Linear(width, width, bias=True, dtype=self.dtype, device=self.device),
-        # )
-        # self.out = nn.Linear(width, self.final_position.shape[-1], bias=False, dtype=self.dtype, device=self.device)
-
         self._neval = 0
 
         self.base = base if base is not None else LinearPath(**kwargs)
@@ -300,13 +293,6 @@ class MLPpath(BasePath):
         # The network's input is rescaled to t' = 2t - 1 in [-1, 1], so at the
         # midpoint t = 0.5 each first-layer unit's input is just its bias.
         out = self.mlp(2 * time - 1) * (1 - time) * time
-        # mlp_out = (
-        #     self.mlp(2 * time - 1)
-        #     - self.mlp(torch.tensor([1], device=time.device, dtype=self.dtype)) * time
-        #     - self.mlp(torch.tensor([-1], device=time.device, dtype=self.dtype)) * (1 - time)
-        # )
-        # embed = self.embed(2 * time - 1) * (1 - time) * time
-        # out = self.out(embed)
         # Fixed atoms get no correction and follow the base path.
         if self.fix_positions is not None:
             out[:, self.fix_positions] = 0.0

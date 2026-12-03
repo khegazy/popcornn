@@ -298,12 +298,16 @@ class TSRegionLoss(_TSLoss):
             A scheduler of the weight per name (see [Schedulers][schedulers]);
             each starts from the name's scale.
         rtol, atol : float, default 1e-2 and 0.0
-            The relative and absolute tolerances of the region integral,
-            which the adaptive quadrature refines until its error estimate
-            is below the larger of ``atol`` and ``rtol`` times the norm of
-            the integral. The default ``rtol`` is tighter than the path
-            integral's default of 1.0; [TS region loss][ts-region-loss]
-            gives the errors measured with each.
+            The relative and absolute tolerances of the region integral.
+            As in the path integral (see ``rtol`` of
+            [`PathIntegrator`][popcornn.tools.integrator.PathIntegrator]),
+            each panel is accepted on its own once the norm of its error
+            estimate is below the larger of ``atol`` and ``rtol`` times the
+            norm of the current estimate of the whole integral, so the
+            error of the whole integral can be several times that. The
+            default ``rtol`` is tighter than the path integral's default of
+            1.0; [TS region loss][ts-region-loss] gives the errors measured
+            with each.
 
         Raises
         ------
@@ -463,8 +467,8 @@ class TSRegionLoss(_TSLoss):
             )
 
         # "energy" and "barrier_fraction": the connected stretch around the TS
-        # where E >= E* = E_TS - dE, resolved at the samples. The sample
-        # energies are those of the first energy column.
+        # where E >= E* = E_TS - dE, resolved at the samples. The samples'
+        # energies have shape [N, 1] (ts_search allows one energy column).
         energy = samples.energies[:, 0]
         energies = (energy[below].flip(0), energy[above])
         ts_energy = path.ts_energy.to(energy)

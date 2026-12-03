@@ -4,8 +4,10 @@
 Network*) finds the path a chemical reaction takes between a known
 reactant and a known product, and the transition state on it.
 
-You give popcornn the reactant and product structures and a
-[potential](glossary.md#potential) (an energy model). It represents the
+You give popcornn the reactant and product structures, relaxed on the
+same [potential](glossary.md#potential) (an energy model) that it will
+use (see [endpoints must be minima](structures.md#endpoints-must-be-minima)),
+and the potential itself. It represents the
 reaction path as one smooth curve, computed by a small neural network, and
 adjusts the network until the path crosses the lowest energy barrier it can
 find. Because the path is a differentiable function rather than a chain of
@@ -26,8 +28,10 @@ The method is described in Hegazy et al., 2026,
   UMA, ...), which are fast enough to evaluate the many structures along a
   path.
 
-Popcornn's default loss, `pvre`, is built from the forces along the path,
-and each iteration differentiates it with respect to the path's
+Popcornn has no default loss: every stage names its integrands with
+`path_integrand_names`. The `pvre` loss, which the examples and the
+recommended recipe use, is built from the forces along the path, and
+each iteration differentiates it with respect to the path's
 parameters, so each iteration differentiates the forces themselves: it
 needs second derivatives of the energy, where the nudged elastic band
 (NEB) and the growing string method need only the forces (Hegazy et al.,
@@ -53,10 +57,15 @@ path" (Sec. 2.1). Do not read intermediates or a reaction coordinate off
 the path. The reported transition state is not a converged saddle point
 either. For quantitative results, refine it with a saddle-point optimizer
 (for example [Sella](https://github.com/zadorlab/sella)) and run intrinsic
-reaction coordinate (IRC) calculations from the refined saddle point.
+reaction coordinate (IRC) calculations from the refined saddle point;
+[Concepts](concepts.md#what-about-the-transition-state) gives an outline.
 The IRC gives the MEP through that saddle point (in mass-weighted
 coordinates) and checks that it connects your reactant and product; the
-paper recommends this route to the MEP (Sec. 1).
+paper recommends this route to the MEP (Sec. 1). The reported barrier is
+a potential-energy difference on the chosen potential, without
+zero-point, thermal or entropy corrections, so it is not directly
+comparable with a measured activation energy (see
+[what the barrier is](concepts.md#what-the-barrier-is)).
 
 ## How to read these docs
 

@@ -9,9 +9,11 @@ import os
 # Expandable segments avoid that, and must be set before CUDA allocates
 # memory (see docs/memory-and-oom.md, section 1). This overrides any value
 # the user set.
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = (
-    "expandable_segments:True"  # TODO: move this to the integrator
-)
+# TODO: move this assignment to the top of the integrator module, which also
+# runs at import time. It must not move into PathIntegrator itself: an
+# integrator is built per stage, after the path and the potential have
+# already allocated CUDA memory, which is too late.
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import contextlib
 import json
 import logging
@@ -161,7 +163,10 @@ class _StageLogger:
     def converged(self, it, g_2, threshold, patience):
         """Log that the convergence check ended the stage at iteration ``it``.
 
-        ``g_2`` is that iteration's gradient norm of the path integral.
+        ``g_2`` is that iteration's gradient norm of the path integral (the
+        ``grad`` column), in the stage's ``norm``: the Euclidean norm by
+        default, or the largest absolute entry with ``norm: max``, despite
+        the name ``g_2``.
         """
         logger.info(
             f"converged at iter {it}  "
@@ -337,8 +342,12 @@ class Popcornn:
             Run the TS search at every iteration and once at the end of each
             stage, and allow the stage's TS losses. A stage dict passed to
             ``optimize_path`` may set its own ``track_ts``, which overrides
-            this value for that stage. The search costs one evaluation of the
-            path and potential at a few points per iteration.
+            this value for that stage. The search itself costs one evaluation
+            of the path and potential at a few points per iteration. Turning
+            it on also makes every integral compute the energies, forces and
+            velocities at all its points, even when the integrands do not
+            need them; for an integrand that reads only energies or
+            positions, this adds a force evaluation at every point.
         num_record_points : int, default 101
             The number of points ``get_discrete_path`` returns by default.
         device : str or torch.device or None, optional
@@ -680,8 +689,6 @@ class Popcornn:
         optimizer_params: dict[str, Any] | None = None,
         num_optimizer_iterations: int = 1000,
         track_ts: bool | None = None,
-        # output_dir: str | None = None,
-        # output_ase_atoms: bool = True,
         stage_idx: int = 0,
     ):
         """Run one optimization stage and return whether it converged.
@@ -690,9 +697,14 @@ class Popcornn:
         optimizer, then calls ``optimizer.optimization_step`` until the
         convergence check fires or ``num_optimizer_iterations`` is reached,
         logging one table row and one metrics line per iteration. With
-        ``track_ts`` on it then runs one more ``integrate_path``, with the
-        integrator's ``track_loss`` switched on, and ``ts_search``, so that
-        the stage-end line and ``get_ts`` use the final path. A stage with
+        ``track_ts`` on it then runs one more ``integrate_path`` and
+        ``ts_search``, so that the stage-end line and ``get_ts`` use the
+        final path. That call has the integrator's ``track_loss`` switched
+        on, so it also integrates the loss, but nothing reads that value:
+        the stage-end line shows only the TS values, no metrics line is
+        written for it, and the method returns only the convergence flag.
+        The switch costs one loss integral per stage and could be removed.
+        A stage with
         ``track_ts`` off instead clears the path's TS fields once the stage
         is built and before its first iteration, so that its rows, its
         stage-end line and ``get_ts`` never show the TS of an earlier stage.
@@ -737,10 +749,6 @@ class Popcornn:
                 f"({type(track_ts).__name__}) in stage {stage_idx}."
             )
 
-        # Create output directories
-        # if output_dir is not None:
-        #     os.makedirs(output_dir, exist_ok=True)
-
         # The stage's potential, attached to the path.
         potential = get_potential(
             images=self.images,
@@ -782,17 +790,6 @@ class Popcornn:
                 "start_threshold_after, shorten the schedules, or raise "
                 "num_optimizer_iterations."
             )
-
-        # The per-iter big JSON dump (gated on output_dir) reads the quadrature
-        # nodes/values off the returned result (padaquad: .nodes / .y).
-        # if output_dir is not None:
-        #     integrator.full_output = True
-
-        # Create output directories
-        # if output_dir is not None:
-        #     os.makedirs(output_dir, exist_ok=True)
-        #     log_dir = os.path.join(output_dir, "logs")
-        #     os.makedirs(log_dir, exist_ok=True)
 
         # A stage with track_ts off runs no TS search, so no TS of an earlier
         # stage may survive into its rows, its stage-end line or get_ts. It is
@@ -850,46 +847,6 @@ class Popcornn:
             stage_log.row(fields)
             stage_log.metrics(fields)
 
-            # Save the path
-            # if output_dir is not None:
-            #     t_grid = integral_output.t.flatten()
-            #     path_output = self.path(t_grid, return_velocities=True, return_energies=True, return_forces=True)
-            #     if self.path.ts_time is not None:
-            #         ts_time = torch.tensor([self.path.ts_time], device=self.device, dtype=self.dtype)
-            #         ts_output = self.path(ts_time, return_velocities=True, return_energies=True, return_forces=True)
-            #         ts_record = {
-            #             "ts_time": ts_time.tolist(),
-            #             "ts_positions": ts_output.positions.tolist(),
-            #             "ts_energies": ts_output.energies.tolist(),
-            #             "ts_velocities": ts_output.velocities.tolist(),
-            #             "ts_forces": ts_output.forces.tolist(),
-            #         }
-            #     else:
-            #         ts_record = {
-            #             "ts_time": None,
-            #             "ts_positions": None,
-            #             "ts_energies": None,
-            #             "ts_velocities": None,
-            #             "ts_forces": None,
-            #         }
-
-            #     record = {
-            #         "time": t_grid.tolist(),
-            #         "positions": path_output.positions.tolist(),
-            #         "energies": path_output.energies.tolist(),
-            #         "velocities": path_output.velocities.tolist(),
-            #         "forces": path_output.forces.tolist(),
-            #         "loss_evals": integral_output.y.tolist(),
-            #         "grad_norm": integral_output.grad_norm.item(),
-            #         "grad_norm_2": integral_output.grad_norm_2.item(),
-            #         **ts_record,
-            #     }
-            #     loss = getattr(integral_output, 'loss', None)
-            #     if loss is not None:
-            #         record["loss"] = loss.tolist()
-            #     with open(os.path.join(log_dir, f"output_{optim_idx}.json"), 'w') as file:
-            #         json.dump(record, file)
-
             if optimizer.converged:
                 stage_log.converged(
                     optim_idx,
@@ -902,9 +859,12 @@ class Popcornn:
         # With track_ts on, integrate once more and search for the TS on the
         # final path (the last iteration's step changed it, unless the stage
         # converged), so that the stage-end line and get_ts describe it. This
-        # takes no optimizer step, but it also integrates the loss, since
-        # track_loss is switched on. With track_ts off, the TS fields stay as
-        # the start of the stage cleared them.
+        # takes no optimizer step. Switching track_loss on makes the call also
+        # integrate the loss, but nothing reads integral_output.loss: only
+        # .samples is used, and the stage-end line shows only the TS values.
+        # The switch therefore only costs one loss integral per stage. With
+        # track_ts off, the TS fields stay as the start of the stage cleared
+        # them.
         if track_ts:
             integrator.track_loss = True
             integral_output = integrator.integrate_path(self.path)

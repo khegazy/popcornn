@@ -14,8 +14,9 @@ Each stage of `optimize_path` ends when the first of two things happens:
    from 0). By default that is the iteration at which every scheduled loss
    weight and integration-envelope parameter has stopped changing, or 0
    when nothing is scheduled; a schedule that never stops (for example
-   `cosineannealinglr`) together with a `threshold` raises `ValueError`
-   unless `start_threshold_after` is set (see
+   `cosineannealinglr`), or whose end popcornn cannot tell (for example a
+   [custom scheduler](advanced.md#custom-schedulers)), together with a
+   `threshold` raises `ValueError` unless `start_threshold_after` is set (see
    [Schedulers](advanced.md#schedulers)).
 2. `num_optimizer_iterations` is reached.
 
@@ -461,8 +462,10 @@ and the stage always runs all `num_optimizer_iterations`. Use it for:
 
 `optimize_path` returns one flag per stage: `True` if the check ended the
 stage, `False` if the stage ran all its `num_optimizer_iterations` (always
-`False` when the check is off). The same list is kept as `mep.converged`,
-so it can be stored with the path:
+`False` when the check is off). `True` does not mean that a TS was
+found: the stage-end line shows `barrier=—` when the final path has no
+TS. The same list is kept as `mep.converged`, so it can be stored with
+the path:
 
 ```python
 converged = mep.optimize_path(stage0, stage1)

@@ -34,8 +34,12 @@ machine-learned interatomic potentials ([MLIPs](glossary.md#mlip)), needs
 
 ## Reactant, product and intermediate images
 
-Before you hand atoms to popcornn, check three things.
+Before you hand atoms to popcornn, check four things.
 
+- **Relaxed on the same potential.** The reactant and the product must be
+  minima of the potential, with the same settings (model, `task_name`,
+  charge and spin), that the TS stage uses; see
+  [below](#endpoints-must-be-minima).
 - **Same atoms, same order.** All images must have the same number of
   atoms and the same atomic numbers in the same order: atom *i* in the
   reactant is atom *i* in the product. Popcornn checks the atomic numbers
@@ -43,8 +47,10 @@ Before you hand atoms to popcornn, check three things.
   of the same element that have been swapped.
 - **Aligned.** Popcornn does not rotate or translate the images. Remove
   the overall rotation and translation between reactant and product
-  yourself (for example with `ase.build.minimize_rotation_and_translation`),
-  or the path will contain that rigid-body motion.
+  yourself (for example with `ase.build.minimize_rotation_and_translation`,
+  as in [Getting started](getting-started.md#3-run-on-your-own-reaction),
+  which also shows how to combine a separate reactant and product file
+  into one images file), or the path will contain that rigid-body motion.
 - **Same settings.** The cell, the periodic boundary conditions, the
   constraints, the tags, the charge and the spin must be the same in all
   images; otherwise popcornn raises `ValueError`. The comparison is exact,
@@ -55,6 +61,49 @@ Before you hand atoms to popcornn, check three things.
   image (`atoms.set_cell(reactant.cell)` and
   `atoms.set_constraint(reactant.constraints)`). A reaction in which the
   cell changes cannot be described.
+
+### Endpoints must be minima {#endpoints-must-be-minima}
+
+Popcornn does not relax the reactant and the product: the path starts and
+ends exactly at the structures you give (see [Paths](paths.md)), and the
+paper's workflow relaxes them on the MLIP before popcornn runs (Hegazy et
+al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Methods,
+section "Input Endpoints into Popcornn"). Relax them with an ASE optimizer
+and the stage's potential, as in
+[Getting started](getting-started.md#3-run-on-your-own-reaction).
+Structures relaxed by DFT or another MLIP, or on UMA with another task,
+charge or spin, are in general not minima of the stage's potential, and
+two things go wrong:
+
+1. **The barrier is measured from the wrong energy.** The reported
+   barrier is $E_\text{TS} - E_\text{reactant}$ with the reactant's energy
+   as given, not that of the nearby minimum.
+2. **The run can converge with no TS.** The TS search reports a peak only
+   if it is higher than both endpoints. When both endpoints are minima,
+   any path must climb out of the reactant's minimum and descend into the
+   product's, so its energy has a peak higher than both. When an endpoint is not a minimum,
+   the energy can instead rise (or fall) steadily from the reactant to the
+   product. For such a path the `pvre` loss is
+   $|E_\text{product} - E_\text{reactant}|$ whatever its shape, which is
+   lower than the $2E_\text{TS} - E_\text{reactant} - E_\text{product}$
+   of a path over a peak, and its gradient is zero. The optimizer can
+   therefore remove the peak, and the convergence check then stops the
+   stage. (This explanation is popcornn's own reasoning from the `pvre`
+   formula, not a statement of the paper.)
+
+For example, the endpoints of the shipped `examples/configs/gg3.xyz` are
+minima of UMA (`uma-s-1p1`, `omol`, charge 0, spin 1): the largest force on
+any atom is below 0.01 eV/Å at both. Run with the `morse` pair potential in
+place of UMA, on which the force norms at the reactant and product are 4.2
+and 3.4 eV/Å, both stages of the two-stage recipe converge (each ends
+with a "converged at iter" line), but the energy along the final path
+only rises, from −17.90 to
+−16.62 eV, the `barrier` column ends at "—", the `pvre` loss ends at 1.28
+(the energy difference of the endpoints), and `run.py` warns that there
+is no TS. [When there is no TS](getting-started.md#when-there-is-no-ts)
+shows how to check the forces at the endpoints.
+
+### Intermediate images
 
 **Intermediate images** are optional structures between the reactant and
 the product, for example from a previous NEB run or a guessed
@@ -242,7 +291,8 @@ These are read from the first image and must be the same in all images.
   `escaip`, which does not currently work, passes them on. You do not need to relabel them, for example to the OC20
   convention.
 - **Charge** (`atoms.info["charge"]`, the total charge, an integer, 0 if
-  missing) and **spin** (`atoms.info["spin"]`, an integer, 0 if missing)
+  missing) and **spin** (`atoms.info["spin"]`, an integer, 0 if missing,
+  without a warning)
   are passed only to `uma`, and they matter only for its molecular task
   (`task_name: omol`): fairchem's documentation of its ASE calculator
   (fairchem-core 2.20.0, `fairchem/core/calculate/ase_calculator.py`)

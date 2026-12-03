@@ -549,11 +549,23 @@ class PathIntegrator:
             def f(t):
                 l_per_t, tracked = _loss_and_tracked(t)
                 n = l_per_t.shape[0]
+                # The quadrature needs dL(t_i)/dθ at each point separately, since
+                # it weights the points differently and estimates each panel's
+                # error from them. outputs has one value per point, shape [n];
+                # with is_grads_batched=True autograd runs one vectorized
+                # backward pass per row of grad_outputs, and row i of the
+                # identity selects point i alone, so row i of the result is
+                # dL(t_i)/dθ. A grad_outputs row covering several points would
+                # give the sum of their gradients instead, and an integrand
+                # whose row i reads other points (the rule "each row depends
+                # only on its own point" of docs/custom-integrands.md) would
+                # put their dependence into row i. Every one of the n
+                # rows passes back through the graph of all n points, so the
+                # memory of one call grows with n**2; this is why max_batch,
+                # which bounds n, bounds the memory per call.
                 grad_out = torch.eye(n, device=l_per_t.device, dtype=l_per_t.dtype)
                 grads = torch.autograd.grad(
-                    outputs=torch.sum(
-                        l_per_t, dim=-1
-                    ),  # One value per point; is_grads_batched gives one gradient per row.
+                    outputs=torch.sum(l_per_t, dim=-1),
                     inputs=params,
                     grad_outputs=grad_out,
                     is_grads_batched=True,
@@ -620,9 +632,14 @@ class PathIntegrator:
                 parameters=params,
                 error_norm=self.norm,
                 take_gradient=take_gradient,  # see integrate_gradient branch above
-                # settings_from's batch size, which padaquad uses as given;
-                # after an out-of-memory error it still shrinks it within the
-                # call.
+                # The warm start relies on padaquad's batch-size rules (read
+                # from padaquad's AdaptiveQuadrature.integrate): a max_batch passed
+                # here is used as given and never grown, though padaquad still
+                # shrinks it within the call after an out-of-memory error. With
+                # None it takes the state's batch size, which grows by factors
+                # of 10 until a call runs out of memory and then stays; with no
+                # state either, the constructor's max_batch, else its own test
+                # calls. The returned state carries the size to the next call.
                 max_batch=(
                     None
                     if settings_from is None or settings_from._state is None
@@ -763,10 +780,10 @@ class PathIntegrator:
         if result.tracked_variables is None or result.nodes.shape[0] == 0:
             empty = torch.empty(0, device=self.device, dtype=self.dtype)
             return SamplesCache(time=empty, energies=empty, dEdt=empty)
-        energies, dEdt = result.tracked_variables  # [P, E], [P]
-        time = result.nodes[..., 0].to(self.device)  # [P]
-        energies = energies.to(self.device)  # [P, E]
-        dEdt = dEdt.to(self.device)  # [P]
+        energies, dEdt = result.tracked_variables  # [N, 1], [N]
+        time = result.nodes[..., 0].to(self.device)  # [N]
+        energies = energies.to(self.device)
+        dEdt = dEdt.to(self.device)
         order = torch.argsort(time)
         return SamplesCache(
             time=time[order], energies=energies[order], dEdt=dEdt[order]

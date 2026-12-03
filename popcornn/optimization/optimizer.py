@@ -251,8 +251,10 @@ class PathOptimizer:
             are not in the gradient the check reads, but they steer the
             path. The learning-rate scheduler does not count: it changes the
             step size, not the loss. A schedule with no finish step (for
-            example ``cosineannealinglr``, which is periodic) needs this set
-            when ``threshold`` is set. Not used when ``threshold`` is None.
+            example ``cosineannealinglr``, which is periodic, or a class
+            added with ``register_scheduler``, whose end popcornn cannot
+            tell) needs this set when ``threshold`` is set. Not used when
+            ``threshold`` is None.
         ts_time_loss : dict, optional
             The TS loss: the arguments of
             [`TSTimeLoss`][popcornn.optimization.ts_losses.TSTimeLoss], for
@@ -537,7 +539,8 @@ class PathOptimizer:
 
         # 4. Convergence: the path integral's gradient norm alone (never a TS
         # loss's) below threshold for `patience` consecutive iterations, from
-        # iteration start_threshold_after on, once the schedules have settled.
+        # iteration start_threshold_after on (by default the step at which the
+        # schedules settle; a value the user sets wins).
         # Patience guards against a single step that dips below the threshold
         # only because of the integration error of the adaptive quadrature.
         if self.threshold is not None and self.iteration >= self.start_threshold_after:

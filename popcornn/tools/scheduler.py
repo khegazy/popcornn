@@ -10,9 +10,10 @@ One mechanism schedules every value popcornn can change during a stage:
 A scheduler is any class of ``torch.optim.lr_scheduler`` except
 ``ReduceLROnPlateau``, which steps on a measured loss rather than once per
 step, plus popcornn's ``Anneal`` and any class a user adds with
-``register_scheduler``. A loss weight is held as the learning rate of a
-stand-in optimizer with no parameters (``ScheduledValue``), so that the same
-classes drive it as drive a learning rate. See [Schedulers][schedulers].
+``register_scheduler``. A loss weight or envelope parameter is held as the
+learning rate of a stand-in optimizer whose only parameter is an empty tensor
+(``ScheduledValue``), so that the same classes drive it as drive a learning
+rate. See [Schedulers][schedulers].
 """
 
 from __future__ import annotations
@@ -363,8 +364,9 @@ def _finish_step(settings) -> int | None:
 class ScheduledValue:
     """A number that a scheduler may change once per optimizer step.
 
-    The number is the learning rate of a stand-in optimizer that holds no
-    parameters, so that any scheduler ``build_scheduler`` builds can drive
+    The number is the learning rate of a stand-in optimizer whose only
+    parameter is an empty tensor (torch rejects an optimizer with no
+    parameters), so that any scheduler ``build_scheduler`` builds can drive
     it. Every loss weight and integration-envelope parameter is one;
     ``PathOptimizer`` calls ``step`` once per optimizer step.
 
@@ -429,7 +431,8 @@ class ScheduledValue:
         if self.finish_step is not None and self._steps >= self.finish_step:
             return
         self._steps += 1
-        # The stand-in optimizer has no parameters, so its step does nothing,
-        # but torch warns if a scheduler steps before its optimizer.
+        # The stand-in optimizer's only parameter is empty and has no
+        # gradient, so its step does nothing, but torch warns if a scheduler
+        # steps before its optimizer.
         self._optimizer.step()
         self.scheduler.step()

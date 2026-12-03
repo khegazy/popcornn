@@ -99,9 +99,9 @@ for `multisteplr`, and so on, as in the torch documentation. The one
 argument popcornn supplies is `optimizer`. A scheduled value starts from its configured value, the
 scale or the parameter, and changes the way a learning rate would: for
 example `{name: cosineannealinglr, T_max: 100}` takes a scale from its
-configured value to 0 over 100 steps. A loss weight is held as the
-learning rate of a stand-in optimizer with no parameters, which is how
-every torch class can drive it.
+configured value to 0 over 100 steps. A loss weight or envelope
+parameter is held as the learning rate of a stand-in optimizer that moves
+nothing, which is how every torch class can drive it.
 
 Details:
 
@@ -303,12 +303,32 @@ class ExponentialRamp(LRScheduler):
 register_scheduler("exponential_ramp", ExponentialRamp)
 ```
 
-Then use it by name, from Python or YAML, anywhere a scheduler goes:
+Then use it by name, from Python or YAML, anywhere a scheduler goes.
+popcornn cannot tell when a registered scheduler stops changing (its
+finish step; see "Convergence waits for the schedules" in
+[Schedulers](#schedulers)). So a stage that schedules a loss weight or
+an integration-envelope parameter with it and sets `threshold` must also
+set `optimizer_params.start_threshold_after`; without it, building the
+stage raises `ValueError` ("The schedules of ['path_scale_vre'] have no
+step after which they stop changing ..."). Here `vre` ramps from 0
+toward 0.1 and is within 1% of it after 100 steps
+($0.95^{100} \approx 0.006$), so the check starts there:
 
 ```yaml
-path_integrand_schedulers:
-  vre: {name: exponential_ramp, target: 0.1, rate: 0.05}
+integrator_params:
+  path_integrand_names: [pvre, vre]
+  path_integrand_scales: [1.0, 0.0]
+  path_integrand_schedulers:
+    vre: {name: exponential_ramp, target: 0.1, rate: 0.05}
+optimizer_params:
+  optimizer: {name: adam, lr: 0.01}
+  threshold: 0.1
+  start_threshold_after: 100
 ```
+
+A registered learning-rate scheduler (`lr_scheduler`) needs no
+`start_threshold_after`, since the learning rate does not count toward
+the finish step.
 
 A built-in name (`anneal`, or a torch class) cannot be registered;
 registering one of your names again replaces it and logs a warning.
@@ -556,8 +576,9 @@ Details:
   uses the batch size the stage's integrator found (see
   [`max_batch`](memory-and-oom.md#2-max_batch)), and no integration
   envelope.
-- **Tolerances.** The default `rtol` of 0.01 is tighter than the path
-  integral's 1. In the developers' tests on a converged Müller–Brown path, with `F_mag` and a
+- **Tolerances.** As in the path integral, they are tested on each panel
+  (see [Integrator tolerances](convergence.md#integrator-tolerances)).
+  The default `rtol` of 0.01 is tighter than the path integral's 1. In the developers' tests on a converged Müller–Brown path, with `F_mag` and a
   `fixed` window of half-width 0.02, the region gradient was off by up
   to 19% at `rtol` 1 and by up to 2.3% at 0.01. A smaller `rtol` did not
   help: the corner of $|F|$ at the TS, inside the window, limits the
@@ -603,11 +624,16 @@ highest of these energies. Consequences:
   never candidates.
 - An endpoint is never the TS. The TS must be strictly higher in energy
   than both the reactant ($t = 0$) and the product ($t = 1$). A path
-  with no peak, or whose highest peak is not higher than both endpoints
-  (for example a **barrierless** reaction), has **no TS**.
-- Samples at exactly $t = 0$ or $t = 1$ are not scanned: the endpoints
-  are minima, so `dE/dt` there is zero up to rounding and its sign is
-  noise.
+  with no peak, or whose highest peak is not higher than both endpoints,
+  has **no TS**. Between two distinct relaxed minima every path has such a
+  peak, so no TS usually means an endpoint is not a minimum of the potential
+  used (see [Input structures](structures.md#endpoints-must-be-minima)) or
+  the last stage ran with `track_ts: false`
+  (see [Getting started](getting-started.md#when-there-is-no-ts)).
+- Samples at exactly $t = 0$ or $t = 1$ are not scanned: an endpoint
+  cannot be the TS, and at an endpoint that is a minimum of the
+  potential, as it should be, `dE/dt` is zero up to rounding, so its
+  sign is noise.
 
 With a TS, the search sets `path.ts_time` (its $t$), `path.ts_energy`
 (eV), `path.ts_force` (eV/Å), `path.ts_force_mag` (for atomic systems the
@@ -628,10 +654,13 @@ stage start, one row per iteration, plus the convergence and stage-end
 lines. Columns: `iter / step_s / loss / grad / ts_loss / ts_grad / tsr_loss / tsr_grad / tsr_t_i / tsr_t_f / barrier / force / ts_time / peaks`.
 `step_s` is the iteration's wall-clock time in seconds, `grad` the
 gradient norm that the convergence check reads (see
-[Convergence](convergence.md)), `barrier` the energy of the TS above the
-reactant, `force` the Euclidean norm of the force at the TS over all
-coordinates (not the largest force on one atom), and `peaks` the number
-of energy peaks the TS search found. An empty value prints as `—`.
+[Convergence](convergence.md)), `barrier` the potential energy of the TS
+above the reactant on the stage's potential (eV for atomistic
+potentials; an energy difference on that potential, not a free energy,
+so not directly comparable with a measured activation energy), `force`
+the Euclidean norm of the force at the TS over all coordinates (not the
+largest force on one atom), and `peaks` the number of energy peaks the
+TS search found. An empty value prints as `—`.
 The table is on by default, with no setup needed. It is written through Python's
 standard `logging` module, at INFO, on loggers named `popcornn.*`.
 Two `Popcornn` constructor arguments control where it goes:
@@ -694,9 +723,11 @@ set, all its weights 0 at that iteration, or no TS), and `tsr_loss` also
 when `track_loss` is off.
 
 At the end of each stage with `track_ts` on, after the last iteration,
-popcornn integrates the path once more (with the loss, whatever
-`track_loss` says) and runs one more TS search, so that the stage-end
-line and `get_ts()` describe the final path. The stage-end line reports
+popcornn integrates the path once more and runs one more TS search, so
+that the stage-end line and `get_ts()` describe the final path. That
+integral also computes the loss, whatever `track_loss` says, but the value
+is not used: it appears neither in the stage-end line nor in the metrics
+file. The stage-end line reports
 the barrier (eV) and the Euclidean norm of the force at the TS (eV/Å):
 
 ```

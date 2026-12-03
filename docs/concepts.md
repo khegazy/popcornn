@@ -16,8 +16,10 @@ energy ridge. The lowest point at which a path can cross that ridge is a
 first-order [saddle point](glossary.md#saddle-point): a maximum along one
 direction and a minimum along all others. That saddle point is the
 **transition state (TS)**, and the energy difference between the TS and
-the reactant is the **barrier height**, which controls how fast the
-reaction goes.
+the reactant is the **barrier height**. Together with the zero-point,
+thermal and entropy contributions, which popcornn does not compute, it
+sets how fast the reaction goes; see
+[what the barrier is](#what-the-barrier-is).
 
 A **minimum-energy path (MEP)** is a steepest-descent path: from a
 first-order saddle point, it follows the force downhill to a minimum on
@@ -134,9 +136,14 @@ reactant and the product (see
 [how the TS is found](advanced.md#how-the-ts-is-found)). The YAML driver
 writes it to `popcornn_ts.xyz`; in Python, `mep.get_ts()` returns it. An
 endpoint is never reported: if the path has no peak higher than both
-endpoints, for example in a reaction without a barrier, there is no TS,
-`run.py` writes no `popcornn_ts.xyz`, and `get_ts()` raises
-`ValueError`.
+endpoints, there is no TS, `run.py` writes no `popcornn_ts.xyz`, and
+`get_ts()` raises `ValueError`. When the reactant and product are two
+different minima of the potential, every path between them has such a
+peak, since it must climb out of one and descend into the other, so a run
+without a TS usually means that an endpoint is not relaxed on the
+stage's potential, or that the last stage ran with `track_ts: false`
+(see [when there is no TS](getting-started.md#when-there-is-no-ts)).
+A stage that converged can still have no TS.
 
 This TS is a **good guess**, not a converged saddle point. To get one:
 
@@ -145,10 +152,76 @@ This TS is a **good guess**, not a converged saddle point. To get one:
    [Sella](https://github.com/zadorlab/sella)) to converge to the saddle
    point of the potential.
 3. Run intrinsic reaction coordinate (IRC) calculations forward and
-   backward from the saddle point, to check that it connects your
-   reactant and product.
+   backward from the saddle point, relax their two ends, and check that
+   they are your reactant and product.
 
-Popcornn's job is to give you that starting point cheaply.
+Popcornn's job is to give you that starting point cheaply. The paper does
+steps 2 and 3 with Sella on the same MLIP as the path, with a
+convergence threshold of 0.01 eV/Å for both (Hegazy et al., 2026,
+[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Methods, section
+"TS Optimization"; Sella is due to Hermes et al., 2022, *J. Chem. Theory
+Comput.*, pp. 6974–6988, [doi:10.1021/acs.jctc.2c00395](https://doi.org/10.1021/acs.jctc.2c00395)).
+An outline through ASE, with UMA as the potential, follows. It uses the
+`Sella` and `IRC` classes as Sella's
+[wiki](https://github.com/zadorlab/sella/wiki) shows them; it is **not
+tested** here, since Sella is not a popcornn dependency
+(`pip install sella`).
+
+```python
+from ase.io import read
+from fairchem.core import FAIRChemCalculator, pretrained_mlip
+from sella import IRC, Sella
+
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
+ts = read("popcornn_ts.xyz")
+ts.info.update(charge=0, spin=1)  # as in the popcornn run
+ts.calc = FAIRChemCalculator(predictor, task_name="omol")
+
+# Step 2: Sella's default order=1 searches for a first-order saddle point.
+Sella(ts, trajectory="sella.traj").run(fmax=0.01, steps=1000)
+
+# Step 3: an IRC in each direction from the saddle point.
+irc = IRC(ts, trajectory="irc.traj", dx=0.1, eta=1e-4, gamma=0.4)
+irc.run(fmax=0.01, steps=1000, direction="forward")
+irc.run(fmax=0.01, steps=1000, direction="reverse")
+```
+
+`irc.traj` then holds the IRC in both directions. Relax the structures
+at its two ends (for example with `BFGS`, as in
+[Getting started](getting-started.md#3-run-on-your-own-reaction)) and
+compare their bonds with those of your reactant and product. The paper
+also gives Sella the MLIP's full Hessian (the matrix of second
+derivatives of the energy) at every step (Yuan et al., 2024, *Nat.
+Commun.* 15,
+[doi:10.1038/s41467-024-52481-5](https://doi.org/10.1038/s41467-024-52481-5));
+the outline above leaves Sella to estimate the curvature it needs, which
+is Sella's default.
+
+Refine on the same potential as the path first: the popcornn TS is a
+guess for a saddle point of that potential, not of another one. If you
+need energies at a higher level of theory, such as DFT, a common next
+step is to start a TS optimization at that level from the refined MLIP
+saddle point and confirm it with an IRC at that level; this is a general
+suggestion, not part of the paper's workflow.
+
+## What the barrier is {#what-the-barrier-is}
+
+The `barrier` that popcornn reports is $E_\text{TS} - E_\text{reactant}$:
+
+- a difference of **potential energies** on the potential of the last
+  stage, so its accuracy is that potential's;
+- measured from the reactant **exactly as you gave it**, so it is
+  meaningful only if the reactant is a minimum of that potential (see
+  [endpoints must be minima](structures.md#endpoints-must-be-minima));
+- measured to the highest point of the path, an **unrefined** TS, whose
+  energy can differ from that of the saddle point found by the
+  refinement above;
+- without **zero-point, thermal or entropy corrections**.
+
+It is therefore not directly comparable with a measured activation
+energy or with a free energy of activation. Those need at least the
+refined saddle point and the reactant minimum, and their vibrational
+frequencies.
 
 ## Where to go next
 

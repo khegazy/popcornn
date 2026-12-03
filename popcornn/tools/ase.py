@@ -10,8 +10,6 @@ from ase.geometry import find_mic
 
 # fairchem is imported inside _radius_graph_fairchem rather than here, because
 # importing it is slow and most uses of this module do not need it.
-# from popcornn.paths.base_path import PathOutput
-# from popcornn.tools.preprocess import Images
 
 
 def output_to_atoms(output, ref_images):

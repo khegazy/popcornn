@@ -42,9 +42,13 @@ if __name__ == "__main__":
 
     # Write the final images, or plot them on the contours of a 2D potential
     final_images = my_path.get_discrete_path()
+    # get_ts raises ValueError when the final path has no peak higher than
+    # both endpoints or the last stage ran with track_ts off. Its message
+    # lists every possible reason, not the one that applies; see "When there
+    # is no TS" in docs/getting-started.md.
     try:
         ts_image = my_path.get_ts()
-    except ValueError as error:  # the path has no TS
+    except ValueError as error:
         warnings.warn(f"No transition state found: {error}", stacklevel=1)
         ts_image = None
     if isinstance(final_images[0], Atoms):

@@ -32,7 +32,12 @@ python run.py --config configs/wolfe.yaml
 python run.py --config configs/muller_brown.yaml
 ```
 
-These two use two-dimensional analytic surfaces and finish in seconds.
+These two use two-dimensional analytic surfaces and finish in well under
+a minute. On a shared machine, such as a cluster login node, limit the
+number of CPU threads: PyTorch otherwise starts one per CPU core (128 on a
+NERSC Perlmutter login node). Setting the environment variable
+`OMP_NUM_THREADS` does this, for example
+`OMP_NUM_THREADS=4 python run.py --config configs/wolfe.yaml`.
 Every shipped config except `loss_example.yaml` sets `device: cuda`; on a
 machine without an NVIDIA GPU, change it to `device: cpu` first.
 (`loss_example.yaml` sets no device, so it uses the GPU when one is
@@ -62,8 +67,13 @@ OVITO). [Input structures](structures.md#output-structures) describes
 what they contain.
 
 A real-chemistry example, a 13-atom organic reaction on the UMA potential,
-needs a GPU and access to the UMA weights (see
-[Potentials](potentials.md#uma)):
+needs access to the UMA weights (see [Potentials](potentials.md#uma)) and,
+in practice, a GPU: it took 12.6 min on one NVIDIA A100 (see the
+README), about 5 s per iteration of the UMA stage. It also runs on a CPU
+(set `device: cpu` and add `max_batch: 20` to the UMA stage's
+`integrator_params`), but slowly: with 8 CPU threads on a NERSC Perlmutter
+login node, its UMA stage took 105 to 366 s per iteration and over 14 GB
+of memory, so the 142 iterations it needed on the GPU would take hours.
 
 ```bash
 python run.py --config configs/gg3.yaml
@@ -86,13 +96,24 @@ converged at iter 94  (loss_grad_norm=9.3352e-02 < threshold=1.0000e-01 for pati
 stage 0 done  iters=95  time=24.6s  time/iter=0.2585s  barrier=106.0346  ts_force_norm=0.0404
 ```
 
-`grad` is the [gradient norm](glossary.md#gradient-norm) that the stopping
-rule compares with `threshold`; `barrier` is $E_\text{TS} - E_\text{reactant}$;
-`force` is the norm of the force at the TS over all coordinates (not fmax;
+`step_s` is the wall-clock time of the iteration in seconds; `grad` is
+the [gradient norm](glossary.md#gradient-norm) that the stopping rule
+compares with `threshold`; `barrier` is $E_\text{TS} - E_\text{reactant}$,
+in the potential's energy unit (eV for most atomistic potentials, see
+[Units](structures.md#units); unitless for the two-dimensional surfaces,
+as here); `force` is the norm of the force at the TS over all
+coordinates, in eV/Å for most atomistic potentials (not fmax;
 see [force norm and fmax](glossary.md#force-norm)); `ts_time` is the
 [path parameter](glossary.md#path-parameter) `t` of the TS; and `peaks` is
-the number of energy maxima found along the path. `loss` shows "—" unless
-`track_loss` is on (as in `muller_brown.yaml`, `lj13.yaml` and `gg3.yaml`). The `grad` column
+the number of energy maxima found along the path. A "—" means that the
+value does not exist at that iteration: `loss` shows "—" unless
+`track_loss` is on (as in `muller_brown.yaml`, `lj13.yaml` and
+`gg3.yaml`); the columns of the TS losses show "—" when no TS loss is
+set; and `barrier`, `force` and `ts_time` show "—" when the TS search
+found no TS at that iteration, or did not run (`track_ts: false`). A
+"—" in `barrier` at the end of a stage means that the stage ended with
+no TS, even if it converged; see
+[when there is no TS](#when-there-is-no-ts). The `grad` column
 does not fall smoothly: it jumps up and down from one iteration to the
 next, and the number of iterations to convergence varies a lot with the
 `seed` (see [Convergence](convergence.md)). All columns are described in
@@ -135,9 +156,58 @@ warnings.
 
 ## 3. Run on your own reaction
 
-Put the reactant and product, and optionally intermediate structures, in
-one `.xyz` or `.traj` file, reactant first and product last. Before you
-do, read [Input structures](structures.md). In short:
+**First relax the reactant and the product on the potential and settings
+of the stage that will find the TS**: the same MLIP model, the same
+`task_name`, and the same charge and spin. Popcornn does not do this for
+you. It keeps the reactant and product fixed exactly as given, and it
+measures the barrier from them (Hegazy et al., 2026,
+[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Methods, section
+"Input Endpoints into Popcornn": popcornn "takes optimized endpoints as
+inputs" and "does not optimize the endpoints"). Structures relaxed with
+DFT, with another MLIP, or with another task, charge or spin are in
+general not minima of the stage's potential. With such endpoints, a run
+can converge and still find no TS; see
+[endpoints must be minima](structures.md#endpoints-must-be-minima) for
+why, and for an example.
+
+Relax each structure with an ASE optimizer and the potential's own ASE
+calculator, then align the product to the reactant and write both, in
+order, to one file. For UMA, the calculator is fairchem's
+`FAIRChemCalculator`:
+
+```python
+from ase.build import minimize_rotation_and_translation
+from ase.io import read, write
+from ase.optimize import BFGS
+from fairchem.core import FAIRChemCalculator, pretrained_mlip
+
+# The same model, task, charge and spin as the popcornn stage that finds the TS.
+predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")  # or "cpu"
+reactant, product = read("reactant.xyz"), read("product.xyz")
+for atoms in (reactant, product):
+    atoms.info.update(charge=0, spin=1)
+    atoms.calc = FAIRChemCalculator(predictor, task_name="omol")
+    BFGS(atoms).run(fmax=0.01)  # eV/Å
+    atoms.calc = None  # write positions only
+
+minimize_rotation_and_translation(reactant, product)  # rotates and moves the product
+write("my_reaction.xyz", [reactant, product])  # reactant first, product last
+```
+
+`fmax` is the largest force on any one atom at which BFGS stops. The
+paper relaxed its endpoints with BFGS on the MLIP without stating a
+threshold; 0.01 eV/Å is the one it used to refine its TSs (Methods,
+section "TS Optimization"). For a model loaded with `name: mace`, MACE's
+ASE calculator is
+`MACECalculator(model_paths="<the same model_path>", device="cuda", default_dtype="float32")`,
+imported with `from mace.calculators import MACECalculator` (from the
+[MACE README](https://github.com/ACEsuit/mace); not tested here). For a
+potential without an ASE calculator, check the forces at the endpoints
+with the snippet of [when there is no TS](#when-there-is-no-ts).
+
+Then, if you have intermediate structures, add them between the reactant
+and the product. Before you prepare the file, read
+[Input structures](structures.md). In short:
 
 - The structures must have the **same atoms in the same order**.
 - They must be **aligned**: popcornn does not remove rotation or
@@ -149,16 +219,20 @@ do, read [Input structures](structures.md). In short:
   neighbors, and it needs `pbc` True along all three cell vectors (or all False);
   for a molecule, set `pbc` False. See
   [what the potentials do with the cell](structures.md#potentials-and-the-cell).
-- For UMA's molecular task, set the charge and the spin multiplicity on
-  every structure (`charge=0 spin=1` on each frame's comment line of an
-  extended XYZ file).
+- For UMA's molecular task (`omol`), set the charge and the spin
+  multiplicity on every structure (`charge=0 spin=1` on each frame's
+  comment line of an extended XYZ file, or `atoms.info` in Python; a
+  `.traj` file keeps them only if they were set before it was written).
+  A missing spin silently becomes 0, which is not a valid multiplicity,
+  and nothing warns: on the reactant of `gg3.xyz`,
+  UMA's energy with spin 0 differs from that with spin 1 by 0.03 eV.
 
 Intermediate structures are guesses: the path is first fitted through
 them, then optimized freely.
 
-A config for one reaction on UMA, following the recommended recipe of
-[Convergence](convergence.md), with a target of 0.05 eV/Å for the
-Euclidean norm of the force over all coordinates at the TS. This is not
+The config below runs one reaction on UMA. It follows the recommended
+recipe of [Convergence](convergence.md), with a target of 0.05 eV/Å for
+the Euclidean norm of the force over all coordinates at the TS. This is not
 fmax, the largest force on any one atom that ASE, NEB codes and Sella use;
 for the same number, the norm is the stricter criterion. With fixed
 atoms, the target applies to the free atoms only, and the `force` column
@@ -183,7 +257,7 @@ optimization_params:
       optimizer:
         name: adam
         lr: 0.01
-      threshold: 0.1            # 2 × F2_target (0.05 eV/Å); a gradient norm, not a force
+      threshold: 0.1            # 2 × the target force norm (0.05 eV/Å); a gradient norm, not a force
     num_optimizer_iterations: 1000
 ```
 
@@ -204,10 +278,13 @@ Every other setting keeps its default: among them, the `mlp` path's
 integral; see [adaptive quadrature](glossary.md#adaptive-quadrature)) and `norm: '2'` (the gradient norm is the Euclidean norm), and
 `patience: 1`. The `device` defaults to the GPU when one is available. On
 a CPU, add `max_batch` to `integrator_params`, as in
-[step 2](#2-run-a-built-in-example); an MLIP on a large molecule may
-need a smaller value than 1000, since each point also needs the second
-derivatives described in
-[Concepts](concepts.md#why-use-a-neural-network-for-the-path). To
+[step 2](#2-run-a-built-in-example). For an MLIP, use a much smaller
+value than 1000, since each point also needs the second derivatives
+described in
+[Concepts](concepts.md#why-use-a-neural-network-for-the-path), and the
+memory of one call grows faster than the number of points in it: start
+at about 20 (enough for 13 atoms on UMA, as above), and lower it if the
+process runs out of memory or is killed. To
 aim for another target force, see [Convergence](convergence.md), which
 derives `threshold`, `rtol` and `atol` from it, and explains why, at
 `rtol: 1.0`, the stopping rule is noisy. Every key is listed in the
@@ -298,9 +375,60 @@ write("popcornn_ts.xyz", mep.get_ts())
 
 Each dict passed to `optimize_path` is one [stage](glossary.md#stage);
 you can chain as many as you like. `optimize_path` returns one flag per
-stage, True if the stage met its convergence threshold. `get_ts()` raises
+stage, True if the stage met its convergence threshold. True says only
+that the [gradient norm](glossary.md#gradient-norm) fell below
+`threshold`; it does not say that a TS was found. `get_ts()` raises
 `ValueError` when the path has no TS, or when the last stage ran with
 `track_ts` off; `run.py` catches this and warns instead.
+
+### When there is no TS {#when-there-is-no-ts}
+
+A run without a TS ends its last stage with `barrier=—` and
+`ts_force_norm=—`, and `run.py` warns with `No transition state found:
+No transition state: the path has no peak between its endpoints ...`.
+That message repeats the error of `get_ts()`, which lists every possible
+reason; it does not say which one applies. After `run.py` has run
+`optimize_path`, only two can:
+
+1. **The last stage had `track_ts: false`.** Its rows show "—" in
+   `barrier` and `peaks` throughout. Remove the setting from the stage
+   that should find the TS; `track_ts: false` belongs only in an
+   interpolation stage that is followed by another stage.
+2. **The final path has no energy peak higher than both the reactant and
+   the product.** The `peaks` column shows 0, or a peak that is not higher
+   than both endpoints. The usual cause for a real reaction is a reactant
+   or product that is not a minimum of the stage's potential (see
+   [endpoints must be minima](structures.md#endpoints-must-be-minima)).
+   Check the forces at the endpoints on the last stage's potential:
+
+   ```python
+   import numpy as np
+   import torch
+
+   t = torch.tensor([0.0, 1.0], device=mep.device, dtype=mep.dtype)
+   out = mep.path(
+       t, return_energies=True, return_forces=True
+   )  # the last stage's potential
+   forces = out.forces.detach().cpu().numpy().reshape(2, -1, 3)  # [endpoint, atom, xyz]
+   print("energies:", out.energies.detach().cpu().numpy().ravel())
+   print("fmax:", np.linalg.norm(forces, axis=2).max(axis=1))  # reactant, product
+   ```
+
+   An fmax well above your relaxation threshold (0.01 eV/Å in the
+   snippet of [step 3](#3-run-on-your-own-reaction)) means that the
+   endpoint is not relaxed on this potential: relax both endpoints as in
+   step 3 and run again. If both are minima and there is still no TS,
+   look at the energy profile along the path (see
+   [output structures](structures.md#output-structures)) and check that
+   the reactant and product did not relax into the same minimum; if they
+   did not, please report the case as a
+   [GitHub issue](https://github.com/khegazy/popcornn/issues).
+
+`converged` being True for every stage does not rule out either case:
+for a path whose energy only rises from the reactant to the product, the
+`pvre` loss does not depend on the path's shape, so its gradient is zero
+and the convergence check stops the stage as soon as the path takes that
+shape.
 
 ## 5. What happens during optimization
 
@@ -332,7 +460,10 @@ See [Convergence](convergence.md) for choosing `threshold` and
 
 ## 6. Where to go next
 
-- [Concepts](concepts.md) for the background.
+- [Concepts](concepts.md) for the background, including
+  [how to refine the TS and check it](concepts.md#what-about-the-transition-state)
+  with a saddle-point optimizer and an IRC, and
+  [what the reported barrier is](concepts.md#what-the-barrier-is).
 - [Input structures](structures.md) for preparing the images and reading
   the output.
 - [Configuration reference](configuration.md) for every key of a config.

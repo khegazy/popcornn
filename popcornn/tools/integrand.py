@@ -94,7 +94,10 @@ class Geodesic(PathIntegrand):
     projection of its force $\mathbf{F}^{(k)}$ on the velocity
     $\mathbf{v} = dx/dt$ is taken, and the Euclidean norm over the ``K``
     projections is returned. With the ``repel`` potential, whose terms are
-    pairs of atoms, this is the geodesic loss of Hegazy et al., 2026,
+    pairs of atoms, this is the geodesic interpolation of Zhu, Thompson and
+    Martínez, 2019, *J. Chem. Phys.* 150, 164103,
+    [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303), in the form
+    of Hegazy et al., 2026,
     [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 4.1.3, Eq. 7
     (derived in Supplementary Note B.4). It is used in a first stage to
     remove atom clashes, and needs a potential that provides
@@ -304,8 +307,9 @@ class pVREPseudoHuber(PathIntegrand):
 class Energy(PathIntegrand):
     """The potential energy $E$ (eV for atomic systems).
 
-    Its path integral is the total energy along the path. As a TS loss or a
-    TS region loss it lowers the energy at or around the TS.
+    As a path integrand it lowers the average energy along the path: its
+    integral over ``t`` from 0 to 1 is the energy averaged over ``t``. As a
+    TS loss or a TS region loss it lowers the energy at or around the TS.
     """
 
     requires = ("energies",)
@@ -594,9 +598,12 @@ def _resolve_variables(
     The keyword arguments are values computed earlier, at ``time``. If
     ``time`` matches ``eval_time`` (to 1e-10), those values are reused and
     only the missing required ones are computed; otherwise all are dropped
-    and the path is evaluated again at ``eval_time``. Velocities are
-    recomputed whenever the path is evaluated. Values that are not
-    required are still returned if they were given for the same times.
+    and the path is evaluated again at ``eval_time``. Required velocities
+    are recomputed whenever the path is evaluated, even if they were given,
+    since they come from the same ``path(...)`` call as the other missing
+    values. Values that are not required are still returned if they were
+    given for the same times. No caller in popcornn passes earlier values
+    at present (``evaluate_integrand_sum``'s ``cache`` is always None).
 
     Parameters
     ----------
@@ -605,7 +612,10 @@ def _resolve_variables(
     path : BasePath
         The path, with its potential set.
     requires : iterable of str
-        The names of the variables needed, from ``INTEGRAND_VARIABLES``.
+        The names of the variables needed. Names outside
+        ``INTEGRAND_VARIABLES`` (the TS loss's ``reactant_energy`` and
+        ``product_energy``, which ``evaluate_integrand_sum`` adds itself)
+        are ignored.
     time : torch.Tensor or None, optional
         The values of ``t`` at which the values below were computed.
     positions, velocities, energies : torch.Tensor or None, optional
@@ -1057,8 +1067,10 @@ class IntegrationEnvelope:
         return 1 / (1 + strength * self.function(s, **parameters))
 
 
-# TODO: A sum of integrands could have its own class that handles this logic
-# internally. Its callers are PathIntegrator and the TS losses.
+# TODO: A sum of integrands could be a class that holds the terms and does what
+# this function does (resolve the variables once, check each term's shape,
+# apply the weights and the envelope). Its callers are PathIntegrator and the
+# TS losses.
 def evaluate_integrand_sum(
     terms,
     eval_time,

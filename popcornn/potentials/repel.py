@@ -66,8 +66,10 @@ class RepelPotential(BasePotential):
             Decay rate $\alpha$ of the exponential term (unitless, since the
             distance is divided by $r_0$).
         beta : float, default 0.01
-            Weight $\beta$ of the inverse-distance term, which keeps the
-            repulsion finite but growing at short distance.
+            Weight $\beta$ of the inverse-distance term, which makes the
+            repulsion grow without bound as two atoms approach; the
+            exponential term alone stays finite, reaching $e^{\alpha}$ at
+            $r = 0$.
         cutoff : float or None, default None
             Pair distance in Å beyond which pairs are ignored. Each pair term
             is then shifted so that it is zero at the cutoff. If None, every
