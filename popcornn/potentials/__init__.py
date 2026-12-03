@@ -7,9 +7,65 @@ configuration keys and installation notes.
 
 from __future__ import annotations
 
+import logging
 
-def get_potential(name, **kwargs):
-    """Build a potential by its name.
+import numpy as np
+import torch
+
+logger = logging.getLogger(__name__)
+
+# The ASE calculators whose PyTorch model popcornn runs itself, by the name of
+# the calculator class and of the package that defines it (matched against the
+# calculator's class and its base classes, so that these packages are imported
+# only when such a calculator is passed), with the name of the potential that
+# takes it.
+_NATIVE_CALCULATORS = {
+    ("fairchem", "FAIRChemCalculator"): "uma",
+    ("mace", "MACECalculator"): "mace",
+    ("newtonnet", "MLAseCalculator"): "newtonnet",
+}
+
+
+def _native_name(calculator):
+    """Return the name of the potential that runs ``calculator``'s model natively, or None."""
+    for cls in type(calculator).__mro__:
+        key = (cls.__module__.split(".")[0], cls.__name__)
+        if key in _NATIVE_CALCULATORS:
+            return _NATIVE_CALCULATORS[key]
+    return None
+
+
+def _check_native(potential, calculator, images):
+    """Compare a native potential with its calculator on the reactant; return the problem, or None.
+
+    The calculator is called first, through ASE as you would call it, which also lets it finish any setup it does at its first call. The native potential must then give the same energy and forces, with forces that can be differentiated. The tolerances catch a wrong model, task, charge or spin, not rounding: 1e-3 eV plus 1e-6 of the energy, and 1e-2 eV/Å.
+    """
+    from .calculator import _calculator_template
+
+    atoms = _calculator_template(images)
+    x = images.positions[:1]
+    atoms.positions = x[0].detach().cpu().numpy().reshape(-1, 3)
+    atoms.calc = calculator
+    energy, forces = atoms.get_potential_energy(), atoms.get_forces()
+    with torch.enable_grad():
+        output = potential(x.detach().clone().requires_grad_(True))
+    if output.forces is None or output.forces.grad_fn is None:
+        return "its model's forces cannot be differentiated in popcornn"
+    energy_error = abs(output.energies.item() - energy)
+    force_error = np.abs(
+        output.forces.detach().cpu().double().numpy().reshape(-1)
+        - np.asarray(forces).reshape(-1)
+    ).max()
+    if energy_error > 1e-3 + 1e-6 * abs(energy) or force_error > 1e-2:
+        return (
+            "its model, run by popcornn, differs from the calculator on the reactant "
+            f"by {energy_error:.2e} in energy and {force_error:.2e} in force"
+        )
+    return None
+
+
+def get_potential(name=None, calculator=None, **kwargs):
+    """Build a potential by its name, or from your own ASE calculator.
 
     Each potential's module is imported only when it is requested, so the
     packages of the machine-learned interatomic potentials (MLIPs) need to be
@@ -17,8 +73,9 @@ def get_potential(name, **kwargs):
 
     Parameters
     ----------
-    name : str
-        Required. The potential's name, case-insensitive. Analytic surfaces:
+    name : str, optional
+        The potential's name, case-insensitive; give either ``name`` or
+        ``calculator``. Analytic surfaces:
         ``"muller_brown"``, ``"wolfe_schlegel"``, ``"schwefel"``,
         ``"sphere"`` and ``"constant"``. Pair potentials for atoms:
         ``"lennard_jones"``, ``"morse"``, ``"harmonic"`` and ``"repel"``.
@@ -27,6 +84,8 @@ def get_potential(name, **kwargs):
         raises ``ValueError``. See
         :ref:`built-in analytic and pair potentials <built-in-analytic-potentials>` and
         :ref:`machine-learned interatomic potentials <machine-learned-interatomic-potentials>`.
+    calculator : ase.calculators.calculator.BaseCalculator, optional
+        Your own ASE calculator, the same object you relax the endpoints with and refine the TS with; give either ``calculator`` or ``name``. Python only, since a YAML file cannot hold one. For the calculators of fairchem (``FAIRChemCalculator``, for UMA), MACE (``MACECalculator``, including ``mace_mp`` and ``mace_off``) and NewtonNet (``MLAseCalculator``), popcornn runs the calculator's own PyTorch model on batches of configurations and differentiates it exactly. Any other calculator is called one configuration at a time, with the second derivatives the losses need computed by finite differences of its forces (:class:`~popcornn.potentials.calculator.CalculatorPotential`, whose ``finite_difference_step`` can be passed here), which costs about three calculator calls per point of the path integral. The calculator is not copied or changed, and :meth:`Popcornn.get_ts <popcornn.Popcornn.get_ts>` returns the TS with it attached. See :ref:`your-own-ase-calculator`.
     **kwargs
         Passed to the potential's constructor. Every potential needs
         ``images`` (an :class:`~popcornn.tools.Images`),
@@ -45,7 +104,8 @@ def get_potential(name, **kwargs):
     Raises
     ------
     ValueError
-        If ``name`` is not one of the names above.
+        If ``name`` is not one of the names above, or if both or neither of
+        ``name`` and ``calculator`` are given.
     ImportError
         If the package an MLIP wraps is not installed.
 
@@ -71,70 +131,107 @@ def get_potential(name, **kwargs):
     >>> output.energies.shape, output.forces.shape
     (torch.Size([2, 1]), torch.Size([2, 2]))
     """
+    if (name is None) == (calculator is None):
+        raise ValueError(
+            "Give a potential either a 'name' or a 'calculator' (an ASE calculator), "
+            f"not {'both' if name is not None else 'neither'}."
+        )
+    if calculator is not None:
+        from .calculator import CalculatorPotential
+
+        # The finite-difference step applies only to the generic route.
+        step = kwargs.pop("finite_difference_step", None)
+        generic_kwargs = {} if step is None else {"finite_difference_step": step}
+        native = _native_name(calculator)
+        if native is not None:
+            try:
+                potential = _potential_class(native)(calculator=calculator, **kwargs)
+                problem = potential._native_problem() or _check_native(
+                    potential, calculator, kwargs["images"]
+                )
+            except Exception as error:
+                # For example a newer version of the MLIP package whose internals
+                # popcornn does not know: the calculator itself still works.
+                problem = (
+                    "popcornn could not run its model itself "
+                    f"({type(error).__name__}: {error})"
+                )
+            if problem is None:
+                return potential
+            logger.warning(
+                f"Running the {type(calculator).__name__} by finite differences, one "
+                f"configuration at a time, since {problem}."
+            )
+        return CalculatorPotential(calculator=calculator, **generic_kwargs, **kwargs)
+    return _potential_class(name)(**kwargs)
+
+
+def _potential_class(name):
+    """Return the potential class of ``name`` (case-insensitive), importing its module."""
     name = name.lower()
     if name == "wolfe_schlegel":
         from .wolfe_schlegel import WolfeSchlegel
 
-        return WolfeSchlegel(**kwargs)
+        return WolfeSchlegel
     elif name == "muller_brown":
         from .muller_brown import MullerBrown
 
-        return MullerBrown(**kwargs)
+        return MullerBrown
     elif name == "schwefel":
         from .schwefel import Schwefel
 
-        return Schwefel(**kwargs)
+        return Schwefel
     elif name == "constant":
         from .constant import Constant
 
-        return Constant(**kwargs)
+        return Constant
     elif name == "sphere":
         from .sphere import Sphere
 
-        return Sphere(**kwargs)
+        return Sphere
     elif name == "lennard_jones":
         from .lennard_jones import LennardJones
 
-        return LennardJones(**kwargs)
+        return LennardJones
     elif name == "repel":
         from .repel import RepelPotential
 
-        return RepelPotential(**kwargs)
+        return RepelPotential
     elif name == "morse":
         from .morse import MorsePotential
 
-        return MorsePotential(**kwargs)
+        return MorsePotential
     elif name == "harmonic":
         from .harmonic import HarmonicPotential
 
-        return HarmonicPotential(**kwargs)
+        return HarmonicPotential
     elif name == "mace":
         from .mace import MacePotential
 
-        return MacePotential(**kwargs)
+        return MacePotential
     elif name == "newtonnet":
         from .newtonnet import NewtonNetPotential
 
-        return NewtonNetPotential(**kwargs)
+        return NewtonNetPotential
     elif name == "ani":
         from .ani import AniPotential
 
-        return AniPotential(**kwargs)
+        return AniPotential
     elif name == "leftnet" or name == "left":
         from .leftnet import LeftNetPotential
 
-        return LeftNetPotential(**kwargs)
+        return LeftNetPotential
     elif name == "orb":
         from .orb import OrbPotential
 
-        return OrbPotential(**kwargs)
+        return OrbPotential
     elif name == "escaip":
         from .escaip import EScAIPPotential
 
-        return EScAIPPotential(**kwargs)
+        return EScAIPPotential
     elif name == "uma":
         from .uma import UMAPotential
 
-        return UMAPotential(**kwargs)
+        return UMAPotential
     else:
         raise ValueError(f"Cannot handle potential type {name}")

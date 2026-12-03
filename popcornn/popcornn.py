@@ -224,12 +224,12 @@ class Popcornn:
     1. Build it from the images and a ``path_params`` dict that picks the
        path representation (see :ref:`Paths <paths>`).
     2. Call ``optimize_path`` with one dict per stage. Each stage picks a
-       potential, the integrands of the loss and the optimizer settings, and
+       potential (by name, or your own ASE calculator), the integrands of the loss and the optimizer settings, and
        moves the path's parameters to lower the loss (see
        :ref:`Configuration <configuration-reference>`).
     3. Read the result: ``get_discrete_path`` returns configurations along
        the path, and ``get_ts`` the transition state (TS) that the last
-       stage found.
+       stage found, with the stage's ASE calculator attached when it had one.
 
     The progress table is written through Python's ``logging`` module; see
     :ref:`Logging per-iteration state <logging-per-iteration-state>`.
@@ -585,7 +585,7 @@ class Popcornn:
         ValueError
             If a stage's settings are rejected (see
             :ref:`optimization_params`), for example a stage without ``optimizer_params.optimizer``, a stage
-            whose ``potential_params`` has no ``name``, or, at the stage's
+            whose ``potential_params`` has neither or both of ``name`` and ``calculator``, or, at the stage's
             first iteration, a stage whose ``integrator_params`` has no
             ``path_integrand_names``.
         """
@@ -658,7 +658,7 @@ class Popcornn:
             An ``ase.Atoms`` whose calculator holds the energy and forces at
             the TS (eV and eV/Å for most atomistic potentials; see
             :ref:`Units <units>`), and whose velocities are ``dx/dt``, the
-            derivative of the positions along the path. Otherwise a dict of
+            derivative of the positions along the path. When the last stage took your ASE calculator (:confval:`potential_params.calculator`), that calculator itself is attached, with its energy and forces computed at the TS, so the TS can go straight to a saddle-point optimizer; otherwise the energy and forces of the last stage's potential are frozen in a ``SinglePointCalculator``. Otherwise a dict of
             nested lists: ``ts_time`` (``[1]``, the path parameter ``t`` of
             the TS), ``ts_positions``, ``ts_velocities`` and ``ts_forces``
             (each ``[1, D]``) and ``ts_energies`` (``[1, 1]``).
@@ -677,10 +677,32 @@ class Popcornn:
                 "stage of optimize_path, or optimize_path has not run."
             )
         time = torch.tensor([self.path.ts_time], device=self.device, dtype=self.dtype)
+        atoms_out = issubclass(self.images.image_type, Atoms) and output_ase_atoms
+        calculator = getattr(self.path.potential, "calculator", None)
+        if atoms_out and calculator is not None:
+            # The user's calculator: the TS is a copy of their first image (its
+            # info, arrays and constraints as given) at the TS positions, with
+            # the calculator attached. Its results are computed at the TS now,
+            # since ASE's writers read calc.results without checking which
+            # structure they belong to, and the calculator's last call was some
+            # other point of the path.
+            path_output = self.path(time, return_velocities=True)
+            n_atoms = len(self.images.atomic_numbers)
+            ts = self.images.template.copy()
+            ts.positions = (
+                path_output.positions[0].detach().cpu().numpy().reshape(n_atoms, 3)
+            )
+            ts.set_velocities(
+                path_output.velocities[0].detach().cpu().numpy().reshape(n_atoms, 3)
+            )
+            ts.calc = calculator
+            ts.get_potential_energy()
+            ts.get_forces()
+            return ts
         path_output = self.path(
             time, return_velocities=True, return_energies=True, return_forces=True
         )
-        if issubclass(self.images.image_type, Atoms) and output_ase_atoms:
+        if atoms_out:
             return output_to_atoms(path_output, self.images)[0]
         else:
             return {
@@ -722,8 +744,7 @@ class Popcornn:
         potential_params : dict
             Required. The potential: its ``name`` and that potential's own
             keys, passed to :func:`~popcornn.potentials.get_potential`; see
-            :ref:`potential_params`. Leaving it out, or leaving out its
-            ``name``, raises ``ValueError``.
+            :ref:`potential_params`. In Python, ``{"calculator": calc}`` takes your own ASE calculator instead of a ``name`` (see :ref:`your-own-ase-calculator`). Leaving it out, or giving both or neither of ``name`` and ``calculator``, raises ``ValueError``.
         integrator_params : dict
             Required in practice. The integrands of the loss and the
             numerical integration, passed to
@@ -779,7 +800,7 @@ class Popcornn:
         Raises
         ------
         ValueError
-            If ``potential_params`` is not a dict with a ``name``.
+            If ``potential_params`` is not a dict with either a ``name`` or a ``calculator``.
         TypeError
             If the stage's ``track_ts`` (or, without one, the constructor's)
             is not a bool.
@@ -794,10 +815,13 @@ class Popcornn:
             )
 
         # The stage's potential, attached to the path.
-        if not isinstance(potential_params, Mapping) or "name" not in potential_params:
+        if not isinstance(potential_params, Mapping) or (
+            ("name" in potential_params) == ("calculator" in potential_params)
+        ):
             raise ValueError(
-                f"Stage {stage_idx}: potential_params must be a dict with the "
-                "potential's 'name', for example {'name': 'muller_brown'}; got "
+                f"Stage {stage_idx}: potential_params must be a dict with either "
+                "the potential's 'name', for example {'name': 'muller_brown'}, or "
+                "your ASE calculator, {'calculator': calc}; got "
                 f"{potential_params!r}."
             )
         potential = get_potential(
