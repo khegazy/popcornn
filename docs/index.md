@@ -1,108 +1,146 @@
 # popcornn
 
 **Pop**cornn (*Path Optimization with a Continuous Representation Neural
-Network*) finds the path a chemical reaction takes between a known
-reactant and a known product, and the transition state on it.
-
-You give popcornn the reactant and product structures, relaxed on the
-same [potential](glossary.md#potential) (an energy model) that it will
-use (see [endpoints must be minima](structures.md#endpoints-must-be-minima)),
-and the potential itself. It represents the
-reaction path as one smooth curve, computed by a small neural network, and
-adjusts the network until the path crosses the lowest energy barrier it can
-find. Because the path is a differentiable function rather than a chain of
-images, its energy can be evaluated wherever it is needed along the path,
-and the whole path is optimized with PyTorch's gradient-based optimizers.
-The method is described in Hegazy et al., 2026,
+Network*) finds the transition state of a chemical reaction from its reactant
+and product. It represents the reaction path as one smooth curve computed by a
+small neural network, and trains the network until the path crosses the lowest
+energy barrier it can find on your energy model: an analytic test surface, a
+pair potential, or a machine-learned interatomic potential (MLIP) such as UMA,
+MACE or Orb. The method is described in Hegazy et al., 2026,
 [arXiv:2611.22272](https://arxiv.org/abs/2611.22272).
 
-## What popcornn is good for
+```python
+from popcornn import Popcornn
 
-- Finding a **transition state** when you have the reactant and product
-  but no guess for the saddle point between them.
-- **Reaction-path interpolation** that is better than a straight line:
-  popcornn fits the path through any intermediate structures you provide,
-  and a first stage with a repulsive potential bends the path so that
-  atoms do not pass through each other.
-- Working with **machine-learned interatomic potentials** (MACE, Orb,
-  UMA, ...), which are fast enough to evaluate the many structures along a
-  path.
+adam = {"optimizer": {"name": "adam", "lr": 0.01}, "threshold": 0.1}
+# The reactant is the first structure in the file, the product the last. For UMA
+# omol, each structure's atoms.info must hold its charge and spin multiplicity.
+run = Popcornn(images="reaction.xyz", path_params={"name": "mlp"})
+run.optimize_path(
+    # Stage 1: bend the starting path so that no atoms overlap (cheap).
+    {
+        "potential_params": {"name": "repel"},
+        "track_ts": False,
+        "integrator_params": {"path_integrand_names": "geodesic"},
+        "optimizer_params": adam,
+    },
+    # Stage 2: move the path across the lowest barrier on the MLIP.
+    {
+        "potential_params": {
+            "name": "uma",
+            "model_name": "uma-s-1p1",
+            "task_name": "omol",
+        },
+        "integrator_params": {"path_integrand_names": "pvre"},
+        "optimizer_params": adam,
+    },
+)
+ts = run.get_ts()  # the transition state, as an ase.Atoms
+```
 
-Popcornn has no default loss: every stage names its integrands with
-`path_integrand_names`. The `pvre` loss, which the examples and the
-recommended recipe use, is built from the forces along the path, and
-each iteration differentiates it with respect to the path's
-parameters, so each iteration differentiates the forces themselves: it
-needs second derivatives of the energy, where the nudged elastic band
-(NEB) and the growing string method need only the forces (Hegazy et al.,
-2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, the
-paragraph after Eq. 5). Two consequences:
+::::{grid} 1 2 2 3
+:gutter: 3
 
-- The potential must be a PyTorch model whose forces can themselves be
-  differentiated, which is why popcornn runs on machine-learned
-  potentials and not on a quantum-chemistry code.
-- An iteration costs more time and memory than evaluating energies and
-  forces at the same points; see [Memory & OOM](memory-and-oom.md).
+:::{grid-item-card} Getting started
+:link: getting_started/index
+:link-type: doc
 
-## What popcornn is *not*
+Install popcornn, run a first example, then run your own reaction.
+:::
 
-Popcornn targets the transition state directly; the converged path is
-**not a minimum-energy path** (MEP). The `pvre` loss of the examples has
-the same value, $2E_\text{TS} - E_\text{reactant} - E_\text{product}$,
-for every path that rises steadily to its highest point and falls
-steadily after it (Hegazy et al., 2026, Eq. 4), so away from the
-transition state the path's shape is not determined by the loss; the
-paper describes pVRE as "insensitive to structures along the rest of the
-path" (Sec. 2.1). Do not read intermediates or a reaction coordinate off
-the path. The reported transition state is not a converged saddle point
-either. For quantitative results, refine it with a saddle-point optimizer
-(for example [Sella](https://github.com/zadorlab/sella)) and run intrinsic
-reaction coordinate (IRC) calculations from the refined saddle point;
-[Concepts](concepts.md#what-about-the-transition-state) gives an outline.
-The IRC gives the MEP through that saddle point (in mass-weighted
-coordinates) and checks that it connects your reactant and product; the
-paper recommends this route to the MEP (Sec. 1). The reported barrier is
-a potential-energy difference on the chosen potential, without
-zero-point, thermal or entropy corrections, so it is not directly
-comparable with a measured activation energy (see
-[what the barrier is](concepts.md#what-the-barrier-is)).
+:::{grid-item-card} User guide
+:link: user_guide/index
+:link-type: doc
 
-## How to read these docs
+How popcornn works, and each topic in depth: structures, potentials, losses,
+stages, convergence, memory, output and extending popcornn.
+:::
 
-If you have never used popcornn:
+:::{grid-item-card} Configuration reference
+:link: configuration
+:link-type: doc
 
-1. [Getting started](getting-started.md): install it and run your first
-   reaction.
-2. [Concepts](concepts.md): reaction paths, transition states and how
-   popcornn finds them. If you know NEB-type methods, read at least
-   [What loss?](concepts.md#what-loss), which says what the converged
-   path is.
-3. [Input structures](structures.md): how to prepare the reactant,
-   product and intermediate structures, and what popcornn returns.
-4. [Configuration reference](configuration.md): every key of a config.
-5. [Glossary](glossary.md): the terms these docs use, such as path
-   parameter, integrand, stage and quadrature.
+Every key of a run's configuration, with its type, default and effect.
+:::
 
-When a run does not do what you expect:
+:::{grid-item-card} API reference
+:link: reference/index
+:link-type: doc
 
-- [Convergence](convergence.md): choosing `threshold` and `patience`.
-- [Memory & OOM](memory-and-oom.md): what to do when the GPU runs out of
-  memory.
+Every public class and function, generated from the docstrings.
+:::
 
-When you want more:
+:::{grid-item-card} Examples
+:link: examples/index
+:link-type: doc
 
-- [Potentials](potentials.md), [Paths](paths.md) and
-  [Loss functions](loss-functions.md): what is built in, and how to add
-  your own.
-- [Custom integrands](custom-integrands.md): writing your own quantity to
-  integrate along the path.
-- [Advanced](advanced.md): multi-stage optimization, schedulers,
-  integration envelopes and transition-state losses.
-- [Derivation](derivation.md): the math behind the convergence recipe
-  for the `pvre` loss, `threshold` ≈ 2 · σ_min · F2_target. Here
-  F2_target is the force you accept at the transition state (the norm over
-  all coordinates; see [force norm and fmax](glossary.md#force-norm)), and
-  σ_min, a property of the path network that is close to 1 for the default
-  path, converts it into a bound on the gradient that `threshold` tests.
-- [Code reference](reference/popcornn.md): the API documentation,
-  generated from the docstrings.
+The shipped configurations, from two-dimensional surfaces to an organic
+reaction on UMA.
+:::
+
+:::{grid-item-card} Quick reference
+:link: getting_started/quick_reference
+:link-type: doc
+
+One page with the minimal run, the keys you change most, the outputs and the
+errors. Also the starting point for AI agents.
+:::
+::::
+
+## Know these before your first run
+
+- **Set the charge and spin multiplicity** in each structure's `atoms.info`
+  when the energy model needs them, as UMA's `omol` task does; a missing
+  value is read as 0 ({ref}`tags-charge-and-spin`).
+- **Relax the reactant and product first**, on the same energy model and
+  settings popcornn will use. popcornn does not relax them, and a run can
+  converge without finding a transition state if they are not minima
+  ({ref}`endpoints-must-be-minima`).
+- **The converged path is not a minimum-energy path.** The recommended loss
+  targets the transition state, and the path's shape away from it is not
+  determined. Refine the reported transition state with a saddle-point
+  optimizer, and run an intrinsic reaction coordinate calculation from it if
+  you need the minimum-energy path ({ref}`what-the-barrier-is`).
+- **The energy model must be a PyTorch model whose forces can be
+  differentiated.** Each iteration differentiates the forces along the path,
+  so popcornn runs on MLIPs and analytic potentials, not on a
+  quantum-chemistry code ({doc}`user_guide/how_it_works`).
+
+## Find it fast
+
+| I want to… | Go to |
+| --- | --- |
+| Look up what a configuration key does, or its default | {doc}`configuration` |
+| Choose `threshold`, or understand why a stage did not stop | {doc}`user_guide/convergence` |
+| Fix a GPU out-of-memory error | {doc}`user_guide/memory` |
+| Pick or combine loss terms (`pvre`, `geodesic`, ...) | {doc}`user_guide/losses` |
+| Use a TS loss, a scheduler or an integration envelope | {doc}`user_guide/ts_search`, {doc}`user_guide/schedules` |
+| Set up an MLIP (UMA, MACE, Orb, ...) | {doc}`user_guide/potentials` |
+| Read the progress table or the metrics file | {doc}`user_guide/output` |
+| Diagnose a run that misbehaves | {doc}`user_guide/troubleshooting` |
+| Write my own integrand, potential, path or scheduler | {doc}`user_guide/extending` |
+| See the math behind the convergence recipe | {doc}`theory/derivation` |
+
+**For AI agents:** the site's root has
+[`llms.txt`](https://khegazy.github.io/popcornn/llms.txt), an index of these
+pages, and two plain-text copies of them:
+[`llms-core.txt`](https://khegazy.github.io/popcornn/llms-core.txt) (what a
+run needs) and [`llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt)
+(every page, API reference included).
+Start with the {doc}`getting_started/quick_reference`.
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+
+getting_started/index
+user_guide/index
+configuration
+reference/index
+examples/index
+theory/derivation
+glossary
+release_notes
+about
+development/index
+```

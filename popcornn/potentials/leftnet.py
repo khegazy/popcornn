@@ -22,7 +22,7 @@ class LeftNetPotential(BasePotential):
     passed to the model. With periodic images the positions it
     receives are wrapped into the cell, so a molecule that straddles a cell
     face is cut in two; use it with ``pbc`` False (see
-    [what the potentials do with the cell][potentials-and-the-cell]).
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
     It is selected with ``name: leftnet`` (or
     ``name: left``) and needs the LEFTNet code to be importable for
     unpickling, plus images given as ``ase.Atoms``. Energies and forces are
@@ -33,7 +33,7 @@ class LeftNetPotential(BasePotential):
     W. Du, Y. Du, L. Wang, D. Feng, G. Wang, S. Ji, C. Gomes and Z.-M. Ma,
     2023, "A new perspective on building efficient and expressive 3D
     equivariant graph neural networks",
-    [arXiv:2304.04757](https://arxiv.org/abs/2304.04757).
+    `arXiv:2304.04757 <https://arxiv.org/abs/2304.04757>`__.
     """
 
     def __init__(self, model_path, use_autograd=True, **kwargs):
@@ -53,7 +53,7 @@ class LeftNetPotential(BasePotential):
             from the energy depends on the model's own code.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)

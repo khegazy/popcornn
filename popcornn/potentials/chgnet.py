@@ -15,7 +15,7 @@ class CHGNetPotential(BasePotential):
 
     CHGNet is a universal machine-learned interatomic potential for crystals
     and molecules. This class is not finished and is not registered in
-    [`get_potential`][popcornn.potentials.get_potential], so ``name: chgnet``
+    :func:`~popcornn.potentials.get_potential`, so ``name: chgnet``
     is rejected there with ``ValueError``.
 
     References
@@ -24,7 +24,7 @@ class CHGNetPotential(BasePotential):
     G. Ceder, 2023, "CHGNet as a pretrained universal neural network
     potential for charge-informed atomistic modelling", *Nature Machine
     Intelligence* 5, 1031-1041,
-    [doi:10.1038/s42256-023-00716-3](https://doi.org/10.1038/s42256-023-00716-3).
+    `doi:10.1038/s42256-023-00716-3 <https://doi.org/10.1038/s42256-023-00716-3>`__.
     """
 
     def __init__(self, model_path, **kwargs):

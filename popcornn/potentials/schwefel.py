@@ -10,15 +10,17 @@ from .base_potential import BasePotential, PotentialOutput
 class Schwefel(BasePotential):
     r"""The Schwefel function, a rugged analytic surface in any number of dimensions.
 
-    For a point $x$ with $D$ coordinates, the energy is a sum of one term per
+    For a point :math:`x` with :math:`D` coordinates, the energy is a sum of one term per
     coordinate,
 
-    $$E(x) = \sum_{i=1}^{D} E_i, \qquad
-    E_i = 418.9829\,D - x_i \sin\sqrt{|x_i|}.$$
+    .. math::
 
-    The usual form adds the constant $418.9829\,D$ once, so that the global
+       E(x) = \sum_{i=1}^{D} E_i, \qquad
+       E_i = 418.9829\,D - x_i \sin\sqrt{|x_i|}.
+
+    The usual form adds the constant :math:`418.9829\,D` once, so that the global
     minimum is near 0 (Schwefel 26 in A. Gavana's global optimization
-    benchmarks, see References); here it is added in every one of the $D$
+    benchmarks, see References); here it is added in every one of the :math:`D`
     terms, which shifts every energy by the same constant and changes no
     force or barrier. The many local minima make it a stress test for path
     optimization. Coordinates and energies are unitless. It is selected with
@@ -32,7 +34,7 @@ class Schwefel(BasePotential):
     ----------
     A. Gavana, "Global Optimization Benchmarks", N-D test functions S,
     function Schwefel 26,
-    [infinity77.net](http://infinity77.net/global_optimization/test_functions_nd_S.html).
+    `infinity77.net <http://infinity77.net/global_optimization/test_functions_nd_S.html>`__.
     """
 
     def __init__(self, **kwargs) -> None:
@@ -42,7 +44,7 @@ class Schwefel(BasePotential):
         ----------
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
 

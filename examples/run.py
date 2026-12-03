@@ -45,7 +45,7 @@ if __name__ == "__main__":
     # get_ts raises ValueError when the final path has no peak higher than
     # both endpoints or the last stage ran with track_ts off. Its message
     # lists every possible reason, not the one that applies; see "When there
-    # is no TS" in docs/getting-started.md.
+    # is no TS" in docs/user_guide/ts_search.md.
     try:
         ts_image = my_path.get_ts()
     except ValueError as error:

@@ -1,8 +1,6 @@
 # Docs
-.cache/
-docs/reference/*
-*doctrees*
-/site
+docs/_build/
+docs/reference/generated/
 
 # Python ignores
 __pycache__/

@@ -1,7 +1,7 @@
 """popcornn: reaction-path and transition-state search with a neural-network path.
 
-The entry point is [`Popcornn`][popcornn.popcornn.Popcornn]; see
-[getting started][1-install].
+The entry point is :class:`~popcornn.Popcornn`; see
+:doc:`/getting_started/index`.
 """
 
 from __future__ import annotations

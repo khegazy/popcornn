@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class Images:
     """The input structures (reactant, optional intermediates, product) as tensors on one device.
 
-    Built by [`process_images`][popcornn.tools.images.process_images]. The
+    Built by :func:`~popcornn.tools.process_images`. The
     path and the potential both read from it. The fields after
     ``fix_positions`` are set only when the images were given as
     ``ase.Atoms``; for bare coordinates they are None.
@@ -55,7 +55,7 @@ class Images:
     spin : torch.Tensor or None
         Spin, a 0-dimensional integer tensor, from ``atoms.info["spin"]``
         (0 if missing), passed unchanged to potentials that use it. For
-        UMA's ``omol`` task it is the spin multiplicity $2S + 1$, so 0 is
+        UMA's ``omol`` task it is the spin multiplicity :math:`2S + 1`, so 0 is
         not a valid value there. The value, 0 included, is written into
         every structure popcornn returns.
     """
@@ -95,7 +95,7 @@ class Images:
 
 
 def process_images(raw_images, device, dtype, unwrap_positions=True):
-    """Read the input structures into an [`Images`][popcornn.tools.images.Images] container.
+    """Read the input structures into an :class:`~popcornn.tools.Images` container.
 
     The first image is the reactant and the last the product; any images in
     between are intermediate guesses that the path is later fitted through.

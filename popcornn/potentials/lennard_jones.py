@@ -13,18 +13,20 @@ from .base_potential import BasePotential, PotentialOutput
 class LennardJones(BasePotential):
     r"""The 12-6 Lennard-Jones pair potential, with the same parameters for every atom pair.
 
-    The energy is a sum over atom pairs $i < j$,
+    The energy is a sum over atom pairs :math:`i < j`,
 
-    $$E = \sum_{i<j} 4\varepsilon\left[\left(\frac{\sigma}{r_{ij}}\right)^{12}
-    - \left(\frac{\sigma}{r_{ij}}\right)^{6}\right],$$
+    .. math::
 
-    where $r_{ij}$ is the distance between atoms $i$ and $j$. For periodic
+       E = \sum_{i<j} 4\varepsilon\left[\left(\frac{\sigma}{r_{ij}}\right)^{12}
+       - \left(\frac{\sigma}{r_{ij}}\right)^{6}\right],
+
+    where :math:`r_{ij}` is the distance between atoms :math:`i` and :math:`j`. For periodic
     systems, each pair's displacement is shifted by whole cell vectors into
     the range from -0.5 to 0.5 cell vectors along each periodic direction,
     and only that one copy of the pair is counted. This equals a full
     periodic sum only when ``cutoff`` is at most half the cell's smallest
     face-to-face width; see
-    [what the potentials do with the cell][potentials-and-the-cell]. It is selected with ``name: lennard_jones`` and needs
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`. It is selected with ``name: lennard_jones`` and needs
     images given as ``ase.Atoms``. Forces are computed analytically, and the
     energy and force of each pair are also returned as decomposed terms.
     Used mainly for tests, for example on Lennard-Jones clusters.
@@ -36,16 +38,16 @@ class LennardJones(BasePotential):
         Parameters
         ----------
         epsilon : float, default 1.0
-            Well depth $\varepsilon$, in eV.
+            Well depth :math:`\varepsilon`, in eV.
         sigma : float, default 1.0
-            Distance $\sigma$ at which the pair energy is zero, in Å.
+            Distance :math:`\sigma` at which the pair energy is zero, in Å.
         cutoff : float or None, default None
             Pair distance in Å beyond which pairs are ignored. Each pair
             energy is then shifted so that it is zero at the cutoff. If None,
             every pair is included.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
 
         Raises
         ------

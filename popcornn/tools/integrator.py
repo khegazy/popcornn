@@ -54,19 +54,21 @@ class SamplesCache:
 class PathIntegrator:
     r"""Integrate the loss along the path and write its gradient into the path's parameters.
 
-    The loss is the path integral $\int_{t_0}^{t_1} L(t)\,dt$ of the
-    weighted sum $L$ of the integrands, over the path parameter ``t``
+    The loss is the path integral :math:`\int_{t_0}^{t_1} L(t)\,dt` of the
+    weighted sum :math:`L` of the integrands, over the path parameter ``t``
     (usually from 0 to 1). The optimizer needs its gradient with respect to
-    the path's parameters $\theta$,
+    the path's parameters :math:`\theta`,
 
-    $$\frac{\partial}{\partial\theta}\int_{t_0}^{t_1} L\,dt
-    = \int_{t_0}^{t_1} \frac{\partial L}{\partial\theta}\,dt$$
+    .. math::
 
-    (Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+       \frac{\partial}{\partial\theta}\int_{t_0}^{t_1} L\,dt
+       = \int_{t_0}^{t_1} \frac{\partial L}{\partial\theta}\,dt
+
+    (Hegazy et al., 2026, `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__,
     Sec. 2.1, Eq. 5). ``integrate_path`` computes it with adaptive
     quadrature (numerical integration that places more evaluation points
     where the integrand changes quickly), from the
-    [padaquad](https://github.com/khegazy/padaquad) package, and writes it
+    `padaquad <https://github.com/khegazy/padaquad>`__ package, and writes it
     into each parameter's ``.grad``, ready for the optimizer's step.
 
     - **Warm start.** Each call starts from the points (the mesh of
@@ -82,7 +84,7 @@ class PathIntegrator:
       once per optimizer step; ``PathOptimizer`` advances them.
 
     ``Popcornn`` builds one per stage from the stage's ``integrator_params``
-    (see [`integrator_params`][integrator_params]).
+    (see :ref:`integrator_params <integrator_params>`).
     """
 
     def __init__(
@@ -124,56 +126,78 @@ class PathIntegrator:
             and ``"gk31"``, which have more points per panel, and the
             Clenshaw–Curtis (``"cc5"`` to ``"cc65"``) and Runge–Kutta
             (``"adaptive_heun"``, ``"fehlberg2"``, ``"bosh3"``,
-            ``"dopri5"``) rules.
+            ``"dopri5"``) rules. The example configurations all use
+            ``"gk7"``.
         integrate_gradient : bool, default True
             How the gradient is computed. Both give the same gradient
-            $\int \partial L/\partial\theta\,dt$, up to the integration
+            :math:`\int \partial L/\partial\theta\,dt`, up to the integration
             error.
 
             - True: integrate the gradient. At each point the integrand is
-              the gradient $\partial L/\partial\theta$ itself, computed with
+              the gradient :math:`\partial L/\partial\theta` itself, computed with
               autograd (PyTorch's automatic differentiation) for a batch of
               points at once, and padaquad integrates that vector. The
               points are then placed where the gradient changes quickly.
               The loss itself needs a separate integral (``track_loss``).
             - False: differentiate the integral. padaquad integrates the
-              loss $L$ and backpropagates through its integral to the
+              loss :math:`L` and backpropagates through its integral to the
               parameters, so the points are placed where the loss changes
               quickly, and the loss comes with the gradient at no extra
-              cost.
+              cost (``track_loss`` is then free). It needs much less memory
+              per call, but ``rtol`` and ``atol`` then bound the error of
+              the loss, not of the gradient; see
+              :ref:`What one call costs <what-one-call-costs>`.
         path_integrand_names : str or list of str, optional
-            The integrands of the loss, by their names in
-            ``PATH_INTEGRANDS``: built-in names (see
-            [Loss functions][loss-functions]) or names added with
-            ``register_integrand``. Required in practice: an integrator
-            built without them is accepted, but its ``integrate_path``
-            raises ``ValueError``.
+            The integrand of the loss, or a list of integrands whose weighted
+            sum is integrated, by their names in
+            :data:`~popcornn.tools.integrand.PATH_INTEGRANDS`: the built-in
+            ``"pvre"``, ``"pvre_pseudo_huber"``, ``"pvre_huber"``,
+            ``"pvre_squared"``, ``"pvre_mag"``, ``"vre"``, ``"vre_error"``,
+            ``"geodesic"``, ``"E"`` and ``"F_mag"`` (see
+            :ref:`Loss functions <loss-functions>`), or names added with
+            :func:`~popcornn.tools.register_integrand` (see
+            :ref:`Custom integrands <custom-integrands>`). Each name may
+            appear once. Required in practice: an integrator built without
+            them is accepted, but its ``integrate_path`` raises
+            ``ValueError``, so a stage without them fails at its first
+            iteration.
         path_integrand_scales : float or list of float, optional
-            The starting weight of each integrand; default all 1.
+            The starting weight of each integrand, one per name; None gives
+            all 1.
         path_integrand_kwargs : dict, optional
             Constructor arguments per integrand name, for example
-            ``{"pvre_huber": {"delta": 0.5}}``. Only integrands that take
-            arguments need an entry.
-        rtol, atol : float, default 1.0 and 0.0
-            The relative and absolute tolerances of the gradient integral.
-            Each panel is accepted on its own once the norm of its error
-            estimate is below the larger of ``atol`` and ``rtol`` times the
-            norm of the current estimate of the whole integral (both norms
-            taken with ``norm``), so the error of the whole integral can be
-            several times that. At ``rtol=1.0`` the gradient norm that the
-            convergence check reads is therefore noisy near convergence. See
-            [Convergence][convergence] for how to choose them.
+            ``{"pvre_pseudo_huber": {"delta": 0.05}}``. Only integrands that
+            take arguments need an entry. A key that is not in
+            ``path_integrand_names`` raises ``ValueError``.
+        rtol : float, default 1.0
+            The relative tolerance of the gradient integral. Each panel is
+            accepted on its own once the norm of its error estimate is below
+            the larger of ``atol`` and ``rtol`` times the norm of the
+            current estimate of the whole integral (both norms taken with
+            ``norm``), so the error of the whole integral can be several
+            times that. At ``rtol=1.0`` the gradient norm that the
+            convergence check reads is therefore noisy near convergence. A
+            smaller value costs more points per iteration (about 1.7 times
+            at ``rtol=0.1`` in a Müller–Brown test) and did not make the
+            stopping iteration less variable there. See
+            :ref:`Integrator tolerances <integrator-tolerances>` for why the
+            default is 1, and
+            :ref:`If a stage does not converge <if-a-stage-does-not-converge>`.
+        atol : float, default 0.0
+            The absolute tolerance of the gradient integral; see ``rtol``.
         norm : {"2", "max"}, default "2"
             The vector norm used for the gradient: ``"2"`` is the Euclidean
             (L2) norm and ``"max"`` the largest absolute entry (L∞ norm). It
             is used both in padaquad's accept test above and to reduce the
             gradient to ``grad_norm``, the number the convergence check
-            compares with ``threshold``.
+            compares with :confval:`optimizer_params.threshold`. It is a
+            string: in YAML, quote it (``norm: '2'``). Any other value, the
+            number 2 included, raises ``ValueError``.
         max_batch : int, optional
             The most points passed to the path and potential in one call.
             It is the setting that bounds the memory of one call, which with
             ``integrate_gradient=True`` grows with the square of the number
-            of points (see [What one call costs][what-one-call-costs]).
+            of points (see :ref:`What one call costs <what-one-call-costs>`).
             With ``integrate_gradient=True``, and in the ``track_loss``
             integral, it limits the memory of each call, not the total:
             padaquad evaluates every pending panel before accepting or
@@ -191,7 +215,7 @@ class PathIntegrator:
             smaller size for the rest of this integrator's life; a new
             stage builds a new integrator and starts again. On a CPU, set
             it: there a call that does not fit can get the process killed
-            instead of raising an error. See [`max_batch`][2-max_batch].
+            instead of raising an error. See :ref:`Memory options <memory-options>`.
         trade_speed_for_memory : bool, default True
             Compute the quadrature once ``evaluation_buffer`` bytes of
             integrand values are waiting, and move those values to
@@ -206,8 +230,8 @@ class PathIntegrator:
             ``integrate_gradient=False``. On a CPU, where ``result_device``
             is the integration device, it saves nothing, and padaquad warns
             so at the first integral of each solver; set it to False there.
-            See [Memory options][memory-options].
-        evaluation_buffer : int or None, default 5 * 2**30
+            See :ref:`Memory options <memory-options>`.
+        evaluation_buffer : int or None, default 5368709120
             The bytes of integrand values (5 GiB by default) that may wait
             on the device before their quadrature is computed; None computes
             it after every call (padaquad's default). A pass whose values
@@ -237,16 +261,21 @@ class PathIntegrator:
             ``max_adaptive_splits``), after which it is accepted even if it
             fails the tolerance. This bounds the refinement of an integrand
             whose error never falls below the tolerance, for example an
-            integral near zero with ``atol=0``.
+            integral near zero with ``atol=0``, or the corners of ``pvre``
+            (where :math:`\mathbf{v} \cdot \mathbf{F}` changes sign).
         track_loss : bool, default False
-            Also integrate the loss $\int L\,dt$ itself, without gradient,
+            Also integrate the loss :math:`\int L\,dt` itself, without gradient,
             for monitoring; ``integrate_path`` then returns it as ``loss``.
             With ``integrate_gradient=True`` this is a second integral, on
             its own solver with its own tolerances; with
             ``integrate_gradient=False`` it comes at no extra cost.
-        loss_rtol, loss_atol : float, default 0.0 and 1e-4
-            The tolerances of the ``track_loss`` integral, independent of
-            ``rtol`` and ``atol``. They are usually tighter, so this
+        loss_rtol : float, default 0.0
+            The relative tolerance of the ``track_loss`` integral,
+            independent of ``rtol``; see ``loss_atol``.
+        loss_atol : float, default 1e-4
+            The absolute tolerance of the ``track_loss`` integral,
+            independent of ``atol``. The two loss tolerances are usually
+            tighter than the gradient's, so this
             integral can use more points than the gradient integral. With
             the defaults, padaquad often logs "The integral did not
             converge" for this integral, because ``max_iter`` stops its
@@ -276,7 +305,8 @@ class PathIntegrator:
         initial_mesh : torch.Tensor or sequence, optional
             The starting panel boundaries of each solver's first call:
             increasing values of ``t``, shape ``[M, 1]`` for ``M``
-            boundaries (a list is converted), cut or extended by padaquad
+            boundaries (a list is converted; for example
+            ``[[0.0], [0.3], [0.7], [1.0]]``), cut or extended by padaquad
             to the integration bounds. Later calls start from the previous
             call's mesh as usual. None lets padaquad draw a random starting
             mesh from torch's global random number generator, so results
@@ -286,22 +316,29 @@ class PathIntegrator:
         path_integrand_schedulers : dict, optional
             A scheduler of the weight per integrand name, for example
             ``{"vre": {"name": "anneal", "end_value": 1.0, "total_iters":
-            100}}``; each starts from the integrand's scale. See
-            [Schedulers][schedulers].
+            100}}``, each a :ref:`scheduler dict <scheduler-dict>`; each
+            starts from the integrand's scale. A key that is not in
+            ``path_integrand_names`` raises ``ValueError``. See
+            :ref:`Schedulers <schedulers>`.
         integration_envelope : dict, optional
-            The integration envelope, a weight $w(t)$ on the path integral:
-            the arguments of
-            [`IntegrationEnvelope`][popcornn.tools.integrand.IntegrationEnvelope],
-            for example ``{"name": "sine", "strength": 1000.0}``. None
-            weights every ``t`` by 1. See
-            [Integration envelope][integration-envelope].
+            The integration envelope, a weight :math:`w(t)` on the path
+            integral that depends on ``t``, used to emphasize the ends of the
+            path early in a stage. Its keys are the arguments of
+            :class:`~popcornn.tools.integrand.IntegrationEnvelope`: ``name``
+            (``"sine"``, ``"poly"``, ``"gauss"``, ``"sine_gauss"``, or a
+            name added with :func:`~popcornn.tools.register_integration_envelope`),
+            ``strength``, the envelope's own parameters (``order`` for
+            ``"poly"``, ``variance`` for ``"gauss"`` and ``"sine_gauss"``)
+            and ``schedulers`` of these, keyed by parameter; for example
+            ``{"name": "sine", "strength": 1000.0}``. None weights every
+            ``t`` by 1. See :ref:`Integration envelope <integration-envelope>`.
 
         Raises
         ------
         ValueError
             If the integrand names, scales, kwargs or schedulers, or the
             integration envelope, are rejected (see
-            [`build_integrand_terms`][popcornn.tools.integrand.build_integrand_terms]),
+            :func:`~popcornn.tools.build_integrand_terms`),
             if ``norm`` is not the string ``"2"`` or ``"max"``, if
             ``rtol``, ``atol``, ``loss_rtol`` or ``loss_atol`` is not a
             finite number >= 0, or if padaquad rejects a setting.
@@ -433,7 +470,7 @@ class PathIntegrator:
     ):
         r"""Integrate the loss's gradient along the path into the parameters' ``.grad``.
 
-        Adds $\int_{t_\mathrm{init}}^{t_\mathrm{final}} \partial L/\partial\theta\,dt$
+        Adds :math:`\int_{t_\mathrm{init}}^{t_\mathrm{final}} \partial L/\partial\theta\,dt`
         to the ``.grad`` of each trainable parameter of the path, so that
         several calls between two ``optimizer.zero_grad()`` calls add up.
         Parameters with ``requires_grad=False``, such as the frozen weights
@@ -443,7 +480,7 @@ class PathIntegrator:
         Parameters
         ----------
         path : BasePath
-            The path (a [`BasePath`][popcornn.paths.base_path.BasePath], for
+            The path (a :class:`~popcornn.paths.base_path.BasePath`, for
             example ``Popcornn(...).path``), with its potential set, on this
             integrator's ``device`` and in its ``dtype``.
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0
@@ -466,7 +503,7 @@ class PathIntegrator:
         -------
         padaquad.IntegrationResult
             padaquad's result of the main integral; its fields are
-            described in [padaquad's documentation](https://khegazy.github.io/padaquad/).
+            described in `padaquad's documentation <https://khegazy.github.io/padaquad/>`__.
             Among them, ``integral`` is the integral and ``integral_error``
             its estimated error, and ``converged`` is True when every
             accepted panel meets the quadrature's tolerance: it concerns the
@@ -480,7 +517,7 @@ class PathIntegrator:
             - ``grad_norm``: the norm of ``grad_integral`` (``norm``), a 0-d
               tensor. For the main integral of a step, this is what the
               convergence check reads.
-            - ``loss``: $\int L\,dt$, a tensor of shape ``[1]``, when
+            - ``loss``: :math:`\int L\,dt`, a tensor of shape ``[1]``, when
               ``track_loss`` is on; None otherwise.
             - ``samples``: a ``SamplesCache`` of the energy and ``dE/dt`` at
               the points of the integral when ``track_ts`` is on; None
@@ -588,7 +625,7 @@ class PathIntegrator:
                 # dL(t_i)/dθ. A grad_outputs row covering several points would
                 # give the sum of their gradients instead, and an integrand
                 # whose row i reads other points (the rule "each row depends
-                # only on its own point" of docs/custom-integrands.md) would
+                # only on its own point" of docs/user_guide/extending.md) would
                 # put their dependence into row i. Every one of the n
                 # rows passes back through the graph of all n points, so the
                 # memory of one call grows with n**2; this is why max_batch,

@@ -2,7 +2,7 @@
 
 A potential is popcornn's energy model: given a batch of configurations it
 returns their energies and, usually, the forces on them. See
-[adding your own potential][adding-your-own-potential] for a worked subclass.
+:ref:`adding your own potential <adding-your-own-potential>` for a worked subclass.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ class PotentialOutput:
         UMA, ANI and the pair potentials other than ``repel``; unitless for
         the analytic surfaces and ``repel``; in the units of the model's
         training data for the MACE, Orb, NewtonNet and LEFTNet wrappers (see
-        [Units][units]).
+        :ref:`Units <units>`).
     forces : torch.Tensor or None
         Force on each coordinate, the negative gradient of ``energies``
         (predicted directly by some MLIPs, such as Orb), shape ``[N, D]``,
@@ -50,15 +50,15 @@ class BasePotential(nn.Module):
 
     A subclass implements ``forward``, which takes positions of shape
     ``[N, D]`` and returns a
-    [`PotentialOutput`][popcornn.potentials.base_potential.PotentialOutput].
+    :class:`~popcornn.potentials.base_potential.PotentialOutput`.
     This base class stores the system's metadata from the images (atomic
     numbers, cell, periodic boundary conditions, tags, total charge and spin)
     so that ``forward`` can use it, and it provides
     ``calculate_conservative_forces`` so that a potential which only computes
     an energy gets its forces from autograd (PyTorch's automatic
     differentiation). Potentials are built by
-    [`get_potential`][popcornn.potentials.get_potential]; see
-    [adding your own potential][adding-your-own-potential] to write one.
+    :func:`~popcornn.potentials.get_potential`; see
+    :ref:`adding your own potential <adding-your-own-potential>` to write one.
     """
 
     def __init__(self, images, device, dtype) -> None:
@@ -98,7 +98,7 @@ class BasePotential(nn.Module):
 
     @staticmethod
     def calculate_conservative_forces(energies, position, create_graph=True):
-        r"""Compute forces as the negative gradient of the energy, $F = -\partial E / \partial x$.
+        r"""Compute forces as the negative gradient of the energy, :math:`F = -\partial E / \partial x`.
 
         Use this in ``forward`` when the energy is a differentiable function of
         the positions and there is no explicit force expression.

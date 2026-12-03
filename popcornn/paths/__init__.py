@@ -1,7 +1,7 @@
 """Path representations: the differentiable curves from reactant to product that popcornn optimizes.
 
-[`get_path`][popcornn.paths.get_path] builds one by name. The
-[paths page][available-representations] explains the representations and
+:func:`~popcornn.paths.get_path` builds one by name. The
+:ref:`paths page <available-representations>` explains the representations and
 when to use each.
 """
 
@@ -32,19 +32,20 @@ def get_path(name, **config):
     Parameters
     ----------
     name : str
-        The representation's name, case-insensitive: one of the keys of
-        ``path_dict``. ``"mlp"`` is popcornn's standard neural-network path;
-        ``"linear"`` is the straight line, which has nothing to
-        optimize; ``"planted_softmax"`` and ``"soft_one_hot"`` are
-        experimental variants of the neural-network path. See
-        [available representations][available-representations].
+        Required. The representation's name, case-insensitive: ``"mlp"``,
+        popcornn's standard neural-network path, which the example
+        configurations use; ``"linear"``, the straight line from reactant to
+        product, which has nothing to optimize; or ``"planted_softmax"`` and
+        ``"soft_one_hot"``, experimental variants of the neural-network
+        path. Any other name raises ``ValueError``. See
+        :ref:`available representations <available-representations>`.
     **config
         Passed to the path's constructor. Every path needs ``images`` (an
-        [`Images`][popcornn.tools.images.Images]), ``device`` and
+        :class:`~popcornn.tools.Images`), ``device`` and
         ``dtype``; the rest are the representation's own arguments, such as
         ``width``, ``depth`` and ``activation`` for ``"mlp"``. Inside
-        [`Popcornn`][popcornn.popcornn.Popcornn], these come from
-        ``path_params`` (see [path_params][path_params]).
+        :class:`~popcornn.Popcornn`, these come from
+        ``path_params`` (see :ref:`path_params <path_params>`).
 
     Returns
     -------
@@ -55,7 +56,7 @@ def get_path(name, **config):
     Raises
     ------
     ValueError
-        If ``name`` is not a key of ``path_dict``.
+        If ``name`` is not one of the names above.
 
     Examples
     --------

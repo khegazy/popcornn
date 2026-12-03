@@ -23,7 +23,7 @@ _BOUNDED_ACTIVATION_TYPES = (
 
 
 class _TemperedSoftmax(nn.Module):
-    r"""Softmax over the hidden units with a temperature factor, $h = \mathrm{softmax}(\tau z)$.
+    r"""Softmax over the hidden units with a temperature factor, :math:`h = \mathrm{softmax}(\tau z)`.
 
     The outputs at each point sum to 1. The larger ``tau``, the more the
     unit with the largest input dominates, so that each unit is active only
@@ -54,7 +54,7 @@ class _TemperedSoftmax(nn.Module):
 
 
 class _SquaredSoftmax(nn.Module):
-    r"""Softmax of the negative squared inputs over the hidden units, $h = \mathrm{softmax}(-\tau z^2)$.
+    r"""Softmax of the negative squared inputs over the hidden units, :math:`h = \mathrm{softmax}(-\tau z^2)`.
 
     This is the activation of ``MLPpath(activation="softmax")``. The outputs
     at each point sum to 1, and the unit whose input is closest to zero gets
@@ -88,17 +88,17 @@ class _SquaredSoftmax(nn.Module):
 
 
 class _SharpActivation(nn.Module):
-    r"""A sharpened version of an activation function $\sigma$, with the same behavior far from zero.
+    r"""A sharpened version of an activation function :math:`\sigma`, with the same behavior far from zero.
 
-    The sharpening factor $\kappa$ narrows the range of inputs over which the
-    activation changes shape, to about $1/\kappa$ of its original width,
+    The sharpening factor :math:`\kappa` narrows the range of inputs over which the
+    activation changes shape, to about :math:`1/\kappa` of its original width,
     which lets the network represent sharper features along the path. The
-    form depends on whether $\sigma$ levels off for large inputs:
+    form depends on whether :math:`\sigma` levels off for large inputs:
 
-    - bounded $\sigma$ (tanh, sigmoid, ...): $\sigma(\kappa z)$, which keeps
+    - bounded :math:`\sigma` (tanh, sigmoid, ...): :math:`\sigma(\kappa z)`, which keeps
       the plateau values;
-    - unbounded $\sigma$ that grows like $z$ for large $z$ (GELU, SiLU,
-      ReLU, Softplus, ...): $\sigma(\kappa z)/\kappa$, which keeps that
+    - unbounded :math:`\sigma` that grows like :math:`z` for large :math:`z` (GELU, SiLU,
+      ReLU, Softplus, ...): :math:`\sigma(\kappa z)/\kappa`, which keeps that
       slope.
 
     The weights and their initialization are unchanged.
@@ -113,9 +113,9 @@ class _SharpActivation(nn.Module):
         Parameters
         ----------
         base_activation : torch.nn.Module
-            The activation $\sigma$ to sharpen, for example ``nn.GELU()``.
+            The activation :math:`\sigma` to sharpen, for example ``nn.GELU()``.
         kappa : float
-            Sharpening factor $\kappa$; 1 leaves $\sigma$ unchanged.
+            Sharpening factor :math:`\kappa`; 1 leaves :math:`\sigma` unchanged.
         bounded : bool or None, default None
             Which form to use. If None, it is True when ``base_activation``
             is one of ``Tanh``, ``Sigmoid``, ``Hardtanh``, ``Softsign``,
@@ -146,12 +146,14 @@ class MLPpath(BasePath):
 
     The configuration at path parameter ``t`` is
 
-    $$x(t) = x_\text{base}(t) + (1 - t)\, t \cdot \text{MLP}(2t - 1;\, \theta),$$
+    .. math::
 
-    where $x_\text{base}$ is the straight line from reactant to product and
+       x(t) = x_\text{base}(t) + (1 - t)\, t \cdot \text{MLP}(2t - 1;\, \theta),
+
+    where :math:`x_\text{base}` is the straight line from reactant to product and
     MLP is a small fully connected neural network (multi-layer perceptron)
-    with trainable parameters $\theta$, one input and ``D`` outputs. The
-    factor $(1 - t)\,t$ is zero at ``t = 0`` and ``t = 1``, so the path
+    with trainable parameters :math:`\theta`, one input and ``D`` outputs. The
+    factor :math:`(1 - t)\,t` is zero at ``t = 0`` and ``t = 1``, so the path
     starts at the reactant and ends at the product whatever the network
     outputs. The network's input is rescaled from ``[0, 1]`` to ``[-1, 1]``
     so that it is centered on the midpoint of the path. Coordinates of fixed
@@ -159,13 +161,13 @@ class MLPpath(BasePath):
 
     This is popcornn's standard representation, used by the example
     configurations, and is selected with ``name: mlp``. See
-    [the mlp path][mlp-default].
+    :ref:`the mlp path <mlp-default>`.
 
     References
     ----------
     Hegazy et al., 2026, "Neural Network Path Optimization for Finding
     Transition States on a Machine Learned Potential",
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Eq. 2.
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Eq. 2.
     """
 
     def __init__(
@@ -193,7 +195,7 @@ class MLPpath(BasePath):
             changing any of these four settings changes that singular value
             (to 0.46 with ``depth=3``, for example), so recompute it and
             rederive the threshold; see
-            [settings other than the defaults][sigma-min-other-settings].
+            :ref:`settings other than the defaults <sigma-min-other-settings>`.
         depth : int, default 2
             Number of linear layers. The default, 2, is one hidden layer:
             ``Linear(1, width)``, the activation, ``Linear(width, D)``.
@@ -203,7 +205,7 @@ class MLPpath(BasePath):
             (``"gelu"``, ``"tanh"``, ``"silu"``, ...), case-insensitive. The
             special value
             ``"softmax"`` uses a softmax over the hidden units,
-            $h = \mathrm{softmax}(-\kappa z^2)$, and needs ``depth=2``.
+            :math:`h = \mathrm{softmax}(-\kappa z^2)`, and needs ``depth=2``.
         kappa : float, default 1.0
             Sharpness of the activation. For an ordinary activation, a value
             other than 1 narrows its transition region by a factor ``1/kappa``. In the developers'
@@ -211,14 +213,14 @@ class MLPpath(BasePath):
             default stalled, and ``kappa`` of 100 or more made the
             optimization unstable. Any value other than 1 changes the
             calibration of the convergence threshold (see ``width``). For ``"softmax"`` it is the factor
-            $\kappa$ in the formula above: 1 gives nearly uniform weights,
+            :math:`\kappa` in the formula above: 1 gives nearly uniform weights,
             about 10 or more gives each hidden unit its own range of ``t``.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            [`LinearPath`][popcornn.paths.linear.LinearPath].
+            :class:`~popcornn.paths.LinearPath`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePath`][popcornn.paths.base_path.BasePath] (and to the
+            :class:`~popcornn.paths.base_path.BasePath` (and to the
             default base path).
 
         Raises

@@ -1,7 +1,7 @@
 """The base class of every path representation, and the container for a path evaluation.
 
 A path is the continuous curve of configurations from the reactant to the
-product that popcornn optimizes. [`BasePath`][popcornn.paths.base_path.BasePath]
+product that popcornn optimizes. :class:`~popcornn.paths.base_path.BasePath`
 evaluates it, attaches a potential to it and locates the transition state
 on it; subclasses only say how a configuration is computed from the path
 parameter.
@@ -22,7 +22,7 @@ class PathOutput:
     """The configurations, and optionally energies and forces, of a path at a set of points.
 
     Fields that were not requested from
-    [`BasePath.forward`][popcornn.paths.base_path.BasePath.forward] are None.
+    :meth:`BasePath.forward <popcornn.paths.base_path.BasePath.forward>` are None.
     The shapes below are for the usual input of ``N`` values of the path
     parameter; a three-dimensional input ``[B, C, 1]`` gives ``[B, C, ...]``
     instead of ``[N, ...]``.
@@ -41,7 +41,7 @@ class PathOutput:
         shape ``[N, D]``, in Å per unit of ``t``.
     energies : torch.Tensor or None
         Energy at each point, shape ``[N, 1]``, in the potential's units
-        (eV for most atomistic potentials; see [Units][units]).
+        (eV for most atomistic potentials; see :ref:`Units <units>`).
     energies_decomposed : torch.Tensor or None
         The energy split into the potential's ``K`` terms, shape ``[N, K]``.
     forces : torch.Tensor or None
@@ -68,20 +68,20 @@ class BasePath(torch.nn.Module):
     """Base class for path representations: a differentiable curve from reactant to product.
 
     A path maps the path parameter ``t`` in ``[0, 1]`` (a label along the
-    path, not physical time) to a configuration $x(t)$, with $x(0)$ the
-    reactant and $x(1)$ the product, the first and last of the images. A
-    subclass implements ``get_positions``, which computes $x(t)$ from its
+    path, not physical time) to a configuration :math:`x(t)`, with :math:`x(0)` the
+    reactant and :math:`x(1)` the product, the first and last of the images. A
+    subclass implements ``get_positions``, which computes :math:`x(t)` from its
     trainable parameters, and must make it return the reactant and product
     at ``t = 0`` and ``t = 1``. This base class provides the rest:
 
     - ``forward`` evaluates the path at any ``t`` and, on request, the
-      velocities $dx/dt$ (by autograd, PyTorch's automatic differentiation)
+      velocities :math:`dx/dt` (by autograd, PyTorch's automatic differentiation)
       and the energies and forces of the attached potential;
     - positions are wrapped into the cell for periodic systems;
     - ``ts_search`` locates the transition state (TS) on the path.
 
-    Paths are built by [`get_path`][popcornn.paths.get_path]. See
-    [adding your own path representation][adding-your-own-path-representation]
+    Paths are built by :func:`~popcornn.paths.get_path`. See
+    :ref:`adding your own path representation <adding-your-own-path-representation>`
     to write one.
 
     Attributes
@@ -109,7 +109,7 @@ class BasePath(torch.nn.Module):
             The processed input structures. The first image becomes the
             reactant (``initial_position``) and the last the product
             (``final_position``); intermediate images are not used here
-            ([`Popcornn`][popcornn.popcornn.Popcornn] fits the path through
+            (:class:`~popcornn.Popcornn` fits the path through
             them afterwards). The cell and periodic boundary conditions, and
             the mask of fixed atoms, are also taken from the images.
         device : torch.device
@@ -145,7 +145,7 @@ class BasePath(torch.nn.Module):
         ``ts_force_mag``, ``barrier``, ``endpoint_energies`` and ``n_peaks``.
         ``ts_search`` sets them; this method is the one place that lists them
         all. It is called by ``__init__``, by ``ts_search`` before it stores a
-        new result, and by [`Popcornn`][popcornn.popcornn.Popcornn] at the
+        new result, and by :class:`~popcornn.Popcornn` at the
         start of a stage that does not track the TS.
         """
         self.ts_time = None
@@ -166,7 +166,7 @@ class BasePath(torch.nn.Module):
             atomistic potentials), ``ts_force_norm`` (the Euclidean norm of
             ``ts_force`` over all coordinates, fixed atoms included, not
             fmax; see
-            [force norm and fmax][force-norm]) and
+            :ref:`force norm and fmax <force-norm>`) and
             ``ts_time`` as Python floats, and ``n_peaks`` as an int. Each is
             None when its field is None.
         """
@@ -192,7 +192,7 @@ class BasePath(torch.nn.Module):
         ----------
         potential : BasePotential
             The potential, for example from
-            [`get_potential`][popcornn.potentials.get_potential].
+            :func:`~popcornn.potentials.get_potential`.
         """
         # TODO: assigning potential as a submodule causes its parameters
         # to leak into path.state_dict() — e.g., a NewtonNet potential
@@ -232,7 +232,7 @@ class BasePath(torch.nn.Module):
         raise NotImplementedError
 
     def calculate_velocities(self, t, create_graph=True):
-        """Compute the path's velocity $dx/dt$ at each point by autograd.
+        """Compute the path's velocity :math:`dx/dt` at each point by autograd.
 
         The velocity is the derivative of the configuration from
         ``get_positions`` with respect to the path parameter, before any
@@ -310,7 +310,7 @@ class BasePath(torch.nn.Module):
             ``[B, C]``. If None, 101 evenly spaced points from 0 to 1 are
             used.
         return_velocities : bool, default False
-            Compute the velocities $dx/dt$.
+            Compute the velocities :math:`dx/dt`.
         return_energies : bool, default False
             Evaluate the attached potential and return its energies.
         return_energies_decomposed : bool, default False
@@ -423,15 +423,15 @@ class BasePath(torch.nn.Module):
     ) -> None:
         r"""Locate the transition state (TS): the highest energy peak strictly between the endpoints, if it is higher than both.
 
-        The search uses the energies and energy slopes $dE/dt$ that the
+        The search uses the energies and energy slopes :math:`dE/dt` that the
         integrator already computed at its quadrature points (the points
         where numerical integration evaluates the path), so it needs only one
         extra evaluation of the path. It follows the TS search of Hegazy et
-        al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+        al., 2026, `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__,
         Sec. 4.1.5 and Algorithm 5 (Supplementary Note G.5), with three
         differences:
 
-        - Algorithm 5 brackets every sign change of $dE/dt$, dips included;
+        - Algorithm 5 brackets every sign change of :math:`dE/dt`, dips included;
           popcornn brackets only peaks (step 1 below).
         - Algorithm 5 skips the first and last samples, which in the paper
           lie at ``t = 0`` and ``t = 1``; popcornn skips only samples lying
@@ -442,9 +442,9 @@ class BasePath(torch.nn.Module):
         The steps:
 
         1. A TS is a stationary point of the energy along the path
-           ($dE/dt = 0$). Find the peaks, where $dE/dt$ goes from positive to
+           (:math:`dE/dt = 0`). Find the peaks, where :math:`dE/dt` goes from positive to
            zero or negative between consecutive samples, and interpolate
-           ``t`` linearly to $dE/dt = 0$ inside each bracket. A sample lying
+           ``t`` linearly to :math:`dE/dt = 0` inside each bracket. A sample lying
            exactly on a peak gives that sample's ``t``. Dips (``-`` to
            ``+``) are minima and never a TS.
         2. The rate-limiting point is the highest one. On a path with several
@@ -452,8 +452,8 @@ class BasePath(torch.nn.Module):
            evaluated again at every peak and at ``t = 0`` and ``t = 1``, in
            calls of at most ``max_batch`` points, and the highest peak is
            kept.
-        3. The sign of $dE/dt$ at the reactant and product is not trusted:
-           they are minima, where $dE/dt$ is zero up to rounding. Samples at
+        3. The sign of :math:`dE/dt` at the reactant and product is not trusted:
+           they are minima, where :math:`dE/dt` is zero up to rounding. Samples at
            exactly ``t = 0`` or ``t = 1`` (the Clenshaw-Curtis and
            Runge-Kutta methods place samples there) are not scanned. The
            Gauss-Kronrod methods place no sample there, so the segments
@@ -463,14 +463,14 @@ class BasePath(torch.nn.Module):
            (``t = 1``). A path with no peak, or whose highest peak is not
            higher than both, has no TS.
 
-        See [how the TS is found][how-the-ts-is-found].
+        See :ref:`how the TS is found <how-the-ts-is-found>`.
 
         Parameters
         ----------
         samples : SamplesCache
-            The path parameter, energies and $dE/dt$ at each quadrature
+            The path parameter, energies and :math:`dE/dt` at each quadrature
             point, sorted by ``t``, from
-            [`PathIntegrator.integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]
+            :meth:`PathIntegrator.integrate_path <popcornn.tools.PathIntegrator.integrate_path>`
             with ``track_ts=True``.
         max_batch : int, optional
             The most points evaluated in one call of the path and potential.
@@ -495,11 +495,11 @@ class BasePath(torch.nn.Module):
         - ``self.ts_energy`` and ``self.ts_force`` (``[D]``), in the
           potential's units (eV and eV/Å for most atomistic potentials);
         - ``self.ts_force_mag``: for atomistic systems the largest force on
-          any one atom, $\max_i \lVert F_i \rVert$ (often called fmax),
+          any one atom, :math:`\max_i \lVert F_i \rVert` (often called fmax),
           fixed atoms included, unlike ASE's fmax; for
           the analytic potentials, which have no atoms, the Euclidean norm of
           the whole force;
-        - ``self.barrier``: $E_\text{TS} - E_\text{reactant}$, positive;
+        - ``self.barrier``: :math:`E_\text{TS} - E_\text{reactant}`, positive;
         - ``self.endpoint_energies``: the energies at ``t = 0`` and
           ``t = 1`` that the TS was compared with, shape ``[2, 1]``,
           reactant first.

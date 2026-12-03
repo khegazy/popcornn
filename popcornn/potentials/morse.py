@@ -11,20 +11,22 @@ from .base_potential import BasePotential, PotentialOutput
 class MorsePotential(BasePotential):
     r"""A Morse potential between every pair of atoms, with unit well depth.
 
-    The energy is a sum over all atom pairs $i < j$,
+    The energy is a sum over all atom pairs :math:`i < j`,
 
-    $$E = \sum_{i<j} \Big[\big(1 - e^{-\alpha (r_{ij} - r_{0,ij})}\big)^2 - 1\Big],$$
+    .. math::
 
-    where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å and
-    $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``. Each pair
-    has its minimum, $-1$ eV, at $r_{0,ij}$, whether or not the two atoms
+       E = \sum_{i<j} \Big[\big(1 - e^{-\alpha (r_{ij} - r_{0,ij})}\big)^2 - 1\Big],
+
+    where :math:`r_{ij}` is the distance between atoms :math:`i` and :math:`j` in Å and
+    :math:`r_{0,ij}` is the sum of their covalent radii from ``ase.data``. Each pair
+    has its minimum, :math:`-1` eV, at :math:`r_{0,ij}`, whether or not the two atoms
     are bonded, so all atoms attract each other toward bonding distance: it
     is a test surface for checking popcornn's machinery, not a model of any
     chemistry. Distances are plain Cartesian
     distances, with no periodic copies. With periodic images, the positions
     it receives are wrapped into the cell, so the energy jumps when an atom
     crosses a cell face; see
-    [what the potentials do with the cell][potentials-and-the-cell]. It is
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`. It is
     selected with ``name: morse`` and
     needs images given as ``ase.Atoms``. Forces come from autograd, and the
     energy and force of each pair are also returned as decomposed terms
@@ -35,7 +37,7 @@ class MorsePotential(BasePotential):
     The functional form is that of P. M. Morse, 1929, "Diatomic molecules
     according to the wave mechanics. II. Vibrational levels", *Physical
     Review* 34, 57-64,
-    [doi:10.1103/PhysRev.34.57](https://doi.org/10.1103/PhysRev.34.57).
+    `doi:10.1103/PhysRev.34.57 <https://doi.org/10.1103/PhysRev.34.57>`__.
     """
 
     def __init__(self, alpha=2.0, **kwargs):
@@ -44,11 +46,11 @@ class MorsePotential(BasePotential):
         Parameters
         ----------
         alpha : float, default 2.0
-            Range parameter $\alpha$, in 1/Å. Larger values make each well
+            Range parameter :math:`\alpha`, in 1/Å. Larger values make each well
             narrower.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.alpha = alpha
