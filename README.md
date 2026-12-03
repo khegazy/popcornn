@@ -96,8 +96,11 @@ goes from here to a run on your own reaction.
   the shipped configurations, with their run times.
 - [Quick reference](https://khegazy.github.io/popcornn/getting_started/quick_reference.html):
   one page for returning users and AI agents. Agents can also read
-  [`llms.txt`](https://khegazy.github.io/popcornn/llms.txt) and
-  [`llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt).
+  [`llms.txt`](https://khegazy.github.io/popcornn/llms.txt) (an index of the
+  pages), [`llms-core.txt`](https://khegazy.github.io/popcornn/llms-core.txt)
+  (what a run needs, as plain text) and
+  [`llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt) (every
+  page, API reference included).
 
 ## Citing
 

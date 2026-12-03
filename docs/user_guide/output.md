@@ -11,16 +11,18 @@ to post-process its results.
 Every run prints a progress table to the screen (stdout): one header at
 stage start, one row per iteration, plus the convergence and stage-end
 lines. For `muller_brown.yaml` on a CPU, the start and the end of the stage
-look like this (the columns of the TS losses, all "—" here, are cut out):
+look like this (the columns of the TS losses, all "—" here, are cut out;
+the times were measured with `OMP_NUM_THREADS=4` on a NERSC Perlmutter
+login node and vary from run to run):
 
 ```text
 ── stage 0 ──  integrand: pvre×1   lr=1.0e-02   threshold=1.0e-01   n_iter=1000   n_params=514
     iter      step_s            loss            grad   ...     barrier       force     ts_time       peaks
-       0      1.1055      2.8275e+02      1.0847e+02   ...    157.1626     77.8467        0.29           2
+       0      0.1039      2.8275e+02      1.0847e+02   ...    157.1626     77.8467        0.29           2
        ...
-      94      0.3027      1.7354e+02      9.3352e-02   ...    106.0346      0.0404        0.31           1
+      94      0.0463      1.7354e+02      9.3352e-02   ...    106.0346      0.0404        0.31           1
 converged at iter 94  (loss_grad_norm=9.3352e-02 < threshold=1.0000e-01 for patience=1)
-stage 0 done  iters=95  time=24.6s  time/iter=0.2585s  barrier=106.0346  ts_force_norm=0.0404
+stage 0 done  iters=95  time=2.9s  time/iter=0.0301s  barrier=106.0346  ts_force_norm=0.0404
 ```
 
 The columns are
@@ -45,9 +47,8 @@ no TS loss is set; and `barrier`, `force` and `ts_time` show "—" when the
 TS search found no TS at that iteration, or did not run
 (`track_ts: false`). A "—" in `barrier` at the end of a stage means that the
 stage ended with no TS, even if it converged; see {ref}`when-there-is-no-ts`.
-The `grad` column does not fall smoothly: it jumps up and down from one
-iteration to the next, and the number of iterations to convergence varies a
-lot with the {term}`seed` (see {ref}`integrator-tolerances`).
+The `grad` column jumps up and down instead of falling smoothly, which
+{ref}`Convergence <integrator-tolerances>` explains.
 
 The stage-end line reports the barrier (eV) and the Euclidean norm of the
 force at the TS (eV/Å) of the final path, from the extra TS search at the
@@ -64,8 +65,11 @@ as `—`. Compare `ts_force_norm` with the force you aimed for (see
 (normal-run-warnings)=
 ## Warnings in a normal run
 
-Two messages from padaquad, the package that computes the integrals, also
-appear between the rows of a normal run. Neither means that the run failed.
+Three messages from padaquad, the package that computes the integrals,
+also appear between the rows of a normal run. None of them means that the
+run failed. In CPU runs of the examples of
+{doc}`../getting_started/first_run`, the YAML run printed all three, and
+the Python example, which has `track_loss` off, printed the first two.
 
 - **`trade_speed_for_memory=True with result_device on the solver's device
   (cpu) ...`** appears only when the run is on the CPU, once per stage for
@@ -76,6 +80,30 @@ appear between the rows of a normal run. Neither means that the run failed.
   little time. The results are not affected. Setting
   `trade_speed_for_memory: false` in `integrator_params` removes the
   message on a CPU; leave it on for GPU runs (see {ref}`memory-options`).
+- **`The integral did not converge: 1 of 12 accepted steps (8.3%) do not
+  meet the tolerance (atol=0, rtol=1) ...`** comes from the gradient
+  integral, the one the optimizer steps on; its tolerances are the stage's
+  own {confval}`integrator_params.atol` and
+  {confval}`integrator_params.rtol`. In the runs above it appeared once,
+  at iteration 55 of 95. One panel had been split
+  {confval}`integrator_params.max_iter` times (5 by default) and still did
+  not meet the tolerance, so padaquad accepted it as it was; the message's
+  advice "raise max_adaptive_splits" names this limit. That panel started
+  at $t = 0.315$, next to the TS at $t = 0.31$, where `pvre` has a corner
+  (see {ref}`pvre`), and its error estimate does not
+  shrink there as fast as on a smooth integrand. The extra error is of the
+  kind that `rtol: 1.0` already allows (see {ref}`integrator-tolerances`).
+  In a test of this run, `max_iter: 10` still gave the message (the panel
+  at the cap of 10 splits) and `max_iter: 20` removed it; the stage then
+  stopped at iteration 122 instead of 94, at the same barrier, 106.0346.
+  Raising `max_iter` is therefore not needed. The message points to a
+  problem when it counts failing steps "with a non-finite error ratio"
+  (the path or potential returned NaN or infinite values; turn on
+  {confval}`integrator_params.runtime_checks` to find where), or when it
+  names panels "as narrow as float32 allows" (the integrand jumps or is
+  singular there). If it appears at most iterations, judge the stage by
+  the `force` column, as for any noisy stage (see
+  {ref}`if-a-stage-does-not-converge`).
 - **`The integral did not converge: 3 of 28 accepted steps (10.7%) do not
   meet the tolerance (atol=0.0001, rtol=0) ...`** comes from the integral of
   the loss itself, which popcornn computes only to report it, at every
@@ -86,11 +114,9 @@ appear between the rows of a normal run. Neither means that the run failed.
   in the run above), and some pieces of the path do not reach it within the
   allowed number of refinements. Only the reported loss value is affected,
   by about the error the message prints; the gradient, the optimizer's
-  steps, the stopping rule and the TS search do not use this integral. If a
-  message names your own `atol` and `rtol` instead, it concerns the
-  gradient integral; see {ref}`integrator-tolerances`.
+  steps, the stopping rule and the TS search do not use this integral.
 
-Both are Python `logging` warnings from padaquad's logger, so `quiet=True`
+All three are Python `logging` warnings from padaquad's logger, so `quiet=True`
 does not hide them. To hide them, add
 `logging.getLogger("padaquad").setLevel(logging.ERROR)` (after
 `import logging`) to your script; this also hides padaquad's other

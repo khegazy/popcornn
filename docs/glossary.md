@@ -1,8 +1,7 @@
 # Glossary
 
 The words these pages and popcornn's docstrings use, one short definition
-each, in alphabetical order. Link to a term with ``{term}`Barrier` `` in a
-page or ``:term:`Barrier` `` in a docstring.
+each, in alphabetical order.
 
 ```{glossary}
 Adaptive quadrature
@@ -97,11 +96,8 @@ Gradient norm
   progress table: the Euclidean (L2) norm, or the largest entry, as set by
   {confval}`integrator_params.norm`. It is not a force (see
   {term}`force norm and fmax`). The {term}`convergence threshold` is a
-  threshold on it. Popcornn computes it by {term}`adaptive quadrature`, so
-  it carries the integration error; with the recommended `rtol: 1.0` that
-  error can be as large as the gradient itself near convergence, and the
-  column fluctuates instead of falling smoothly (see
-  {ref}`integrator-tolerances`).
+  threshold on it. It carries the integration error, so the column jumps
+  up and down; see {ref}`Convergence <integrator-tolerances>`.
 
 Huber and pseudo-Huber loss
   Functions that are quadratic for small values and grow only linearly for

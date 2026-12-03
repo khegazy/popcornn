@@ -278,9 +278,10 @@ class PathOptimizer:
             The TS loss: the arguments of
             :class:`~popcornn.optimization.ts_losses.TSTimeLoss`, for
             example ``{"names": ["F_mag"], "scales": [1.0]}``: ``names``
-            (required), ``scales``, ``kwargs`` and ``schedulers``. It needs
-            the stage's ``track_ts`` on, otherwise ``ValueError``. None sets
-            no TS loss. See
+            (required), ``scales``, ``kwargs`` and ``schedulers``. A
+            missing ``names`` or a key not in this list raises
+            ``TypeError``. It needs the stage's ``track_ts`` on, otherwise
+            ``ValueError``. None sets no TS loss. See
             :ref:`Transition-state losses <transition-state-losses>`.
         ts_region_loss : dict, optional
             The TS region loss: the arguments of
@@ -289,8 +290,9 @@ class PathOptimizer:
             "window": {"name": "fixed", "half_width": 0.02}}``: ``names``
             and ``window`` (both required), ``scales``, ``kwargs``,
             ``schedulers``, ``rtol`` (default 0.01) and ``atol`` (default
-            0.0). It needs the stage's ``track_ts`` on, otherwise
-            ``ValueError``. None sets no region loss. See
+            0.0). A missing ``names`` or ``window``, or a key not in this
+            list, raises ``TypeError``. It needs the stage's ``track_ts``
+            on, otherwise ``ValueError``. None sets no region loss. See
             :ref:`TS region loss <ts-region-loss>`.
 
         Raises

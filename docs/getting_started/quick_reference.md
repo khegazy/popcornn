@@ -8,6 +8,44 @@ text: it provides [`/llms.txt`](https://khegazy.github.io/popcornn/llms.txt)
 [`/llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt) (every
 page in one file).
 
+## CPU smoke test
+
+To check an install on any machine, find the TS of the two-dimensional
+Müller–Brown surface on the CPU (a few seconds; see
+{doc}`first_run`):
+
+```python
+from popcornn import Popcornn
+
+mep = Popcornn(
+    images=[[-0.558, 1.442], [0.623, 0.028]],  # Müller–Brown reactant, product
+    path_params={"name": "mlp"},
+    device="cpu",
+)
+converged = mep.optimize_path(
+    {
+        "potential_params": {"name": "muller_brown"},
+        "integrator_params": {
+            "path_integrand_names": "pvre",
+            "max_batch": 1000,  # CPU: cap the points per call
+            "trade_speed_for_memory": False,  # CPU: this option saves nothing there
+        },
+        "optimizer_params": {
+            "optimizer": {"name": "adam", "lr": 0.01},
+            "threshold": 0.1,
+        },
+        "num_optimizer_iterations": 1000,
+    }
+)
+ts = mep.path.ts_metrics()  # the barrier and TS force of the stage-end line
+print(converged, ts["barrier"], ts["ts_force_norm"])
+```
+
+It prints `[True]`, a barrier of about 106.03 and a force norm below 0.05;
+the iteration at which it stops varies with the machine. padaquad's "The
+integral did not converge ... (atol=0, rtol=1)" warning may appear once;
+it is expected ({ref}`normal-run-warnings`).
+
 ## Minimal run
 
 Python ({class}`~popcornn.Popcornn`, then
@@ -80,7 +118,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | {confval}`optimization_params.num_optimizer_iterations` | The force at the TS is still falling at the end of a stage. | {ref}`if-a-stage-does-not-converge` |
 | {confval}`optimization_params.track_ts` | Off only in an interpolation stage followed by another stage. | {ref}`multi-stage-optimization` |
 | {confval}`integrator_params.max_batch` | Out of memory, or any run on a CPU beyond the 2D surfaces. | {ref}`max-batch` |
-| {confval}`initialization_params.device`, {confval}`initialization_params.dtype` | CPU runs; precision. | {ref}`cpu-offload` |
+| {confval}`initialization_params.device`, {confval}`initialization_params.dtype` | CPU runs (with `max_batch` and {confval}`integrator_params.trade_speed_for_memory` `false` in every stage); precision. | {ref}`first-run-cpu` |
 | {confval}`initialization_params.track_loss`, {confval}`initialization_params.log_path` | To see the loss, or to get a metrics file. | {ref}`logging-per-iteration-state` |
 | {confval}`optimizer_params.lr_scheduler` | To decay the learning rate toward the end of a stage. | {ref}`schedulers` |
 | {confval}`integrator_params.path_integrand_schedulers`, {confval}`integrator_params.integration_envelope` | To change the loss during a stage. | {doc}`../user_guide/schedules` |
@@ -95,7 +133,8 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | `mep.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates). Raises `ValueError` without a TS. |
 | `mep.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
 | `mep.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
-| `mep.path.ts_force_mag` | fmax at the TS (the `force` column is the norm over all coordinates). |
+| `mep.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.paths.base_path.BasePath.ts_metrics`). |
+| `mep.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; {ref}`force-norm`). |
 | Progress table (stdout) | One row per iteration; `grad` is the gradient norm, not a force. |
 | `<log_path>/stage_<i>_metrics.jsonl` | One JSON line per iteration with every logged value. |
 | `popcornn_path.xyz`, `popcornn_ts.xyz`, `popcornn_path.pdf` | The files `examples/run.py` writes. |
@@ -107,7 +146,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 
 | Error | Usual meaning | Read |
 | --- | --- | --- |
-| `TypeError` when a stage is built | A misspelled key in a stage dict, `optimizer_params`, or a TS-loss dict. | {ref}`configuration-reference` |
+| `TypeError: ... got an unexpected keyword argument '<key>'` | A misspelled key in any section of the configuration, raised by `Popcornn(...)` or when a stage is built. A `ts_region_loss` without `window` also raises `TypeError`. | {ref}`configuration-reference` |
 | `ValueError` from `get_ts()` | No TS: the last stage ran with `track_ts: false`, or the path has no peak above both endpoints. | {ref}`when-there-is-no-ts` |
 | `ValueError` when images are read | The images differ in atoms, cell, `pbc`, constraints, tags, charge or spin, or use an unsupported constraint or file ending. | {doc}`../user_guide/structures` |
 | `ValueError` about schedules with no end step | A schedule never stops changing; set `start_threshold_after`. | {ref}`convergence-waits-for-the-schedules` |
@@ -117,7 +156,8 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `AssertionError: We can only accept pbc that is all true or all false` | UMA with slab `pbc` such as `[True, True, False]`. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
-| `Unknown integrand 'name'` | Registered too late, or not at all. | {ref}`custom-integrands` |
+| `ValueError: Unknown integrand '<name>'; choose from [...]` | A misspelled integrand name, or a custom integrand registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-integrands` |
+| `ValueError: Cannot handle potential type <name>` | A misspelled potential name, or one that popcornn does not provide (such as `chgnet`). | {doc}`../user_guide/potentials` |
 
 Warnings that do not mean failure: {ref}`normal-run-warnings`. All
 symptoms: {doc}`../user_guide/troubleshooting`.

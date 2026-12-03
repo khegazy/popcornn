@@ -28,6 +28,27 @@ ran out ({ref}`which-out-of-memory-errors-stop-a-run`) and what its memory
 grows with ({ref}`what-one-call-costs`), then work through the steps below
 in order.
 
+:::{admonition} If you ran out of memory, do this first
+1. **Look for padaquad's warnings** "Caught OOM in a call of N points
+   (... GB free of ... GB after freeing its memory). Reducing max_batch
+   from N to M." padaquad has already caught these errors, retried the
+   same points in smaller calls, and kept the smaller size for the rest of
+   the stage, so a few of them need no action.
+2. **If they repeat, or the run stops or is killed**, set
+   {confval}`integrator_params.max_batch` in the stage's
+   `integrator_params` to the last M that padaquad reported, or lower. On
+   a CPU, where an oversized call can get the process killed without a
+   warning, start at 1000 for pair potentials and about 20 for an MLIP
+   ({ref}`max-batch`).
+3. **If even one point does not fit** (`torch.OutOfMemoryError` with "the
+   batch size cannot be reduced"), lower the memory per point: a smaller
+   path network (`width`), but only together with a new `threshold`
+   ({ref}`smaller-path-network`), or a GPU with more memory.
+
+The rest of this page explains each step;
+{ref}`which-out-of-memory-errors-stop-a-run` tells the errors apart.
+:::
+
 (what-one-call-costs)=
 ## What one call costs
 
@@ -278,6 +299,7 @@ Switching {confval}`initialization_params.dtype` from `float32` to
 `float64` doubles the memory of every tensor, so keep `float32` unless you
 need the precision of `float64`.
 
+(smaller-path-network)=
 ## 4. Smaller path network
 
 Each parameter of the path's neural network adds one entry to the gradient
@@ -294,9 +316,12 @@ path_params:
 ```
 
 **Changing `width` changes the convergence threshold**, as any other change
-to the network does: `width: 64` needs `threshold: 0.07` instead of 0.1.
-See {ref}`sigma-min-other-settings`, which shows how to compute it for your
-settings.
+to the network does. The measured $\sigma_{\min}$ is 0.90 for the default
+network and 0.71 for `width: 64`, so Eq. (2) of {ref}`choosing-threshold`
+gives 0.090 and 0.071 at a target force norm of 0.05. The shipped
+`threshold: 0.1` is the 0.090 rounded up; for `width: 64` use
+`threshold: 0.07`. {ref}`sigma-min-other-settings` gives the measurements
+and shows how to compute the threshold for your settings.
 
 (cpu-offload)=
 ## 5. Running on the CPU

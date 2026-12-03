@@ -138,8 +138,8 @@ potential, or that the last stage ran with `track_ts: false` (see
 This TS is a **good guess**, not a converged saddle point. Popcornn's job
 is to give you that starting point cheaply; a saddle-point optimizer then
 converges it, and an intrinsic reaction coordinate (IRC) calculation
-checks that it connects your reactant and product. {ref}`refine-the-ts`
-shows how. {ref}`output-structures` describes the structures popcornn
+checks that it connects your reactant and product; see
+{ref}`refine-the-ts`. {ref}`output-structures` describes the structures popcornn
 returns.
 
 ## Where to go next

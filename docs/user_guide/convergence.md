@@ -167,8 +167,8 @@ atoms (see {ref}`force-norm`).
 
 For the default `mlp` path, $\sigma_{\min}(J) \approx 0.93$ at the midpoint
 of a newly initialized path, whatever the system (Hegazy et al., 2026,
-Supplementary Note A, Eq. A28; {ref}`sigma-min-calibration` lists measured
-values near 0.90). The paper rounds it to 1, so in practice
+Supplementary Note A, Eq. A28; measured values near 0.90 are listed in
+{ref}`sigma-min-calibration`). The paper rounds it to 1, so in practice
 
 $$\text{threshold} \approx 2\, F_2^{\text{target}} .
 \tag{3}$$
@@ -192,8 +192,8 @@ $\sigma_{\min} \approx 0.8$ in Eq. (2).
 **Another path network.** The recipe's $\sigma_{\min} \approx 1$ holds only
 for the default `mlp` settings. Changing `width`, `depth`, `activation` or
 `kappa` changes $\sigma_{\min}$, and with it the `threshold` that Eq. (2)
-gives; {ref}`sigma-min-other-settings` tabulates measured values and shows
-how to measure yours.
+gives. Measured values, and how to measure yours, are in
+{ref}`sigma-min-other-settings`.
 
 **More than one barrier.** When the `peaks` column of the progress table is
 above 1, the energy profile has several peaks with dips between them. The
@@ -254,9 +254,9 @@ error goes both ways, but in the second test most readings were *above*
 the accurate 0.070, so a path that is converged can go many iterations
 without a reading below `threshold`, and a single reading can also fall
 below `threshold` while the accurate gradient norm is above it. Check the
-`force` column at the end of a stage when the force bound matters.
-{ref}`if-a-stage-does-not-converge` says what to do when the check never
-fires, and what a smaller `rtol` or a larger `patience` costs.
+`force` column at the end of a stage when the force bound matters. What to
+do when the check never fires, and what a smaller `rtol` or a larger
+`patience` costs, is in {ref}`if-a-stage-does-not-converge`.
 
 ### Why the L2 norm
 

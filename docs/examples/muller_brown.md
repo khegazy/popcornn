@@ -26,18 +26,19 @@ python run.py --config configs/muller_brown.yaml
 
 **What to expect.** The run writes `popcornn_path.pdf`, the path drawn on
 the contours of the potential with the TS marked. On a CPU, the end of the
-stage looks like this (the columns of the TS losses cut out):
+stage looks like this (the columns of the TS losses cut out; timed with
+`OMP_NUM_THREADS=4` on a NERSC Perlmutter login node):
 
 ```text
-      94      0.3027      1.7354e+02      9.3352e-02   ...    106.0346      0.0404        0.31           1
+      94      0.0463      1.7354e+02      9.3352e-02   ...    106.0346      0.0404        0.31           1
 converged at iter 94  (loss_grad_norm=9.3352e-02 < threshold=1.0000e-01 for patience=1)
-stage 0 done  iters=95  time=24.6s  time/iter=0.2585s  barrier=106.0346  ts_force_norm=0.0404
+stage 0 done  iters=95  time=2.9s  time/iter=0.0301s  barrier=106.0346  ts_force_norm=0.0404
 ```
 
 The barrier is unitless here. The iteration at which the stage stops
 depends on the seed and the machine (48 to 504 over seeds 0 to 9 on a CPU,
 always to the barrier 106.0346; see {ref}`integrator-tolerances`), and the
-A100 run of the {doc}`index` table stopped after 192. With `track_loss` on,
-padaquad's "The integral did not converge ... (atol=0.0001, rtol=0)"
-warning can appear; it concerns only the reported loss (see
+A100 run of the {doc}`index` table stopped after 192. padaquad's "The
+integral did not converge" warnings, for the gradient integral and for
+the `track_loss` integral, are expected here (see
 {ref}`normal-run-warnings`).

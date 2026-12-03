@@ -128,26 +128,17 @@ optimization_params:
 Run it with `python run.py --config my_config.yaml` from a folder that
 holds `run.py` and `my_reaction.xyz`.
 
-**The settings.** The UMA stage follows the recipe of {ref}`convergence`,
-with a target of 0.05 eV/Å for the Euclidean norm of the force over all
-coordinates at the TS. This is not fmax, the largest force on any one atom
-that ASE, NEB codes and Sella use; for the same number, the norm is the
-stricter criterion. With fixed atoms, the target applies to the free atoms
-only, and the `force` column also counts the fixed ones (see
-{ref}`force-norm`).
+**The settings.** The UMA stage follows the recipe of {ref}`convergence`
+for a target of 0.05 eV/Å on the Euclidean norm of the force over all
+coordinates at the TS, which is not fmax (see {ref}`force-norm`).
 
-- {confval}`integrator_params.rtol` and {confval}`integrator_params.atol`
-  are the integrator's relative and absolute error tolerances: a piece of
-  the numerical integral is split further until its error estimate is
-  below `atol` or `rtol` times the size of the whole integral, whichever is
-  larger. The recipe needs `rtol: 1.0` and `atol: 0.0`, which are the
-  defaults; `rtol` is written out because the recipe depends on it.
-- {confval}`optimizer_params.threshold` is the bound on the
-  {term}`gradient norm` at which the stage stops. It is a gradient with
-  respect to the path network's parameters, not a force, and the recipe
-  sets it to twice the target force norm. To aim for another target force,
-  {ref}`convergence` derives `threshold`, `rtol` and `atol` from it, and
-  explains why, at `rtol: 1.0`, the stopping rule is noisy.
+- {confval}`integrator_params.rtol` and {confval}`integrator_params.atol`,
+  the integrator's error tolerances, keep the recipe's values `1.0` and
+  `0.0` (the defaults); `rtol` is written out because the recipe depends
+  on it (see {ref}`integrator-tolerances`).
+- {confval}`optimizer_params.threshold` bounds the {term}`gradient norm`,
+  not a force; the recipe sets it to twice the target force norm, and
+  {ref}`choosing-threshold` derives it for another target.
 - The interpolation stage's `threshold: 0.1` is an empirical value, not
   derived from a target force: the `repel` energy has no units, and the
   derivation holds only for `pvre`.
@@ -161,10 +152,30 @@ only, and the `force` column also counts the fixed ones (see
 starting at about 20 (enough for 13 atoms on UMA) and lowering it if the
 process runs out of memory or is killed; each point needs second
 derivatives of the energy, so the memory of one call grows faster than the
-number of points in it (see {ref}`max-batch`). Expect it to be slow: for
+number of points in it (see {ref}`max-batch`). Also add
+`trade_speed_for_memory: false` to the `integrator_params` of both stages
+(see {ref}`first-run-cpu`). Expect it to be slow: for
 the 13-atom `gg3` reaction, one iteration of the UMA stage took about 5 s
 on an A100 GPU and 105 to 366 s on 8 CPU threads (see
 {ref}`example-gg3`).
+
+:::{admonition} Using MACE instead of UMA
+- **The stage.** Replace the UMA stage's `potential_params` with
+  `{name: mace, model_path: path/to/model.model}`, a MACE model saved
+  whole with `torch.save`, such as the MACE-OFF `.model` files; the other
+  keys of the stage stay as they are. See {ref}`mace`.
+- **The install.** `pip install mace-torch`, plus the `torch-cluster`
+  wheel that matches your PyTorch and CUDA versions; without
+  `torch-cluster` the stage fails at its first evaluation. See
+  {ref}`machine-learned-interatomic-potentials`.
+- **Periodic boxes.** The `mace` wrapper builds no periodic neighbors, so
+  use it only with `pbc` False on every image (molecules and clusters);
+  for a slab or a bulk system, use `uma`. See {ref}`potentials-and-the-cell`.
+- **Charge, spin and units.** The wrapper passes no charge or spin to the
+  model, so choose a model trained for your system's charge and spin
+  state. Energies and forces are in the units of the model's training
+  data, which sets the units of the force target behind `threshold`.
+:::
 
 ### The same run in Python
 

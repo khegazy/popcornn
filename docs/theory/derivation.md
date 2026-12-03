@@ -145,10 +145,9 @@ whole gradient, but padaquad applies it to each panel separately, and the
 errors of the panels add up. With $\text{rtol} = 1$ the error of the
 computed gradient norm can therefore be several times the gradient near
 convergence, so the iteration at which the check fires is noisy.
-{ref}`integrator-tolerances` gives the developers'
-measurements and what they mean in practice, and
-{ref}`if-a-stage-does-not-converge`
-measures what a smaller `rtol` costs.
+The developers' measurements and what they mean in practice are in
+{ref}`integrator-tolerances`, and what a smaller `rtol` costs is measured
+in {ref}`if-a-stage-does-not-converge`.
 
 (derivation-part-b)=
 ## Part B: pseudo-Huber

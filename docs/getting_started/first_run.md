@@ -2,7 +2,7 @@
 
 Find the transition state (TS) of the two-dimensional Müller–Brown surface,
 first from Python and then from a YAML config, and read what the run
-prints. It takes seconds on a CPU.
+prints. It takes a few seconds on a CPU.
 
 ## From Python
 
@@ -80,26 +80,32 @@ config can have.
   memory, and on a CPU a call that does not fit can get the process killed
   by the operating system instead of raising an error (see
   {ref}`max-batch`).
+- **`trade_speed_for_memory`.** Add `trade_speed_for_memory: false` to the
+  `integrator_params` of every stage. On a CPU this option saves no memory
+  and only makes padaquad print a warning; turning it off does not change
+  the result (see {ref}`cpu-offload`).
 
 ## What the run prints
 
 While it runs, popcornn prints a progress table with one row per
 {term}`iteration`. For `muller_brown.yaml` on a CPU, the end of the stage
-looks like this (some columns cut out):
+looks like this (some columns cut out; the times were measured with
+`OMP_NUM_THREADS=4` on a NERSC Perlmutter login node and vary from run to
+run):
 
 ```text
     iter      step_s            loss            grad   ...     barrier       force     ts_time       peaks
-      94      0.3027      1.7354e+02      9.3352e-02   ...    106.0346      0.0404        0.31           1
+      94      0.0463      1.7354e+02      9.3352e-02   ...    106.0346      0.0404        0.31           1
 converged at iter 94  (loss_grad_norm=9.3352e-02 < threshold=1.0000e-01 for patience=1)
-stage 0 done  iters=95  time=24.6s  time/iter=0.2585s  barrier=106.0346  ts_force_norm=0.0404
+stage 0 done  iters=95  time=2.9s  time/iter=0.0301s  barrier=106.0346  ts_force_norm=0.0404
 ```
 
 The columns you will read most:
 
 - `grad`: the {term}`gradient norm` that the stopping rule compares with
-  `threshold`. It is not a force, and it jumps up and down from one
-  iteration to the next; the number of iterations to convergence varies a
-  lot with the {term}`seed`.
+  `threshold`, which is not a force; {ref}`Convergence <integrator-tolerances>` explains why it
+  jumps up and down and why the stopping iteration varies with the
+  {term}`seed`.
 - `barrier`: $E_\text{TS} - E_\text{reactant}$ on the stage's potential
   (unitless here; eV for most atomistic potentials).
 - `force`: the norm of the force at the TS over all coordinates (not
@@ -108,8 +114,9 @@ The columns you will read most:
   `barrier` at the end of a stage means that the stage ended with no TS
   (see {ref}`when-there-is-no-ts`).
 
-{ref}`progress-table` describes every column, and
-{ref}`normal-run-warnings` the two padaquad warnings that appear in a
-normal run without meaning that it failed.
+Every column is described in {ref}`progress-table`. The warnings that
+padaquad prints in a normal run, such as "The integral did not converge",
+do not mean that the run failed; they are explained in
+{ref}`normal-run-warnings`.
 
 **Next:** {doc}`your_reaction`.

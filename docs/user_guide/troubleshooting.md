@@ -89,15 +89,22 @@ entry is a short diagnosis; follow its link for the details and the fix.
 ## Messages that look like errors but are not
 
 - padaquad's `trade_speed_for_memory=True with result_device on the
-  solver's device (cpu)` and `The integral did not converge ... (atol=0.0001,
-  rtol=0)`. See {ref}`normal-run-warnings`.
+  solver's device (cpu)`, and its `The integral did not converge ...`
+  for the gradient integral (your own `atol` and `rtol`) or for the
+  `track_loss` integral (`atol=0.0001, rtol=0`). See
+  {ref}`normal-run-warnings`, which also says when the second one does
+  point to a problem.
 - torch's `UserWarning: The epoch parameter in scheduler.step() ...` from
   `sequentiallr`. See {ref}`scheduler-examples`.
 
 ## Unexpected errors
 
-- **`TypeError` when a stage is built.** A misspelled key in a stage dict,
-  in `optimizer_params`, or in a TS-loss dict. See
+- **`TypeError` naming an unexpected keyword argument.** A misspelled key
+  in any section of the configuration, for example
+  `PathIntegrator.__init__() got an unexpected keyword argument 'rtoll'`.
+  It is raised by `Popcornn(...)` for `initialization_params` and
+  `path_params`, and when a stage is built for the stage's keys. A
+  `ts_region_loss` without `window` also raises `TypeError`. See
   {ref}`configuration-reference`.
 - **`ValueError: optimizer got an empty parameter list`.** The `linear`
   path cannot be optimized or fitted to intermediates. See {ref}`linear`.
