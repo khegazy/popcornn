@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-03
 
-The TS loss and the TS region loss move into their own classes and take their settings as one dict each. Users can now write their own integrands and use them in the path integral, the TS loss and the TS region loss. Schedulers return: the weights of the path integral, the TS loss and the TS region loss can change during a stage, driven by any `torch.optim.lr_scheduler` class, and the path integral can be weighted in time by an integration envelope.
+The TS loss and the TS region loss move into their own classes and take their settings as one dict each. Users can now write their own integrands and use them in the path integral, the TS loss and the TS region loss. Schedulers return: the weights of the path integral, the TS loss and the TS region loss can change during a stage, driven by any `torch.optim.lr_scheduler` class, and the path integral can be weighted in time by an integration envelope. The documentation website is rebuilt with Sphinx, with a configuration reference generated from the docstrings and plain-text copies of the site for AI agents.
 
 ### Added
 
