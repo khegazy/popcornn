@@ -43,7 +43,7 @@ def import_run_config(name):
         the file is; None for an empty file). A popcornn run configuration is
         a dict with the keys ``initialization_params`` and
         ``optimization_params`` (see
-        [the configuration reference][initialization_params]).
+        :ref:`the configuration reference <initialization_params>`).
     """
     with Path(name).open() as file:
         # _ConfigLoader is a SafeLoader: it builds only plain data, never objects.

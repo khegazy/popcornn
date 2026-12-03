@@ -29,7 +29,7 @@ class Constant(BasePotential):
             The energy returned at every configuration (unitless).
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.scale = scale

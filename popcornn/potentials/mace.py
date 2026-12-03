@@ -21,13 +21,13 @@ class MacePotential(BasePotential):
     most 32 neighbors per atom (the default ``max_num_neighbors`` of
     ``torch_geometric``'s ``radius_graph``), so for an atom with more than
     32 others within ``r_max`` the energy and forces are not the model's;
-    see [checking the neighbor caps][checking-the-neighbor-caps]. The cell is passed
+    see :ref:`checking the neighbor caps <checking-the-neighbor-caps>`. The cell is passed
     to the model, but the neighbor graph, built here, has no periodic
     copies, so the wrapper applies to molecules and clusters only, even with
     a MACE-MP model trained on periodic materials. With periodic images the positions it
     receives are wrapped into the cell, so a molecule that straddles a cell
     face is cut in two; use it with ``pbc`` False (see
-    [what the potentials do with the cell][potentials-and-the-cell]). It is
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`). It is
     selected with ``name: mace`` and needs the ``mace-torch`` package (to
     unpickle the model), the ``torch-cluster`` package (which
     ``torch_geometric`` uses to build the graph), and images given as
@@ -35,14 +35,14 @@ class MacePotential(BasePotential):
     MACE-OFF and MACE-MP foundation models, are saved this way. The model
     runs in the run's ``dtype`` (float32 by default), and no total charge
     or spin is passed to it. Energies and forces are in the units of the
-    model's training data. See [the mace keys][mace].
+    model's training data. See :ref:`the mace keys <mace>`.
 
     References
     ----------
     I. Batatia, D. P. Kovács, G. N. C. Simm, C. Ortner and G. Csányi, 2022,
     "MACE: Higher Order Equivariant Message Passing Neural Networks for Fast
     and Accurate Force Fields", NeurIPS 2022,
-    [arXiv:2206.07697](https://arxiv.org/abs/2206.07697).
+    `arXiv:2206.07697 <https://arxiv.org/abs/2206.07697>`__.
     """
 
     def __init__(self, model_path, **kwargs):
@@ -57,7 +57,7 @@ class MacePotential(BasePotential):
             is converted to ``dtype``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)

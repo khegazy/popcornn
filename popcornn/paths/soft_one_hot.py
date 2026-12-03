@@ -16,28 +16,32 @@ class SoftOneHotPath(BasePath):
 
     The configuration at path parameter ``t`` is
 
-    $$x(t) = x_\text{base}(t) + (1 - t)\, t \cdot
-    \big[W_\text{out}\, h(z) + b_\text{out}\big], \qquad z = 2t - 1,$$
+    .. math::
+
+       x(t) = x_\text{base}(t) + (1 - t)\, t \cdot
+       \big[W_\text{out}\, h(z) + b_\text{out}\big], \qquad z = 2t - 1,
 
     with the bumps
 
-    $$h_i(z) = \frac{\exp\!\big(-(z - c_i)^2 / \tau\big)}
-    {\sum_{j=1}^{n} \exp\!\big(-(z - c_j)^2 / \tau\big)},
-    \qquad i = 1, \dots, n.$$
+    .. math::
 
-    The $n$ centers $c_i$ and the shared width parameter $\tau$ are
-    trainable, as are the output layer's weights $W_\text{out}$ and biases
-    $b_\text{out}$. The bumps are normalized so that they sum to 1 at every
-    ``t``. Because the logit of every bump is a downward parabola in $z$, a
+       h_i(z) = \frac{\exp\!\big(-(z - c_i)^2 / \tau\big)}
+       {\sum_{j=1}^{n} \exp\!\big(-(z - c_j)^2 / \tau\big)},
+       \qquad i = 1, \dots, n.
+
+    The :math:`n` centers :math:`c_i` and the shared width parameter :math:`\tau` are
+    trainable, as are the output layer's weights :math:`W_\text{out}` and biases
+    :math:`b_\text{out}`. The bumps are normalized so that they sum to 1 at every
+    ``t``. Because the logit of every bump is a downward parabola in :math:`z`, a
     bump can only move or change width; it cannot turn into a step or a
     bowl. The endpoints are fixed as in
-    [`MLPpath`][popcornn.paths.mlp.MLPpath], and coordinates of fixed atoms
+    :class:`~popcornn.paths.MLPpath`, and coordinates of fixed atoms
     follow the base path.
 
-    At initialization the centers are evenly spaced, $c_i$ from -1 to 1 with
-    spacing $d = 2/(n - 1)$, and $\tau$ is set so that each Gaussian's
-    standard deviation $\sqrt{\tau/2}$ is $k\,d$. The width is stored as
-    ``log_tau``, the logarithm of $\tau$, so that it stays positive during
+    At initialization the centers are evenly spaced, :math:`c_i` from -1 to 1 with
+    spacing :math:`d = 2/(n - 1)`, and :math:`\tau` is set so that each Gaussian's
+    standard deviation :math:`\sqrt{\tau/2}` is :math:`k\,d`. The width is stored as
+    ``log_tau``, the logarithm of :math:`\tau`, so that it stays positive during
     training.
 
     It is selected with ``name: soft_one_hot``; use ``mlp`` unless you are
@@ -74,10 +78,10 @@ class SoftOneHotPath(BasePath):
             trained.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            [`LinearPath`][popcornn.paths.linear.LinearPath].
+            :class:`~popcornn.paths.LinearPath`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePath`][popcornn.paths.base_path.BasePath] (and to the
+            :class:`~popcornn.paths.base_path.BasePath` (and to the
             default base path).
 
         Raises

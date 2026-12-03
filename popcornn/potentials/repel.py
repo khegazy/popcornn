@@ -14,15 +14,17 @@ from .base_potential import BasePotential, PotentialOutput
 class RepelPotential(BasePotential):
     r"""Soft pairwise repulsion for geodesic interpolation, a clash-free first guess of the path.
 
-    Each atom pair $i < j$ contributes the term
+    Each atom pair :math:`i < j` contributes the term
 
-    $$E_{ij} = \exp\!\left(-\alpha\,\frac{r_{ij} - r_{0,ij}}{r_{0,ij}}\right)
-    + \beta\,\frac{r_{0,ij}}{r_{ij}},$$
+    .. math::
 
-    where $r_{ij}$ is the distance between atoms $i$ and $j$ in Å and
-    $r_{0,ij}$ is the sum of their covalent radii from ``ase.data``. Periodic
+       E_{ij} = \exp\!\left(-\alpha\,\frac{r_{ij} - r_{0,ij}}{r_{0,ij}}\right)
+       + \beta\,\frac{r_{0,ij}}{r_{ij}},
+
+    where :math:`r_{ij}` is the distance between atoms :math:`i` and :math:`j` in Å and
+    :math:`r_{0,ij}` is the sum of their covalent radii from ``ase.data``. Periodic
     cells are handled as in
-    [`LennardJones`][popcornn.potentials.lennard_jones.LennardJones]: one
+    :class:`~popcornn.potentials.lennard_jones.LennardJones`: one
     periodic copy per pair, exact only with a ``cutoff`` of at most half the
     cell's smallest face-to-face width. These terms are the scaled
     interatomic coordinates of geodesic interpolation (Zhu et al., 2019).
@@ -33,7 +35,7 @@ class RepelPotential(BasePotential):
     coordinates through the per-pair forces. Shortening that length moves
     atoms apart where they would clash, so the path no longer passes through
     geometries an MLIP cannot handle; the MLIP stage then starts from this
-    path. See [why a separate repel pre-step][why-a-separate-repel-pre-step].
+    path. See :ref:`why a separate repel pre-step <why-a-separate-repel-pre-step>`.
     It is selected with ``name: repel`` and needs images given as
     ``ase.Atoms``. Forces are computed analytically, and each pair's term
     and force are also returned as decomposed terms.
@@ -42,12 +44,12 @@ class RepelPotential(BasePotential):
     ----------
     X. Zhu, K. C. Thompson and T. J. Martínez, 2019, "Geodesic interpolation
     for reaction pathways", *J. Chem. Phys.* 150, 164103,
-    [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303).
+    `doi:10.1063/1.5090303 <https://doi.org/10.1063/1.5090303>`__.
 
     Hegazy et al., 2026, "Neural Network Path Optimization for Finding
     Transition States on a Machine Learned Potential",
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Eq. 6 (this pair
-    term, with $\alpha = 1.7$ and $\beta = 0.01$) and Eq. 7 (the geodesic
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Eq. 6 (this pair
+    term, with :math:`\alpha = 1.7` and :math:`\beta = 0.01`) and Eq. 7 (the geodesic
     loss).
     """
 
@@ -63,20 +65,20 @@ class RepelPotential(BasePotential):
         Parameters
         ----------
         alpha : float, default 1.7
-            Decay rate $\alpha$ of the exponential term (unitless, since the
-            distance is divided by $r_0$).
+            Decay rate :math:`\alpha` of the exponential term (unitless, since the
+            distance is divided by :math:`r_0`).
         beta : float, default 0.01
-            Weight $\beta$ of the inverse-distance term, which makes the
+            Weight :math:`\beta` of the inverse-distance term, which makes the
             repulsion grow without bound as two atoms approach; the
-            exponential term alone stays finite, reaching $e^{\alpha}$ at
-            $r = 0$.
+            exponential term alone stays finite, reaching :math:`e^{\alpha}` at
+            :math:`r = 0`.
         cutoff : float or None, default None
             Pair distance in Å beyond which pairs are ignored. Each pair term
             is then shifted so that it is zero at the cutoff. If None, every
             pair is included.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.alpha = alpha

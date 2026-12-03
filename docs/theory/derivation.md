@@ -1,4 +1,5 @@
-# Derivation of the recipe chain
+(derivation)=
+# Derivation of the convergence recipe
 
 This page derives the convergence recipe of the example configurations,
 
@@ -6,18 +7,18 @@ $$\text{threshold} = 2\,\sigma_{\min}(J) \cdot F_2^{\text{target}}, \qquad
 \text{atol} = 0, \qquad \text{rtol} = 1,
 \tag{1}$$
 
-which [Convergence](convergence.md) explains how to use. Read this page
+which {doc}`../user_guide/convergence` explains how to use. Read this page
 when you change the path representation, the integrand, or the quantity
 you want to bound, and need to derive the constants again.
 
 It has two parts:
 
-1. [Part A](#part-a-pvre) follows the derivation for the `pvre` integrand
+1. {ref}`Part A <derivation-part-a>` follows the derivation for the `pvre` integrand
    in Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
    Supplementary Notes B.2 and C. This is the recipe the example
    configurations use.
-2. [Part B](#part-b-pseudo-huber) extends it to the smooth
-   [`pvre_pseudo_huber`](loss-functions.md#pvre_pseudo_huber) integrand.
+2. {ref}`Part B <derivation-part-b>` extends it to the smooth
+   {ref}`pvre_pseudo_huber <pvre-pseudo-huber>` integrand.
    This extension is popcornn's own; it is not in the paper, it is not
    validated, and it fails at the default $\delta$ in the developers'
    Müller–Brown test, so it is not recommended.
@@ -41,18 +42,19 @@ It has two parts:
 - $F_2^{\text{target}}$: the Euclidean norm of the force at the transition
   state (TS) that you accept, over all $D$ coordinates (all atoms
   together; not fmax, the largest force on one atom; see
-  [force norm](glossary.md#force-norm)). It is the recipe's only
+  {ref}`force-norm`). It is the recipe's only
   physical input.
 
 The default `mlp` path is
 $x(t) = x_\text{line}(t) + t(1-t)\,\text{MLP}(2t - 1;\theta)$, a straight
 line from reactant to product plus a learned correction that vanishes at
-$t = 0$ and $t = 1$ (see [Paths](paths.md)). The endpoints therefore do
+$t = 0$ and $t = 1$ (see {ref}`mlp-default`). The endpoints therefore do
 not move:
 
 $$\frac{\partial E(0)}{\partial\theta} = \frac{\partial E(1)}{\partial\theta} = 0 .
 \tag{2}$$
 
+(derivation-part-a)=
 ## Part A: pVRE
 
 `pvre` integrates the absolute value of $\dot E$:
@@ -118,7 +120,7 @@ $$\boxed{\text{threshold}_{\text{pVRE}} = 2\,\sigma_{\min}(J) \cdot F_2^{\text{t
 (Hegazy et al., 2026, Supplementary Note C). For the default `mlp` path
 (`width: 128`, `depth: 2`, GELU), $\sigma_{\min}(J) \approx 0.93$ at the
 midpoint of a new network (Hegazy et al., 2026, Eq. A28; measured values
-near 0.90 are on [Paths](paths.md)). With $\sigma_{\min} \approx 1$ and
+near 0.90 are on {ref}`sigma-min-calibration`). With $\sigma_{\min} \approx 1$ and
 $F_2^{\text{target}} = 0.05$ eV/Å, $\text{threshold} \approx 0.1$.
 
 Rounding $\sigma_{\min}$ up to 1 errs toward a larger force: a gradient
@@ -126,7 +128,7 @@ norm below `threshold` then guarantees only
 $\|\mathbf{F}(t^\ast)\|_2 < F_2^{\text{target}} / \sigma_{\min}$. In
 the developers' Müller–Brown test, $\sigma_{\min}$ at the TS of a
 converged path was 0.82, which gives 0.061 instead of 0.05 (see
-[Convergence](convergence.md#1-threshold)).
+{ref}`choosing-threshold`).
 
 ### A4: the integrator tolerances
 
@@ -143,11 +145,12 @@ whole gradient, but padaquad applies it to each panel separately, and the
 errors of the panels add up. With $\text{rtol} = 1$ the error of the
 computed gradient norm can therefore be several times the gradient near
 convergence, so the iteration at which the check fires is noisy.
-[Convergence](convergence.md#integrator-tolerances) gives the developers'
+{ref}`integrator-tolerances` gives the developers'
 measurements and what they mean in practice, and
-[If a stage does not converge](convergence.md#if-a-stage-does-not-converge)
+{ref}`if-a-stage-does-not-converge`
 measures what a smaller `rtol` costs.
 
+(derivation-part-b)=
 ## Part B: pseudo-Huber
 
 *This part is popcornn's own derivation; it is not in the paper and is not validated. Use `pvre` with the recipe of Part A.*
@@ -282,7 +285,7 @@ panel to the threshold whatever its value.
 - $\sigma_{\min}(J)$: Eq. A28 of the paper estimates it at the midpoint of
   a newly initialized network, while Eq. (7) needs it at the TS during
   optimization, where it can be smaller (0.82 in the Müller–Brown test of
-  A3). [Paths](paths.md) lists the measured values at initialization.
+  A3). {ref}`sigma-min-calibration` lists the measured values at initialization.
 - $F_2^{\text{target}} = 0.05$ eV/Å: the paper calls it a common target
   (Supplementary Note C) and applies it to the Euclidean norm of the force
   over all coordinates, whereas codes that stop on fmax apply the same

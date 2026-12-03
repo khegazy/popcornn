@@ -8,14 +8,16 @@ from .base_potential import BasePotential, PotentialOutput
 class WolfeSchlegel(BasePotential):  # TODO: rename to Wolfe-Quapp potential
     r"""A two-dimensional quartic surface of the Wolfe-Quapp type.
 
-    The energy at a point $(x, y)$ is
+    The energy at a point :math:`(x, y)` is
 
-    $$E(x, y) = 10\,\big(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.2\,x + 0.1\,y\big).$$
+    .. math::
+
+       E(x, y) = 10\,\big(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.2\,x + 0.1\,y\big).
 
     With these coefficients the surface has three minima, three saddle points
     and one maximum near the origin, so a path between two minima can pass
     over different saddles; this makes it a test of whether a loss finds the
-    lowest barrier. The linear term $0.2\,x$ is not the published one: the
+    lowest barrier. The linear term :math:`0.2\,x` is not the published one: the
     developers give the coefficient of the surface in Quapp (2005) as 0.3,
     which has not been rechecked against the paper. With 0.3 the surface
     has the same three minima, three saddle points and one maximum, each
@@ -30,7 +32,7 @@ class WolfeSchlegel(BasePotential):  # TODO: rename to Wolfe-Quapp potential
     The Wolfe-Quapp surface is used as a test surface in W. Quapp, 2005, "A
     growing string method for the reaction pathway defined by a Newton
     trajectory", *J. Chem. Phys.* 122, 174106,
-    [doi:10.1063/1.1885467](https://doi.org/10.1063/1.1885467).
+    `doi:10.1063/1.1885467 <https://doi.org/10.1063/1.1885467>`__.
     """
 
     def __init__(self, **kwargs):
@@ -40,7 +42,7 @@ class WolfeSchlegel(BasePotential):  # TODO: rename to Wolfe-Quapp potential
         ----------
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
 

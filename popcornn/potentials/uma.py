@@ -22,8 +22,8 @@ class UMAPotential(BasePotential):
     the named checkpoint through ``fairchem-core`` (a popcornn dependency)
     from Hugging Face, which needs a Hugging Face account with access to the
     UMA models and a login token; see
-    [machine-learned interatomic potentials][machine-learned-interatomic-potentials]
-    and [the uma keys][uma]. Unlike the other MLIP wrappers here, it passes
+    :ref:`machine-learned interatomic potentials <machine-learned-interatomic-potentials>`
+    and :ref:`the uma keys <uma>`. Unlike the other MLIP wrappers here, it passes
     the cell and periodic boundary conditions to the model, which builds
     periodic neighbors, so it applies to periodic systems as well as
     molecules. fairchem's model accepts only periodic boundary conditions
@@ -36,10 +36,10 @@ class UMAPotential(BasePotential):
     when missing). The UMA model code in fairchem-core 2.20.0 does not read
     the tags, and fairchem documents charge and spin as used only by the
     ``omol`` task. For ``task_name="omol"`` the spin is the multiplicity
-    $2S + 1$ and must be set, 1 for a closed-shell singlet: popcornn passes
+    :math:`2S + 1` and must be set, 1 for a closed-shell singlet: popcornn passes
     0 when it is missing, unlike fairchem's own calculator, which assumes 1
     and warns. For the other tasks, fairchem's calculator also uses 0 and 0.
-    See [tags, charge and spin][tags-charge-and-spin]. It is selected with ``name: uma`` and
+    See :ref:`tags, charge and spin <tags-charge-and-spin>`. It is selected with ``name: uma`` and
     needs images given as ``ase.Atoms``. Energies are in eV and forces in
     eV/Å, and the forces can be differentiated with respect to the positions,
     which popcornn's force-based losses need.
@@ -47,7 +47,7 @@ class UMAPotential(BasePotential):
     References
     ----------
     B. M. Wood et al., 2025, "UMA: A Family of Universal Models for Atoms",
-    [arXiv:2506.23971](https://arxiv.org/abs/2506.23971).
+    `arXiv:2506.23971 <https://arxiv.org/abs/2506.23971>`__.
     """
 
     def __init__(self, model_name, task_name, **kwargs):
@@ -65,7 +65,7 @@ class UMAPotential(BasePotential):
             accepts.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
             The model runs in ``dtype``.
         """
         super().__init__(**kwargs)

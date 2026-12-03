@@ -23,7 +23,7 @@ class NewtonNetPotential(BasePotential):
     to molecules. With periodic images the positions it
     receives are wrapped into the cell, so a molecule that straddles a cell
     face is cut in two; use it with ``pbc`` False (see
-    [what the potentials do with the cell][potentials-and-the-cell]).
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
     It is selected with ``name: newtonnet`` and needs the
     ``newtonnet`` package and images given as ``ase.Atoms``. Energies and
     forces are in the units of the model's training data.
@@ -34,7 +34,7 @@ class NewtonNetPotential(BasePotential):
     F. Heidar-Zadeh, M. Liu, M. Head-Gordon, L. Bertels, H. Hao, I. Leven and
     T. Head-Gordon, 2022, "NewtonNet: a Newtonian message passing network for
     deep learning of interatomic potentials and forces", *Digital Discovery*
-    1, 333-343, [doi:10.1039/D2DD00008C](https://doi.org/10.1039/D2DD00008C).
+    1, 333-343, `doi:10.1039/D2DD00008C <https://doi.org/10.1039/D2DD00008C>`__.
     """
 
     def __init__(self, model_path, **kwargs):
@@ -47,7 +47,7 @@ class NewtonNetPotential(BasePotential):
             ``MLAseCalculator``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)

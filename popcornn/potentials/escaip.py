@@ -40,7 +40,7 @@ class EScAIPPotential(BasePotential):
     E. Qu and A. S. Krishnapriyan, 2024, "The Importance of Being Scalable:
     Improving the Speed and Accuracy of Neural Network Interatomic
     Potentials Across Chemical Domains", NeurIPS 2024,
-    [arXiv:2410.24169](https://arxiv.org/abs/2410.24169).
+    `arXiv:2410.24169 <https://arxiv.org/abs/2410.24169>`__.
     """
 
     def __init__(self, config_yml, checkpoint_path, cpu, **kwargs):
@@ -57,7 +57,7 @@ class EScAIPPotential(BasePotential):
             ``device``, decides where the model runs.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         calc = OCPCalculator(

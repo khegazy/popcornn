@@ -35,7 +35,7 @@ extensions = [
     "myst_parser",
     "sphinx_design",
     "sphinx_copybutton",
-    "sphinx_llms_txt",
+    "llms_txt",
     "popcornn_config",
 ]
 
@@ -45,10 +45,16 @@ templates_path = ["_templates"]
 
 # Types come from the docstrings (numpydoc), not from the annotations.
 autodoc_typehints = "none"
-# A class's constructor arguments are documented in __init__'s docstring.
-autoclass_content = "init"
 autodoc_member_order = "bysource"
 autosummary_generate = True
+# The packages of these MLIPs are optional and not installed where the site is
+# built; their wrappers' pages are generated from the docstrings alone.
+autodoc_mock_imports = [
+    "orb_models",
+    "torchani",
+    "newtonnet",
+    "fairchem.core.common.relaxation",
+]
 # Every listed object gets its own page, named by its public import path.
 autosummary_imported_members = False
 
@@ -94,9 +100,11 @@ html_context = {
 }
 html_static_path: list[str] = []
 
+html_baseurl = "https://khegazy.github.io/popcornn/"
+
 # llms.txt (an index of the pages) and llms-full.txt (every page as plain
-# text) are written to the site's root for agents; see
-# https://llmstxt.org/ for the format.
+# text, generated API pages included) are written to the site's root for
+# agents by docs/_ext/llms_txt.py.
 llms_txt_summary = (
     "popcornn finds a chemical reaction's transition state between a relaxed "
     "reactant and product by optimizing a neural-network reaction path on an "

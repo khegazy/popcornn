@@ -20,25 +20,25 @@ class OrbPotential(BasePotential):
     forces from its per-atom prediction. The graph joins each atom to at
     most 20 neighbors within 10 Å, so for an atom with more than 20 others
     within 10 Å (every atom of C₆₀, for example) the energy and forces are not the model's; see
-    [checking the neighbor caps][checking-the-neighbor-caps]. The cell is passed to the model, but the
+    :ref:`checking the neighbor caps <checking-the-neighbor-caps>`. The cell is passed to the model, but the
     graph, built here, has no periodic copies, so the wrapper applies to
     molecules and clusters only. With periodic images the positions it
     receives are wrapped into the cell, so a molecule that straddles a cell
     face is cut in two; use it with ``pbc`` False (see
-    [what the potentials do with the cell][potentials-and-the-cell]). It is
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`). It is
     selected with ``name: orb`` and needs the
     ``orb-models`` package, the ``torch-cluster`` package (which
     ``torch_geometric`` uses to build the graph), and images given as
     ``ase.Atoms``. Energies and forces are in the units of the model's
     training data. The forces are predicted directly, not computed as the
     negative gradient of the energy, but the force-based losses and the TS
-    search use them as if they were (see [the orb keys][orb]).
+    search use them as if they were (see :ref:`the orb keys <orb>`).
 
     References
     ----------
     M. Neumann, J. Gin, B. Rhodes, S. Bennett, Z. Li, H. Choubisa, A. Hussey
     and J. Godwin, 2024, "Orb: A Fast, Scalable Neural Network Potential",
-    [arXiv:2410.22570](https://arxiv.org/abs/2410.22570).
+    `arXiv:2410.22570 <https://arxiv.org/abs/2410.22570>`__.
     """
 
     def __init__(self, model_path, use_autograd=False, **kwargs):
@@ -57,7 +57,7 @@ class OrbPotential(BasePotential):
             False.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)

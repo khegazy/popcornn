@@ -8,7 +8,7 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class Sphere(BasePotential):
-    r"""A quadratic bowl, $E(x) = \sum_i x_i^2$, in any number of dimensions.
+    r"""A quadratic bowl, :math:`E(x) = \sum_i x_i^2`, in any number of dimensions.
 
     It has a single minimum at the origin and no saddle point, so it is a
     simple check of the optimization machinery rather than a reaction model.
@@ -25,7 +25,7 @@ class Sphere(BasePotential):
         ----------
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
 

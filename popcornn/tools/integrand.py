@@ -2,18 +2,18 @@ r"""The integrands of the loss, and the integration envelope.
 
 An integrand is the quantity evaluated at each point of the path whose
 integral over the path parameter ``t`` is the loss, for example
-$|\mathbf{F} \cdot \mathbf{v}|$ (``pvre``). Each one is a subclass of
+:math:`|\mathbf{F} \cdot \mathbf{v}|` (``pvre``). Each one is a subclass of
 ``PathIntegrand`` that computes its value from a dict of path quantities
 (the variables of ``INTEGRAND_VARIABLES``), and never reads the path
 itself. ``PATH_INTEGRANDS`` holds them by name; ``register_integrand`` adds
-a user's own (see [Custom integrands][custom-integrands]).
+a user's own (see :ref:`Custom integrands <custom-integrands>`).
 
 The module also holds the functions that turn names into weighted terms
 (``build_integrand_terms``), compute the path quantities
 the integrands read, and sum the weighted terms
 (``evaluate_integrand_sum``), and the integration envelope, a weight on the
 path integral that depends on ``t`` (``IntegrationEnvelope``; see
-[Integration envelope][integration-envelope]).
+:ref:`Integration envelope <integration-envelope>`).
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ For ``N`` values of ``t``, their shapes are: ``time`` ``[N, 1]``;
 ``forces_decomposed`` ``[N, K, D]``. The TS loss also provides
 ``reactant_energy`` and ``product_energy``. Units, and where each variable
 is available, are in the variables table of
-[Custom integrands][custom-integrands].
+:ref:`Custom integrands <custom-integrands>`.
 """
 
 
@@ -62,7 +62,7 @@ class PathIntegrand(ABC):
     ``product_energy`` in the TS loss), and implements ``evaluate``.
     popcornn computes those variables from the path and passes only them; an integrand never reads the path itself. The
     constructor's arguments come from ``path_integrand_kwargs``, or from a
-    TS loss's ``kwargs``. See [Custom integrands][custom-integrands] for how
+    TS loss's ``kwargs``. See :ref:`Custom integrands <custom-integrands>` for how
     to write one, and the variables' shapes and units.
     """
 
@@ -88,17 +88,17 @@ class PathIntegrand(ABC):
 
 
 class Geodesic(PathIntegrand):
-    r"""The geodesic integrand, $\lVert \mathbf{F}^{(k)} \cdot \mathbf{v} \rVert_2$.
+    r"""The geodesic integrand, :math:`\lVert \mathbf{F}^{(k)} \cdot \mathbf{v} \rVert_2`.
 
-    For each of the ``K`` energy terms $k$ of a decomposed potential, the
-    projection of its force $\mathbf{F}^{(k)}$ on the velocity
-    $\mathbf{v} = dx/dt$ is taken, and the Euclidean norm over the ``K``
+    For each of the ``K`` energy terms :math:`k` of a decomposed potential, the
+    projection of its force :math:`\mathbf{F}^{(k)}` on the velocity
+    :math:`\mathbf{v} = dx/dt` is taken, and the Euclidean norm over the ``K``
     projections is returned. With the ``repel`` potential, whose terms are
     pairs of atoms, this is the geodesic interpolation of Zhu, Thompson and
     Martínez, 2019, *J. Chem. Phys.* 150, 164103,
-    [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303), in the form
+    `doi:10.1063/1.5090303 <https://doi.org/10.1063/1.5090303>`__, in the form
     of Hegazy et al., 2026,
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 4.1.3, Eq. 7
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Sec. 4.1.3, Eq. 7
     (derived in Supplementary Note B.4). It is used in a first stage to
     remove atom clashes, and needs a potential that provides
     ``forces_decomposed``.
@@ -116,15 +116,15 @@ class Geodesic(PathIntegrand):
 
 
 class VRE(PathIntegrand):
-    r"""The variational reaction energy (VRE) integrand, $\lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert$.
+    r"""The variational reaction energy (VRE) integrand, :math:`\lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert`.
 
     The product of the force's and the velocity's Euclidean norms, in eV per
     unit ``t`` for atomic systems. Minimizing its integral gives a
     minimum-energy path (MEP). VRE is due to Crehuet and Bofill, 2005,
     *J. Chem. Phys.* 122, 234105,
-    [doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521); popcornn
+    `doi:10.1063/1.1927521 <https://doi.org/10.1063/1.1927521>`__; popcornn
     uses it as a path-integral loss in the form of Hegazy et al., 2026,
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 3.
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Sec. 2.1, Eq. 3.
     """
 
     requires = ("forces", "velocities")
@@ -136,24 +136,24 @@ class VRE(PathIntegrand):
 
 
 class pVRE(PathIntegrand):
-    r"""The projected VRE (pVRE) integrand, $|\mathbf{v} \cdot \mathbf{F}|$.
+    r"""The projected VRE (pVRE) integrand, :math:`|\mathbf{v} \cdot \mathbf{F}|`.
 
     The absolute value of the force's projection on the velocity, which is
-    $|dE/dt|$, in eV per unit ``t`` for atomic systems. Its integral is the
+    :math:`|dE/dt|`, in eV per unit ``t`` for atomic systems. Its integral is the
     sum of the climbs and descents in energy along the path, so minimizing
     it targets the path over the lowest barrier, and so the TS. pVRE is due
     to Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
-    [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764); popcornn
+    `doi:10.1063/1.4937764 <https://doi.org/10.1063/1.4937764>`__; popcornn
     uses it as a path-integral loss in the form of Hegazy et al., 2026,
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Sec. 2.1, Eq. 4.
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Sec. 2.1, Eq. 4.
 
-    The slope of $|s|$ with respect to $s = \mathbf{v} \cdot \mathbf{F}$ is
-    $\pm 1$, so, unlike ``pvre_squared``, the integrand's response does not
-    fade as $s \to 0$; the total gradient of the loss still goes to zero
+    The slope of :math:`|s|` with respect to :math:`s = \mathbf{v} \cdot \mathbf{F}` is
+    :math:`\pm 1`, so, unlike ``pvre_squared``, the integrand's response does not
+    fade as :math:`s \to 0`; the total gradient of the loss still goes to zero
     with the force at the TS as the path converges. The slope jumps from
-    $-1$ to $+1$ wherever $s$ changes sign, a corner that makes the
+    :math:`-1` to :math:`+1` wherever :math:`s` changes sign, a corner that makes the
     adaptive quadrature refine around those points. See
-    [Loss functions][loss-functions] for the smooth variants, which are not
+    :ref:`Loss functions <loss-functions>` for the smooth variants, which are not
     recommended.
     """
 
@@ -169,7 +169,7 @@ class pVRE(PathIntegrand):
 
 
 class pVREMag(PathIntegrand):
-    r"""The norm of the coordinate-wise product, $\lVert \mathbf{v} \odot \mathbf{F} \rVert_2$.
+    r"""The norm of the coordinate-wise product, :math:`\lVert \mathbf{v} \odot \mathbf{F} \rVert_2`.
 
     Each coordinate of the velocity is multiplied by the same coordinate of
     the force, and the Euclidean norm of the ``D`` products is returned.
@@ -186,13 +186,13 @@ class pVREMag(PathIntegrand):
 
 
 class pVRESquared(PathIntegrand):
-    r"""The squared pVRE integrand, $(\mathbf{v} \cdot \mathbf{F})^2$.
+    r"""The squared pVRE integrand, :math:`(\mathbf{v} \cdot \mathbf{F})^2`.
 
     Zero exactly where ``pvre`` is (where the force is perpendicular to the
-    path), but without its corner where $s = \mathbf{v} \cdot \mathbf{F}$
-    changes sign: the gradient of $|s|$ jumps there, while that of $s^2$,
-    proportional to $s$, is continuous, so the adaptive quadrature does not
-    have to refine around those points. Its slope $2s$ fades as $s \to 0$,
+    path), but without its corner where :math:`s = \mathbf{v} \cdot \mathbf{F}`
+    changes sign: the gradient of :math:`|s|` jumps there, while that of :math:`s^2`,
+    proportional to :math:`s`, is continuous, so the adaptive quadrature does not
+    have to refine around those points. Its slope :math:`2s` fades as :math:`s \to 0`,
     so progress slows near the end.
     """
 
@@ -208,19 +208,21 @@ class pVRESquared(PathIntegrand):
 
 
 class pVREHuber(PathIntegrand):
-    r"""The Huber loss of $s = \mathbf{v} \cdot \mathbf{F}$.
+    r"""The Huber loss of :math:`s = \mathbf{v} \cdot \mathbf{F}`.
 
-    $$\ell = \begin{cases} \tfrac{1}{2} s^2 & |s| \le \delta, \\
-    \delta\,\big(|s| - \tfrac{1}{2}\delta\big) & \text{otherwise.} \end{cases}$$
+    .. math::
 
-    The Huber loss is quadratic near zero and linear beyond $\delta$. Its
-    slope is continuous at $|s| = \delta$, so the adaptive quadrature does
-    not keep refining around sign changes of $s$ as with ``pvre``, while beyond
-    $\delta$ its slope stays at $\pm\delta$, so large values of $|s|$ do not
-    dominate the gradient as in ``pvre_squared``, whose slope $2s$ grows
-    with $|s|$. As $\delta \to \infty$ it becomes half of
-    ``pvre_squared``, and as $\delta \to 0$ it becomes $\delta$ times
-    ``pvre``. Its curvature still jumps at $|s| = \delta$;
+       \ell = \begin{cases} \tfrac{1}{2} s^2 & |s| \le \delta, \\
+       \delta\,\big(|s| - \tfrac{1}{2}\delta\big) & \text{otherwise.} \end{cases}
+
+    The Huber loss is quadratic near zero and linear beyond :math:`\delta`. Its
+    slope is continuous at :math:`|s| = \delta`, so the adaptive quadrature does
+    not keep refining around sign changes of :math:`s` as with ``pvre``, while beyond
+    :math:`\delta` its slope stays at :math:`\pm\delta`, so large values of :math:`|s|` do not
+    dominate the gradient as in ``pvre_squared``, whose slope :math:`2s` grows
+    with :math:`|s|`. As :math:`\delta \to \infty` it becomes half of
+    ``pvre_squared``, and as :math:`\delta \to 0` it becomes :math:`\delta` times
+    ``pvre``. Its curvature still jumps at :math:`|s| = \delta`;
     ``pvre_pseudo_huber`` is smooth there.
     """
 
@@ -233,7 +235,7 @@ class pVREHuber(PathIntegrand):
         ----------
         delta : float, default 1.0
             Where the loss turns from quadratic to linear, in the units of
-            $s$ (eV per unit ``t`` for atomic systems).
+            :math:`s` (eV per unit ``t`` for atomic systems).
 
         Raises
         ------
@@ -257,18 +259,20 @@ class pVREHuber(PathIntegrand):
 
 
 class pVREPseudoHuber(PathIntegrand):
-    r"""The pseudo-Huber loss of $s = \mathbf{v} \cdot \mathbf{F}$.
+    r"""The pseudo-Huber loss of :math:`s = \mathbf{v} \cdot \mathbf{F}`.
 
-    $$\ell = \delta^2\big(\sqrt{1 + (s/\delta)^2} - 1\big)$$
+    .. math::
 
-    A smooth form of ``pvre_huber``, with the same limits: $s^2/2$ as
-    $\delta \to \infty$ and $\delta |s|$ as $\delta \to 0$. Its derivative
-    $s / \sqrt{1 + (s/\delta)^2}$ is smooth and bounded by $\delta$, so the
+       \ell = \delta^2\big(\sqrt{1 + (s/\delta)^2} - 1\big)
+
+    A smooth form of ``pvre_huber``, with the same limits: :math:`s^2/2` as
+    :math:`\delta \to \infty` and :math:`\delta |s|` as :math:`\delta \to 0`. Its derivative
+    :math:`s / \sqrt{1 + (s/\delta)^2}` is smooth and bounded by :math:`\delta`, so the
     adaptive quadrature has no corner to refine around. Not recommended: no
     convergence ``threshold`` for it is validated, and popcornn's own
     estimate of one (Eq. 5 of
-    [A smooth alternative][a-smooth-alternative-pvre_pseudo_huber]) does not
-    hold at the default $\delta$: in the developers' test on a converged
+    :ref:`A smooth alternative <a-smooth-alternative-pvre_pseudo_huber>`) does not
+    hold at the default :math:`\delta`: in the developers' test on a converged
     Müller–Brown path, the gradient was 31 times the size that the estimate
     assumes, and nearly perpendicular to it. No example configuration uses
     it.
@@ -282,8 +286,8 @@ class pVREPseudoHuber(PathIntegrand):
         Parameters
         ----------
         delta : float, default 1.0
-            The value of $|s|$ around which the loss turns from quadratic to
-            linear, in the units of $s$ (eV per unit ``t`` for atomic
+            The value of :math:`|s|` around which the loss turns from quadratic to
+            linear, in the units of :math:`s` (eV per unit ``t`` for atomic
             systems).
 
         Raises
@@ -305,7 +309,7 @@ class pVREPseudoHuber(PathIntegrand):
 
 
 class Energy(PathIntegrand):
-    """The potential energy $E$ (eV for atomic systems).
+    """The potential energy :math:`E` (eV for atomic systems).
 
     As a path integrand it lowers the average energy along the path: its
     integral over ``t`` from 0 to 1 is the energy averaged over ``t``. As a
@@ -321,11 +325,13 @@ class Energy(PathIntegrand):
 class VREError(PathIntegrand):
     r"""The variational error, ``vre`` minus ``pvre``.
 
-    $$\ell = \lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert - |\mathbf{v} \cdot \mathbf{F}|$$
+    .. math::
+
+       \ell = \lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert - |\mathbf{v} \cdot \mathbf{F}|
 
     Zero wherever the force is parallel or antiparallel to the path, and
     positive otherwise (Hegazy et al., 2026,
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Supplementary
     Note B.3, Eq. B40). Every path that follows the force, toward any
     stationary point, makes it zero, so it does not select the right TS on
     its own.
@@ -342,7 +348,7 @@ class VREError(PathIntegrand):
 
 
 class ForceMagnitude(PathIntegrand):
-    r"""The Euclidean norm of the force over all coordinates, $\lVert \mathbf{F} \rVert_2$.
+    r"""The Euclidean norm of the force over all coordinates, :math:`\lVert \mathbf{F} \rVert_2`.
 
     In eV/Å for atomic systems.
 
@@ -383,7 +389,7 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     the name, since names are looked up then (with ``Popcornn``, before
     ``optimize_path``). Registering a user name again
     replaces the earlier class and logs a warning, so that rerunning a
-    notebook cell works. See [Custom integrands][custom-integrands].
+    notebook cell works. See :ref:`Custom integrands <custom-integrands>`.
 
     Parameters
     ----------
@@ -404,7 +410,7 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
 
     Examples
     --------
-    An integrand that adds the path's speed $\lVert dx/dt \rVert$, used
+    An integrand that adds the path's speed :math:`\lVert dx/dt \rVert`, used
     next to ``pvre``:
 
     >>> import torch
@@ -479,7 +485,7 @@ def build_integrand_terms(
         as the TS loss's ``reactant_energy`` and ``product_energy``.
     schedulers : dict or None, optional
         A scheduler of the weight per name (see
-        [`build_scheduler`][popcornn.tools.scheduler.build_scheduler]),
+        :func:`~popcornn.tools.scheduler.build_scheduler`),
         which starts from the name's scale. A name without an entry keeps
         its weight constant.
 
@@ -678,10 +684,10 @@ def _resolve_variables(
 
 
 def sine_envelope(s):
-    r"""The ``"sine"`` integration envelope, $e(s) = (1 - \cos \pi s)/2$.
+    r"""The ``"sine"`` integration envelope, :math:`e(s) = (1 - \cos \pi s)/2`.
 
     Smooth at the midpoint of the integral, where its slope is zero at
-    $s = 1$.
+    :math:`s = 1`.
 
     Parameters
     ----------
@@ -691,16 +697,16 @@ def sine_envelope(s):
     Returns
     -------
     torch.Tensor
-        $e(s)$, of the shape of ``s``.
+        :math:`e(s)`, of the shape of ``s``.
     """
     return (1 - torch.cos(torch.pi * s)) / 2
 
 
 def poly_envelope(s, order=1.0):
-    """The ``"poly"`` integration envelope, $e(s) = s^p$ with ``order`` $p > 0$.
+    """The ``"poly"`` integration envelope, :math:`e(s) = s^p` with ``order`` :math:`p > 0`.
 
-    It has a corner at the midpoint of the integral (its slope at $s = 1$
-    is $p$, and the weight is mirrored there), which costs the adaptive
+    It has a corner at the midpoint of the integral (its slope at :math:`s = 1`
+    is :math:`p`, and the weight is mirrored there), which costs the adaptive
     quadrature extra refinement.
 
     Parameters
@@ -708,12 +714,12 @@ def poly_envelope(s, order=1.0):
     s : torch.Tensor
         Values in [0, 1].
     order : float, default 1.0
-        The power $p$.
+        The power :math:`p`.
 
     Returns
     -------
     torch.Tensor
-        $e(s)$, of the shape of ``s``.
+        :math:`e(s)`, of the shape of ``s``.
 
     Raises
     ------
@@ -726,26 +732,28 @@ def poly_envelope(s, order=1.0):
 
 
 def gauss_envelope(s, variance):
-    r"""The ``"gauss"`` integration envelope, a Gaussian about the midpoint that is 0 at $s = 0$.
+    r"""The ``"gauss"`` integration envelope, a Gaussian about the midpoint that is 0 at :math:`s = 0`.
 
-    $$e(s) = \exp\!\big(-16 (1 - s)^2/\sigma\big) - (1 - s)\exp(-16/\sigma),$$
+    .. math::
 
-    with $\sigma$ the ``variance``. The linear term makes it 0 at $s = 0$,
-    and leaves a corner of size $\exp(-16/\sigma)$ at the midpoint.
+       e(s) = \exp\!\big(-16 (1 - s)^2/\sigma\big) - (1 - s)\exp(-16/\sigma),
+
+    with :math:`\sigma` the ``variance``. The linear term makes it 0 at :math:`s = 0`,
+    and leaves a corner of size :math:`\exp(-16/\sigma)` at the midpoint.
 
     Parameters
     ----------
     s : torch.Tensor
         Values in [0, 1].
     variance : float
-        $\sigma > 0$, a width parameter, not the Gaussian's variance: the
-        variance in $s$ is $\sigma/32$, since
-        $\exp(-16 (1 - s)^2/\sigma) = \exp\!\big(-(1 - s)^2/(2 \sigma/32)\big)$.
+        :math:`\sigma > 0`, a width parameter, not the Gaussian's variance: the
+        variance in :math:`s` is :math:`\sigma/32`, since
+        :math:`\exp(-16 (1 - s)^2/\sigma) = \exp\!\big(-(1 - s)^2/(2 \sigma/32)\big)`.
 
     Returns
     -------
     torch.Tensor
-        $e(s)$, of the shape of ``s``.
+        :math:`e(s)`, of the shape of ``s``.
 
     Raises
     ------
@@ -772,7 +780,7 @@ def sine_gauss_envelope(s, variance):
     Returns
     -------
     torch.Tensor
-        $e(s)$, of the shape of ``s``.
+        :math:`e(s)`, of the shape of ``s``.
 
     Raises
     ------
@@ -809,7 +817,7 @@ def register_integration_envelope(name: str, envelope) -> None:
     building the ``PathIntegrator`` that uses the name, since names are
     looked up then (with ``Popcornn``, before ``optimize_path``).
     Registering a user name again replaces the
-    earlier function and logs a warning. See [Custom envelopes][custom-envelopes].
+    earlier function and logs a warning. See :ref:`Custom envelopes <custom-envelopes>`.
 
     Parameters
     ----------
@@ -837,8 +845,8 @@ def register_integration_envelope(name: str, envelope) -> None:
     Examples
     --------
     A smoothstep envelope with a ``sharpness`` parameter. The weight is 1 at
-    the ends of the integral and $1/(1 + \lambda)$ at its midpoint, with
-    $\lambda$ the ``strength``:
+    the ends of the integral and :math:`1/(1 + \lambda)` at its midpoint, with
+    :math:`\lambda` the ``strength``:
 
     >>> import torch
     >>> from popcornn.tools import register_integration_envelope
@@ -883,29 +891,31 @@ def register_integration_envelope(name: str, envelope) -> None:
 class IntegrationEnvelope:
     r"""An integration envelope: a weight on the path integral that depends on ``t``.
 
-    The path integral becomes $\int_{t_0}^{t_1} w(t)\, L(t)\, dt$ with
+    The path integral becomes :math:`\int_{t_0}^{t_1} w(t)\, L(t)\, dt` with
 
-    $$w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
-    s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2}, \qquad
-    t_m = \frac{t_0 + t_1}{2},$$
+    .. math::
 
-    where $t_0, t_1$ are the integration bounds, $\lambda$ is ``strength``,
-    and $s$ runs from 0 at the bounds to 1 at their midpoint $t_m$. The
-    envelope function $e$ is 0 at $s = 0$ and 1 at $s = 1$, so $w$ is 1 at
-    the bounds and $1/(1 + \lambda)$ at $t_m$: the path's ends are weighted
+       w(t) = \frac{1}{1 + \lambda\, e(s)}, \qquad
+       s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2}, \qquad
+       t_m = \frac{t_0 + t_1}{2},
+
+    where :math:`t_0, t_1` are the integration bounds, :math:`\lambda` is ``strength``,
+    and :math:`s` runs from 0 at the bounds to 1 at their midpoint :math:`t_m`. The
+    envelope function :math:`e` is 0 at :math:`s = 0` and 1 at :math:`s = 1`, so :math:`w` is 1 at
+    the bounds and :math:`1/(1 + \lambda)` at :math:`t_m`: the path's ends are weighted
     more than its middle, and scheduling ``strength`` to 0 ends with every
     ``t`` weighted evenly. This is the growing-string-like curriculum
     (a schedule that changes what the loss emphasizes during optimization)
-    of Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
-    Supplementary Note D; the formula for $w$ is popcornn's own. The
+    of Hegazy et al., 2026, `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__,
+    Supplementary Note D; the formula for :math:`w` is popcornn's own. The
     envelope functions are those of ``INTEGRATION_ENVELOPES``:
     ``sine_envelope``, ``poly_envelope`` (``order``), ``gauss_envelope``
     and ``sine_gauss_envelope`` (``variance``), and any added with
     ``register_integration_envelope``. See
-    [Integration envelope][integration-envelope].
+    :ref:`Integration envelope <integration-envelope>`.
 
-    The weight depends on $t$ alone, so the gradient of the weighted
-    integral is $\int w(t)\, \partial L/\partial\theta\, dt$. It weights
+    The weight depends on :math:`t` alone, so the gradient of the weighted
+    integral is :math:`\int w(t)\, \partial L/\partial\theta\, dt`. It weights
     only the path integral, not the TS losses.
     """
 
@@ -917,11 +927,11 @@ class IntegrationEnvelope:
         name : str
             The envelope's name in ``INTEGRATION_ENVELOPES``.
         strength : float
-            $\lambda \geq 0$, the starting value; schedule it to 0 to end
+            :math:`\lambda \geq 0`, the starting value; schedule it to 0 to end
             with an even weight. Required.
         schedulers : dict, optional
             Schedulers of ``strength`` or of the envelope's parameters,
-            keyed by parameter (see [Schedulers][schedulers]); each starts
+            keyed by parameter (see :ref:`Schedulers <schedulers>`); each starts
             from the parameter's value.
         **parameters
             The envelope's parameters by name, for example ``order`` or
@@ -940,7 +950,7 @@ class IntegrationEnvelope:
         TypeError
             If ``strength`` or ``name`` is missing, or a starting value is
             not a number (see
-            [`ScheduledValue`][popcornn.tools.scheduler.ScheduledValue]).
+            :class:`~popcornn.tools.scheduler.ScheduledValue`).
         """
         if name not in INTEGRATION_ENVELOPES:
             raise ValueError(
@@ -1024,7 +1034,7 @@ class IntegrationEnvelope:
         return strength, parameters
 
     def __call__(self, time, t_init, t_final):
-        """Return the weight $w(t)$ at ``time`` for the bounds ``t_init`` and ``t_final``.
+        """Return the weight :math:`w(t)` at ``time`` for the bounds ``t_init`` and ``t_final``.
 
         Parameters
         ----------
@@ -1070,8 +1080,8 @@ def evaluate_integrand_sum(
 ):
     r"""Return the weighted sum of the terms at ``eval_time``, and the path quantities used.
 
-    The sum is $w(t) \sum_i c_i\, \ell_i(t)$, with $c_i$ the current weight
-    of term $i$ and $w$ the optional ``weight``. The path quantities are
+    The sum is :math:`w(t) \sum_i c_i\, \ell_i(t)`, with :math:`c_i` the current weight
+    of term :math:`i` and :math:`w` the optional ``weight``. The path quantities are
     computed once for all terms, and each term's
     ``evaluate`` receives only the variables in its ``requires``, so
     reading an undeclared variable raises ``KeyError``.
@@ -1095,7 +1105,7 @@ def evaluate_integrand_sum(
         Variables beyond ``INTEGRAND_VARIABLES``, added to the computed ones
         (the TS loss's ``reactant_energy`` and ``product_energy``).
     weight : callable, optional
-        $w(t)$: a function of ``eval_time`` that returns ``[N, 1]`` weights
+        :math:`w(t)`: a function of ``eval_time`` that returns ``[N, 1]`` weights
         (the path integral's ``IntegrationEnvelope``). None weights every
         ``t`` by 1.
 

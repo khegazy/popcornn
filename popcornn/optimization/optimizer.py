@@ -27,7 +27,7 @@ class StepLosses:
     Parameters
     ----------
     path : torch.Tensor or None
-        The path integral $\int_0^1 L\,dt$ (the loss), a 0-d tensor in the
+        The path integral :math:`\int_0^1 L\,dt` (the loss), a 0-d tensor in the
         units of the integrands, since ``t`` is unitless. None unless the
         integrator's ``track_loss`` is on.
     path_grad_norm : torch.Tensor
@@ -35,15 +35,15 @@ class StepLosses:
         parameters, a 0-d tensor, taken with the integrator's ``norm``. This
         is the number the convergence check compares with ``threshold``.
     ts_time_loss : TSLossResult or None, optional
-        The TS loss $L_\mathrm{TS} = \sum_j w_j\, \ell_j(x(t_\mathrm{TS}))$
+        The TS loss :math:`L_\mathrm{TS} = \sum_j w_j\, \ell_j(x(t_\mathrm{TS}))`
         and the norm of its gradient (Hegazy et al., 2026,
-        [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
-        Note B.5, Eq. B47, which has a single $\ell$). None when no TS loss
+        `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Supplementary
+        Note B.5, Eq. B47, which has a single :math:`\ell`). None when no TS loss
         is set, when all its weights are 0 at this step, or when the path
         has no TS.
     ts_region_loss : TSLossResult or None, optional
-        The TS region loss $L_\mathrm{TSR}$, the weighted integrands
-        integrated over a window $[t_i, t_f]$ around the TS (Eq. B48 of the
+        The TS region loss :math:`L_\mathrm{TSR}`, the weighted integrands
+        integrated over a window :math:`[t_i, t_f]` around the TS (Eq. B48 of the
         same paper), the norm of its gradient, and the window's bounds. None
         in the same cases as ``ts_time_loss``; its ``value`` is also None
         unless ``track_loss`` is on.
@@ -119,12 +119,12 @@ class PathOptimizer:
     It holds the ``torch.optim`` optimizer (for example Adam), the optional
     learning-rate scheduler, the convergence check and the optional
     transition-state (TS) losses (see
-    [Transition-state losses][transition-state-losses]). Each call of
+    :ref:`Transition-state losses <transition-state-losses>`). Each call of
     ``optimization_step`` integrates the path, adds the gradients of the TS
     losses, takes one optimizer step and advances every scheduled value of
-    the stage by one step (see [Schedulers][schedulers]). Its settings are
+    the stage by one step (see :ref:`Schedulers <schedulers>`). Its settings are
     the stage's ``optimizer_params`` (see
-    [`optimizer_params`][optimizer_params]).
+    :ref:`optimizer_params <optimizer_params>`).
 
     ``Popcornn`` builds a new ``PathOptimizer`` and a new ``PathIntegrator``
     for each stage, so every schedule restarts with each stage. When you
@@ -137,7 +137,7 @@ class PathOptimizer:
     The TS that each step's search finds is stored on the path, not here:
     after a step with ``track_ts`` on, read ``path.ts_time``,
     ``path.barrier`` and the other attributes that
-    [`ts_search`][popcornn.paths.base_path.BasePath.ts_search] sets (None
+    :meth:`~popcornn.paths.base_path.BasePath.ts_search` sets (None
     when the path has no TS).
 
     Attributes
@@ -198,7 +198,7 @@ class PathOptimizer:
         ----------
         path : BasePath
             The path whose parameters this optimizer steps (a
-            [`BasePath`][popcornn.paths.base_path.BasePath], for example
+            :class:`~popcornn.paths.base_path.BasePath`, for example
             ``Popcornn(...).path``), with its potential set. It must be on
             the integrator's ``device``.
         integrator : PathIntegrator
@@ -207,12 +207,15 @@ class PathOptimizer:
             and its terms' scales and integration envelope are scheduled
             here.
         optimizer : dict
-            The optimizer, required: ``{"name": <torch.optim class>,
+            Required. The optimizer: ``{"name": <torch.optim class>,
             <argument>: <value>, ...}``, for example ``{"name": "adam",
-            "lr": 5e-3}``. The name is matched case-insensitively against
-            the classes of ``torch.optim``; the other keys are passed to the
-            class. The learning rate is the size of each step in the path's
-            parameters.
+            "lr": 0.01}``. The name is matched case-insensitively against
+            the classes of ``torch.optim`` (``"adam"``, ``"sgd"``,
+            ``"adamw"``, ...); an unknown name raises ``ValueError``, which
+            lists the names. The other keys are passed to the class, for
+            example ``lr``, the learning rate, which sets the size of each
+            step in the path's parameters. Leaving it out raises
+            ``ValueError``.
         track_ts : bool, default False
             Run the TS search (``path.ts_search``) at every step on the
             integrator's samples. Required by the TS losses. The integrator
@@ -222,9 +225,10 @@ class PathOptimizer:
             path had no TS.
         lr_scheduler : dict, optional
             A scheduler of the learning rate (a rule that changes it once
-            per step), for example ``{"name": "cosineannealinglr",
-            "T_max": 1000}``; see [Schedulers][schedulers]. None keeps the
-            learning rate constant.
+            per step), a :ref:`scheduler dict <scheduler-dict>`, for example
+            ``{"name": "cosineannealinglr", "T_max": 1000}``; see
+            :ref:`Schedulers <schedulers>`. None keeps the learning rate
+            constant.
         threshold : float, optional
             The convergence threshold on ``grad_norm``, the norm of the path
             integral's gradient with respect to the path's parameters (taken
@@ -235,13 +239,23 @@ class PathOptimizer:
             integrate and advance the schedules but no longer step the
             path, so a loop of your own should stop once ``converged`` is
             True (``Popcornn`` ends the stage). The TS losses never enter
-            this check. None turns the check off. See
-            [Convergence][convergence].
+            this check. None turns the check off, and the stage runs all
+            :confval:`optimization_params.num_optimizer_iterations`. Any
+            other value that is not a finite number above 0 raises
+            ``ValueError``. The example configurations use 0.1: for
+            ``pvre`` with ``rtol=1.0`` this corresponds to about 0.05 eV/Å
+            for the Euclidean norm of the force over all coordinates at the
+            TS, which is stricter than an fmax (the largest force on one
+            atom) of 0.05 eV/Å; in a geodesic stage on ``repel`` the same
+            0.1 is an empirical value, since that recipe holds for ``pvre``
+            only. See :ref:`Convergence <convergence>` for where these
+            numbers come from and how approximate they are.
         patience : int, default 1
             The number of consecutive steps the norm must stay below
             ``threshold``. Above 1, a stage is much less likely to stop at
             the default ``rtol`` of 1.0, whose readings are noisy; see
-            [How to pick `patience`][how-to-pick-patience].
+            :ref:`How to pick patience <how-to-pick-patience>`. A value that
+            is not an integer of at least 1 raises ``ValueError``.
         start_threshold_after : int, optional
             The step (counting from 0) from which the ``threshold`` check
             runs; earlier steps never count toward convergence. None starts
@@ -252,21 +266,32 @@ class PathOptimizer:
             are not in the gradient the check reads, but they steer the
             path. The learning-rate scheduler does not count: it changes the
             step size, not the loss. A schedule with no finish step (for
-            example ``cosineannealinglr``, which is periodic, or a class
-            added with ``register_scheduler``, whose end popcornn cannot
-            tell) needs this set when ``threshold`` is set. Not used when
-            ``threshold`` is None.
+            example ``cosineannealinglr``, which is periodic), or whose end
+            popcornn cannot tell (``lambdalr``, ``multiplicativelr``, or a
+            class added with :func:`~popcornn.tools.register_scheduler`),
+            needs this set when ``threshold`` is set, otherwise building the
+            stage raises ``ValueError``. A start at or after
+            :confval:`optimization_params.num_optimizer_iterations` logs a
+            warning, since the check can then never end the stage. Not used
+            when ``threshold`` is None. See :ref:`Schedulers <schedulers>`.
         ts_time_loss : dict, optional
             The TS loss: the arguments of
-            [`TSTimeLoss`][popcornn.optimization.ts_losses.TSTimeLoss], for
-            example ``{"names": ["F_mag"], "scales": [1.0]}``. None sets no
-            TS loss.
+            :class:`~popcornn.optimization.ts_losses.TSTimeLoss`, for
+            example ``{"names": ["F_mag"], "scales": [1.0]}``: ``names``
+            (required), ``scales``, ``kwargs`` and ``schedulers``. It needs
+            the stage's ``track_ts`` on, otherwise ``ValueError``. None sets
+            no TS loss. See
+            :ref:`Transition-state losses <transition-state-losses>`.
         ts_region_loss : dict, optional
             The TS region loss: the arguments of
-            [`TSRegionLoss`][popcornn.optimization.ts_losses.TSRegionLoss]
+            :class:`~popcornn.optimization.ts_losses.TSRegionLoss`
             other than ``integrator``, for example ``{"names": ["E"],
-            "window": {"name": "fixed", "half_width": 0.02}}``. None sets no
-            region loss.
+            "window": {"name": "fixed", "half_width": 0.02}}``: ``names``
+            and ``window`` (both required), ``scales``, ``kwargs``,
+            ``schedulers``, ``rtol`` (default 0.01) and ``atol`` (default
+            0.0). It needs the stage's ``track_ts`` on, otherwise
+            ``ValueError``. None sets no region loss. See
+            :ref:`TS region loss <ts-region-loss>`.
 
         Raises
         ------
@@ -275,17 +300,19 @@ class PathOptimizer:
             key that is not an argument of its class, or lacks a required
             one (``names``, and ``window`` for the region loss); if
             ``optimizer`` has no ``"name"`` key, or a key that the
-            ``torch.optim`` class does not take.
+            ``torch.optim`` class does not take; or if ``optimizer_params``
+            has a key that is not a parameter above.
         ValueError
             If a TS loss is set while ``track_ts`` is False, or its class
             rejects its settings; if ``threshold`` is not None or a finite
             number > 0; if ``patience`` is not an integer >= 1; if
-            ``start_threshold_after`` is not an integer >= 0; if ``threshold`` is set, ``start_threshold_after``
-            is None and a scheduled value has no finish step; if
+            ``start_threshold_after`` is not an integer >= 0; if
+            ``threshold`` is set, ``start_threshold_after`` is None and a
+            scheduled value has no finish step; if
             ``optimizer`` is None; if ``optimizer["name"]`` is not an
             optimizer of ``torch.optim``; or if a scheduler's settings are
             rejected (see
-            [`build_scheduler`][popcornn.tools.scheduler.build_scheduler],
+            :func:`~popcornn.tools.scheduler.build_scheduler`,
             which also raises ``TypeError``).
         """
         super().__init__()
@@ -446,10 +473,10 @@ class PathOptimizer:
 
         1. Clear the gradients, then integrate the path with the
            stage's integrator, which writes the path integral's gradient
-           $\int \partial L/\partial\theta\,dt$ ($\theta$: the path's
+           :math:`\int \partial L/\partial\theta\,dt` (:math:`\theta`: the path's
            parameters) into each parameter's ``.grad``.
         2. With ``track_ts``, run
-           [`path.ts_search`][popcornn.paths.base_path.BasePath.ts_search]
+           :meth:`path.ts_search <popcornn.paths.base_path.BasePath.ts_search>`
            on the integrator's samples, which stores the TS on the path
            (``path.ts_time``, ``path.barrier``, ...; None when the path has
            no TS). If the integrator was built with ``track_ts=False``, it
@@ -488,7 +515,7 @@ class PathOptimizer:
             If a TS loss is in use but the integrator returned no samples
             (it was built with ``track_ts=False``), or if
             ``path.ts_search``, a TS loss or
-            [`integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]
+            :meth:`~popcornn.tools.PathIntegrator.integrate_path`
             raises it, for example when the path is not on the integrator's
             device.
         """

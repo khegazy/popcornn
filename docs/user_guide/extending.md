@@ -1,0 +1,564 @@
+# Extending popcornn
+
+How to add your own integrand, scheduler, integration envelope, potential
+or path representation, and select it by name like a built-in one. Read it
+when the built-in choices do not cover what you need, for example a
+restraint on a bond length or a potential popcornn does not wrap.
+
+| To add | Register with | Section |
+| --- | --- | --- |
+| An integrand (a loss term or TS loss) | {func}`~popcornn.tools.register_integrand` | {ref}`custom-integrands` |
+| A scheduler | {func}`~popcornn.tools.register_scheduler` | {ref}`custom-schedulers` |
+| An integration envelope | {func}`~popcornn.tools.register_integration_envelope` | {ref}`custom-envelopes` |
+| A potential | an edit of `get_potential` | {ref}`adding-your-own-potential` |
+| A path representation | an entry in `path_dict` | {ref}`adding-your-own-path-representation` |
+
+Register before {meth}`~popcornn.Popcornn.optimize_path`, in the same
+Python process (or, if you build a {class}`~popcornn.tools.PathIntegrator`
+or {class}`~popcornn.optimization.PathOptimizer` yourself, before building
+it, since names are looked up then). A built-in name cannot be registered;
+registering one of your own names again (for example by running a
+notebook cell twice) replaces the earlier one and logs a warning.
+
+(custom-integrands)=
+## Custom integrands
+
+An {term}`integrand` is a quantity $\ell\big(x(t)\big)$ evaluated at one
+point of the path, for example the energy $E$ or the force magnitude
+$|F|$. Its integral over the {term}`path parameter` $t$ is the loss that
+popcornn minimizes. Popcornn ships the integrands of {ref}`loss-functions`;
+this section shows how to write your own, and where you can use it.
+
+### Where an integrand is used
+
+The same integrand can be used in three places. Each one is a list of names
+with weights $w_j$, constant unless {ref}`scheduled <schedulers>`:
+
+| Place | Setting | What it computes |
+| --- | --- | --- |
+| The path integral | {confval}`integrator_params.path_integrand_names` | $\displaystyle\sum_j w_j \int_0^1 \ell_j\big(x(t)\big)\,\mathrm{d}t$ |
+| The TS loss | `names` of {confval}`optimizer_params.ts_time_loss` | $\displaystyle\sum_j w_j\, \ell_j\big(x(t_\text{TS})\big)$ |
+| The TS region loss | `names` of {confval}`optimizer_params.ts_region_loss` | $\displaystyle\sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,\mathrm{d}t$ |
+
+Here $t_\text{TS}$ is the path parameter of the transition state (TS) that
+each iteration's TS search finds, and $[t_i, t_f]$ is a window around it.
+The TS loss and the TS region loss are Eqs. B47 and B48 of Hegazy et al.,
+2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
+Note B.5, which write each with a single integrand; see
+{ref}`transition-state-losses` for their settings.
+
+### The class you write
+
+An integrand is a subclass of {class}`~popcornn.tools.PathIntegrand` with
+two parts:
+
+- `requires`: a tuple of the names of the variables it reads (see
+  {ref}`the-variables`). A single name still needs the comma,
+  `("positions",)`; `("positions")` is a string and raises `ValueError`.
+  The constructor may set `self.requires` instead, for example to depend on
+  an argument.
+- `evaluate(self, variables)`: computes the value from `variables`, a dict
+  that holds exactly the variables named in `requires`.
+
+Settings of the integrand, such as atom indices or a target value, are
+arguments of `__init__`. A complete example, the squared deviation of the
+distance between atoms $i$ and $j$ from a target length $r_0$. Here `i` and
+`j` count from 0 in the order of the atoms in your images (the first atom
+of the `.xyz` file is 0, not 1), `r0` is in Å, and the value is in Å²:
+
+```python
+import torch
+
+from popcornn.tools import PathIntegrand, register_integrand
+
+
+class BondLength(PathIntegrand):
+    """(|x_i - x_j| - r0)^2 for atoms i and j."""
+
+    requires = ("positions",)
+
+    def __init__(self, i, j, r0):
+        self.i, self.j, self.r0 = i, j, r0
+
+    def evaluate(self, variables):
+        x = variables["positions"].unflatten(-1, (-1, 3))  # [N, n_atoms, 3]
+        r = torch.linalg.norm(x[:, self.i] - x[:, self.j], dim=-1, keepdim=True)
+        return (r - self.r0) ** 2  # [N, 1]
+
+
+register_integrand("bond_length", BondLength)
+```
+
+(the-variables)=
+### The variables
+
+`N` is the number of points of the path evaluated at once. It varies from
+call to call in the integrals, and it is 1 in the TS loss. `D` is the
+number of coordinates: 3 times the number of atoms for a molecule, 2 for
+the two-dimensional analytic potentials such as Müller–Brown. `K` is the
+number of terms of a decomposed potential (a potential that also reports
+its energy split into a sum of terms): one per pair of atoms, $n(n-1)/2$
+for $n$ atoms, for the pair potentials, and `D` for `schwefel`. Units are
+ASE's for atomic systems (Å, eV, eV/Å); the analytic two-dimensional
+potentials are unitless.
+
+| Variable | Shape | Meaning | Where it is available |
+| --- | --- | --- | --- |
+| `time` | `[N, 1]` | The path parameters $t$ of the points | Everywhere |
+| `positions` | `[N, D]` | The coordinates $x(t)$ (Å), including fixed atoms. For a periodic cell they are wrapped into the cell. | Everywhere |
+| `velocities` | `[N, D]` | $\mathrm{d}x/\mathrm{d}t$ (Å per unit $t$), of the path before wrapping | Everywhere |
+| `energies` | `[N, 1]` | The potential energy $E\big(x(t)\big)$ (eV) | Everywhere |
+| `forces` | `[N, D]` | The potential's forces (eV/Å): $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (`orb` predicts forces directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
+| `energies_decomposed` | `[N, K]` | The energy split into the potential's terms | Everywhere, with the `repel`, `morse`, `harmonic`, `lennard_jones` and `schwefel` potentials only |
+| `forces_decomposed` | `[N, K, D]` | The forces split into the same terms | As `energies_decomposed` |
+| `reactant_energy` | `[1, 1]` | $E$ at $t = 0$, from this iteration's TS search | The TS loss only |
+| `product_energy` | `[1, 1]` | $E$ at $t = 1$, from this iteration's TS search | The TS loss only |
+
+`reactant_energy` and `product_energy` are constants: no gradient flows
+through them. The other results of the TS search are not separate
+variables, because each one is already available:
+
+- The energy and forces at the TS are `energies` and `forces` in the TS
+  loss, which evaluates the path at $t_\text{TS}$. These carry the
+  gradient; the copies the TS search stores (`path.ts_energy`,
+  `path.ts_force`) do not.
+- The forward barrier $E_\text{TS} - E_\text{R}$ is
+  `energies - reactant_energy`, and the reverse barrier is
+  `energies - product_energy`.
+- $t_\text{TS}$ is `time`.
+
+### Rules for `evaluate`
+
+- **Return shape `[N, 1]`**: one value per point.
+- **Each row depends only on its own point.** Do not sum, average or index
+  across the `N` rows. The integrators evaluate arbitrary batches of
+  points, and with `integrate_gradient: true` they differentiate all rows
+  at once.
+- **Use differentiable PyTorch operations.** Popcornn moves the path with
+  the gradient of the loss, which PyTorch's automatic differentiation
+  ({term}`autograd`) computes through the operations of `evaluate`.
+  `.item()`, `.numpy()`, `float(...)` or `.detach()` on part of the
+  computation silently remove that part from the gradient, so it no longer
+  moves the path. A fully detached output (one with no gradient at all)
+  raises a `RuntimeError` ("does not require grad") only when it is the
+  sole integrand of the TS loss, or of an integral with
+  `integrate_gradient: true`. Next to other integrands, or in an integral
+  with `integrate_gradient: false`, it silently adds no gradient.
+- **Use operations that support batched gradients.** With
+  `integrate_gradient: true`, the gradients of all rows are computed in one
+  vectorized backward pass (`torch.autograd.grad` with
+  `is_grads_batched=True`), which differentiates every row at once. We know
+  of no standard PyTorch operation that fails there, and popcornn's tests
+  run the `BondLength` example above in both gradient modes. If the
+  gradient computation raises an error that mentions `vmap` or batching,
+  set {confval}`integrator_params.integrate_gradient` to false, which
+  differentiates with one ordinary backward pass.
+- **Create constants on the variables' device and in their dtype**, for
+  example `torch.as_tensor(r0, dtype=x.dtype, device=x.device)`.
+  `torch.tensor(r0)` is float32 on the CPU.
+- **For a periodic cell, apply the minimum-image convention yourself.**
+  `positions` are wrapped into the cell, so a distance computed directly,
+  as in `BondLength`, is wrong across a cell boundary.
+- **Each variable costs work.** `energies` and `forces` cost a potential
+  evaluation, and the `_decomposed` ones need a potential that provides
+  them. `evaluate` receives only the variables in `requires`.
+
+### Registering and using it
+
+Once registered, the name works in all three places, with constructor
+arguments under {confval}`integrator_params.path_integrand_kwargs` (the
+path integral) or `kwargs` (the TS losses):
+
+```yaml
+integrator_params:
+  path_integrand_names: [pvre]
+optimizer_params:
+  optimizer: {name: adam, lr: 5.0e-3}
+  ts_time_loss:
+    names: [bond_length]
+    kwargs: {bond_length: {i: 0, j: 3, r0: 1.8}}
+  ts_region_loss:
+    names: [E, bond_length]
+    scales: [1.0, 10.0]
+    window: {name: energy, delta_energy: 0.1}
+    kwargs: {bond_length: {i: 0, j: 3, r0: 1.8}}
+```
+
+`examples/run.py` cannot register anything, so a YAML file that names your
+integrand fails there with `Unknown integrand 'bond_length'`. Use a copy of
+it that registers your class first. With the `BondLength` class saved in
+`my_integrands.py` next to it, this `my_run.py` runs a YAML file as
+`run.py` does (`python my_run.py --config my.yaml`) and writes the path and
+the TS of an atomic system:
+
+```python
+from ase.io import write
+
+from my_integrands import BondLength
+from popcornn import Popcornn
+from popcornn.tools import (
+    build_default_arg_parser,
+    import_run_config,
+    register_integrand,
+)
+
+register_integrand("bond_length", BondLength)  # before optimize_path
+
+args = build_default_arg_parser().parse_args()
+config = import_run_config(args.config)
+mep = Popcornn(**config.get("initialization_params", {}))
+mep.optimize_path(*config.get("optimization_params", []))
+write("popcornn_path.xyz", mep.get_discrete_path())
+write("popcornn_ts.xyz", mep.get_ts())
+```
+
+(choosing-the-place)=
+### Choosing the place
+
+A restraint such as `BondLength` can go in any of the three places, with
+different effects on convergence and on what you can read in the metrics
+file (see {ref}`logging-per-iteration-state`):
+
+- **The path integral** (`path_integrand_names`) restrains the whole path.
+  Its gradient adds to the gradient that `threshold` is compared with, so
+  the recipe of {ref}`convergence` no longer gives `threshold` (see
+  {ref}`when-eq-2-does-not-apply`); choose it from a run with
+  `threshold: null`. Its value is not logged on its own: `loss` (with
+  `track_loss: true`) is the sum of all terms, and `path_scale_bond_length`
+  is only its weight.
+- **The TS loss** (`ts_time_loss`) restrains only the TS. The convergence
+  check ignores it, but its gradient moves the path, so a large weight can
+  keep the stage from converging (see {ref}`transition-state-losses`). It
+  is logged as `ts_loss` and `ts_grad_norm`, its weight as
+  `ts_scale_bond_length`.
+- **The TS region loss** (`ts_region_loss`) restrains the window around
+  the TS, with the same effect on convergence as the TS loss. It is logged
+  as `tsr_loss` (with `track_loss: true`), `tsr_grad_norm`, the window
+  `tsr_t_i` and `tsr_t_f`, and its weight as `tsr_scale_bond_length`.
+
+A second example, a TS loss on the forward barrier, which uses a variable
+only the TS loss has:
+
+```python
+class ForwardBarrier(PathIntegrand):
+    """E - E_reactant at the TS."""
+
+    requires = ("energies", "reactant_energy")
+
+    def evaluate(self, variables):
+        return variables["energies"] - variables["reactant_energy"]
+
+
+register_integrand("forward_barrier", ForwardBarrier)
+```
+
+```yaml
+optimizer_params:
+  ts_time_loss: {names: [forward_barrier]}
+```
+
+### Errors you may see
+
+| Message (start) | Cause | Fix |
+| --- | --- | --- |
+| `register_integrand: 'E' is a built-in integrand's name` | The name is taken by a built-in integrand. | Choose another name. |
+| `register_integrand: integrand_class must be a subclass of PathIntegrand` | An instance, or a class that does not subclass `PathIntegrand`, was passed. | Pass the class itself, `register_integrand("name", MyClass)`. |
+| `Unknown integrand 'name'` | The name was never registered, or was registered after the stage was built. | Call `register_integrand` before `optimize_path`. |
+| `Integrand 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
+| `Integrand 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
+| `KeyError: 'x'` inside `evaluate` | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
+| `Integrand 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
+
+### Checking your integrand
+
+1. Evaluate the path at a few points and compare your integrand with the
+   value computed by hand. The path needs a potential, which
+   `optimize_path` normally attaches; before it, attach one yourself with
+   {func}`~popcornn.potentials.get_potential`:
+
+   ```python
+   import torch
+
+   from my_integrands import BondLength
+   from popcornn import Popcornn
+   from popcornn.potentials import get_potential
+
+   mep = Popcornn(images="lj13.xyz", path_params={"name": "mlp"}, device="cpu")
+   mep.path.set_potential(
+       get_potential(
+           "lennard_jones", images=mep.images, device=mep.device, dtype=mep.dtype
+       )
+   )
+
+   t = torch.linspace(0, 1, 5, dtype=mep.dtype).reshape(-1, 1)  # [N, 1]
+   out = mep.path(t, return_energies=True, return_forces=True)
+   value = BondLength(0, 3, 1.8).evaluate({"positions": out.positions})  # [N, 1]
+
+   x = out.positions.detach().reshape(len(t), -1, 3)  # [N, n_atoms, 3]
+   by_hand = ((x[:, 0] - x[:, 3]).norm(dim=-1, keepdim=True) - 1.8) ** 2
+   print(value.shape, torch.allclose(value.detach(), by_hand))  # torch.Size([5, 1]) True
+   ```
+
+   `out` also holds `energies`, `forces` and, with
+   `return_velocities=True`, `velocities`, for an integrand that reads
+   them. This is also how to check a term of the path integral, whose value
+   is not logged on its own.
+2. Run a few iterations with {confval}`initialization_params.log_path` set
+   (see {ref}`logging-per-iteration-state`) and watch `ts_loss` or
+   `tsr_loss` in the metrics file (`tsr_loss` needs `track_loss: true`): it
+   should change from iteration to iteration and, with a positive weight,
+   tend to decrease.
+
+(custom-schedulers)=
+## Custom schedulers
+
+Write a subclass of `torch.optim.lr_scheduler.LRScheduler` and register it
+under a name. Its constructor takes the optimizer as `optimizer`, then its
+own arguments, which are the other keys of the scheduler dict. Its
+`get_lr()` returns one value per parameter group (popcornn's stand-in
+optimizer has one); `self.last_epoch` is the step, starting from 0, and
+`self.base_lrs` holds the configured values.
+
+```python
+from torch.optim.lr_scheduler import LRScheduler
+from popcornn.tools import register_scheduler
+
+
+class ExponentialRamp(LRScheduler):
+    """From the configured value toward target, closing a fraction rate per step."""
+
+    def __init__(self, optimizer, target, rate):
+        self.target, self.rate = target, rate
+        super().__init__(optimizer)
+
+    def get_lr(self):
+        remaining = (1 - self.rate) ** self.last_epoch
+        return [
+            self.target + (base - self.target) * remaining for base in self.base_lrs
+        ]
+
+
+register_scheduler("exponential_ramp", ExponentialRamp)
+```
+
+Then use it by name, from Python or YAML, anywhere a scheduler goes.
+Popcornn cannot tell when a registered scheduler stops changing (its
+finish step; see {ref}`convergence-waits-for-the-schedules`). So a stage
+that schedules a loss weight or an integration-envelope parameter with it
+and sets `threshold` must also set
+{confval}`optimizer_params.start_threshold_after`; without it, building the
+stage raises `ValueError` ("The schedules of ['path_scale_vre'] have no
+step after which they stop changing ..."). Here `vre` ramps from 0 toward
+0.1 and is within 1% of it after 100 steps ($0.95^{100} \approx 0.006$),
+so the check starts there:
+
+```yaml
+integrator_params:
+  path_integrand_names: [pvre, vre]
+  path_integrand_scales: [1.0, 0.0]
+  path_integrand_schedulers:
+    vre: {name: exponential_ramp, target: 0.1, rate: 0.05}
+optimizer_params:
+  optimizer: {name: adam, lr: 0.01}
+  threshold: 0.1
+  start_threshold_after: 100
+```
+
+A registered learning-rate scheduler
+({confval}`optimizer_params.lr_scheduler`) needs no
+`start_threshold_after`, since the learning rate does not count toward the
+finish step.
+
+(custom-envelopes)=
+## Custom envelopes
+
+An integration envelope's function (see {ref}`integration-envelope`) is a
+Python function `e(s, ...)` of the tensor `s` in $[0, 1]$, with $e(0) = 0$
+and $e(1) = 1$, returning a tensor of the shape of `s`. Its arguments after
+`s` are its parameters: each is set in `integration_envelope` by name, can
+be scheduled, and is logged as `integration_envelope_<parameter>`; one
+without a default is required. Raise `ValueError` to reject a parameter
+value. Register it under a name:
+
+```python
+from popcornn.tools import register_integration_envelope
+
+
+def smoothstep(s, sharpness=1.0):
+    """3 s^2 - 2 s^3, raised to sharpness."""
+    if sharpness <= 0:
+        raise ValueError(f"sharpness must be > 0; it is {sharpness}.")
+    return (3 * s**2 - 2 * s**3) ** sharpness
+
+
+register_integration_envelope("smoothstep", smoothstep)
+```
+
+```yaml
+integrator_params:
+  integration_envelope:
+    name: smoothstep
+    strength: 100.0
+    sharpness: 2.0
+    schedulers:
+      strength: {name: anneal, end_value: 0.0, total_iters: 100}
+```
+
+Whenever the weight is built or evaluated, popcornn checks that the
+envelope returns a tensor of the shape of `s` with $e(0) = 0$ and
+$e(1) = 1$ (to $10^{-10}$), and raises `ValueError` if not; your envelope's
+own `ValueError` for a parameter value, scheduled values included, reaches
+you the same way. A parameter cannot be named `name`, `strength` or
+`schedulers`, and an envelope cannot take `*args` or `**kwargs`. The
+built-in envelopes are the functions `sine_envelope`, `poly_envelope`,
+`gauss_envelope` and `sine_gauss_envelope` in `popcornn.tools.integrand`.
+
+(adding-your-own-potential)=
+## Your own potential
+
+A potential is a subclass of
+{class}`~popcornn.potentials.base_potential.BasePotential` (a PyTorch
+`nn.Module`) with a `forward` method. `forward` receives the positions of
+`N` configurations, shape `[N, D]` (in Å, with `D = 3 * n_atoms` for
+atoms), and returns a
+{class}`~popcornn.potentials.base_potential.PotentialOutput` with
+`energies` of shape `[N, 1]` and `forces` of shape `[N, D]`. The base class
+stores the system's data from the images as attributes you can use:
+`atomic_numbers`, `n_atoms`, `cell`, `pbc`, `tags`, `charge` and `spin`
+(each None for bare-coordinate images), and `device` and `dtype`.
+
+This example is a two-dimensional double well with minima at $(\pm 1, 0)$
+and a saddle point at the origin:
+
+```python
+from popcornn.potentials.base_potential import BasePotential, PotentialOutput
+
+
+class DoubleWell(BasePotential):
+    """E = height * (x**2 - 1)**2 + y**2, unitless."""
+
+    def __init__(self, height=1.0, **kwargs):
+        # kwargs holds images, device and dtype; BasePotential stores them.
+        super().__init__(**kwargs)
+        self.height = height
+
+    def forward(self, positions):
+        x, y = positions[:, 0], positions[:, 1]
+        energies = (self.height * (x**2 - 1) ** 2 + y**2).unsqueeze(-1)  # [N, 1]
+        forces = self.calculate_conservative_forces(energies, positions)  # [N, D]
+        return PotentialOutput(energies=energies, forces=forces)
+```
+
+`calculate_conservative_forces` computes $F = -\partial E/\partial x$ by
+{term}`autograd`, so a potential that only computes an energy gets its
+forces from it. Two rules keep the loss differentiable:
+
+- Compute the energy from the `positions` tensor you are given, with
+  PyTorch operations; popcornn passes positions that require gradients.
+- The force-based losses (such as `pvre`) are differentiated through the
+  forces, so the forces must themselves be differentiable with respect to
+  the positions. `calculate_conservative_forces` keeps that dependence by
+  default (`create_graph=True`). If you wrap an MLIP that computes its own
+  forces, make sure it does the same, as the `uma` and `newtonnet` wrappers
+  do.
+
+A potential whose energy is a sum of terms can also return
+`energies_decomposed` (`[N, K]`) and `forces_decomposed` (`[N, K, D]`),
+which the `geodesic` integrand needs;
+`calculate_conservative_forces_decomposed` computes the latter.
+
+To use the potential by name, put the class in a module of
+`popcornn/potentials/` (here `double_well.py`) and add a branch to
+`get_potential` in `popcornn/potentials/__init__.py`:
+
+```python
+    elif name == "double_well":
+        from .double_well import DoubleWell
+
+        return DoubleWell(**kwargs)
+```
+
+Then `potential_params: {name: double_well, height: 2.0}` selects it. There
+is no registration function for potentials, so this edit of the source is
+needed.
+
+(adding-your-own-path-representation)=
+## Your own path representation
+
+A path representation is a subclass of
+{class}`~popcornn.paths.base_path.BasePath` that implements
+`get_positions(time)`. It receives `time`, a tensor of shape `[N, 1]` with
+values of `t` in $[0, 1]$, and returns configurations of shape `[N, D]`.
+This example adds a trainable parabolic bend to the straight line:
+
+```python
+import torch
+
+from popcornn.paths.base_path import BasePath
+
+
+class BendPath(BasePath):
+    """The straight line plus a trainable parabolic bend, zero at both ends."""
+
+    def __init__(self, **kwargs):
+        # kwargs holds images, device and dtype; BasePath stores the
+        # reactant and product as self.initial_position and self.final_position.
+        super().__init__(**kwargs)
+        # One trainable vector of D numbers, on the path's device and dtype.
+        self.bend = torch.nn.Parameter(torch.zeros_like(self.initial_position))
+
+    def get_positions(self, time):
+        # time: [N, 1] values of t in [0, 1]; returns [N, D].
+        line = self.initial_position + time * (
+            self.final_position - self.initial_position
+        )
+        bend = self.bend.masked_fill(self.fix_positions, 0.0)  # fixed atoms get no bend
+        return line + 4 * time * (1 - time) * bend
+```
+
+A representation must:
+
+- return exactly the reactant at $t = 0$ and the product at $t = 1$, for
+  any parameter values;
+- hold its trainable parameters as `torch.nn.Parameter`s or `torch.nn`
+  layers, created in the path's `dtype` and moved to its `device`;
+- leave the coordinates of fixed atoms on the straight line, using the
+  boolean mask `self.fix_positions` (shape `[D]`), since `BasePath` does not
+  do this for you.
+
+To use it by name, add it to `path_dict`, the dictionary that
+{func}`~popcornn.paths.get_path` looks names up in. Either add an entry to
+`path_dict` in `popcornn/paths/__init__.py`, or add one at run time, before
+building `Popcornn`:
+
+```python
+from popcornn import Popcornn
+from popcornn.paths import path_dict
+
+path_dict["bend"] = BendPath
+
+mep = Popcornn(
+    images=[[-0.558, 1.442], [0.623, 0.028]],
+    path_params={"name": "bend"},
+    device="cpu",
+)
+mep.optimize_path(
+    {
+        "potential_params": {"name": "muller_brown"},
+        # max_batch caps the points per call of the path and potential; on a
+        # CPU, set it, since the automatic batch-size search can exhaust memory.
+        "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
+        "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
+        "num_optimizer_iterations": 5,
+    }
+)
+```
+
+`BasePath` provides the rest: `forward` evaluates the path at any `t` and,
+on request, its {term}`velocity` $\mathrm{d}x/\mathrm{d}t$ (by autograd)
+and the attached potential's energies and forces; positions are wrapped
+into the cell for periodic systems; and `ts_search` locates the transition
+state. After a search it sets `ts_time`, `ts_energy`, `ts_force`,
+`ts_force_mag`, `barrier` and `endpoint_energies` on the path (all None
+when the path has no TS) and `n_peaks`; the progress table, the TS losses
+and `Popcornn.get_ts()` read these fields. See {ref}`how-the-ts-is-found`.

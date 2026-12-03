@@ -13,7 +13,7 @@ step, plus popcornn's ``Anneal`` and any class a user adds with
 ``register_scheduler``. A loss weight or envelope parameter is held as the
 learning rate of a stand-in optimizer whose only parameter is an empty tensor
 (``ScheduledValue``), so that the same classes drive it as drive a learning
-rate. See [Schedulers][schedulers].
+rate. See :ref:`Schedulers <schedulers>`.
 """
 
 from __future__ import annotations
@@ -33,14 +33,16 @@ logger = logging.getLogger(__name__)
 class Anneal(lr_scheduler.LRScheduler):
     r"""Go from the starting value to ``end_value`` over ``total_iters`` steps, then hold it.
 
-    At step $k$ the value is
+    At step :math:`k` the value is
 
-    $$v_k = v_0 + (v_\mathrm{end} - v_0)\, f\!\left(\min(k, K)/K\right),
-    \qquad f(x) = x \ \text{(linear)} \ \text{or} \
-    \tfrac{1}{2}\left(1 - \cos \pi x\right) \ \text{(cosine)},$$
+    .. math::
 
-    with $v_0$ the value it starts from (the configured scale, or the
-    optimizer's learning rate) and $K$ = ``total_iters``. Its name in a
+       v_k = v_0 + (v_\mathrm{end} - v_0)\, f\!\left(\min(k, K)/K\right),
+       \qquad f(x) = x \ \text{(linear)} \ \text{or} \
+       \tfrac{1}{2}\left(1 - \cos \pi x\right) \ \text{(cosine)},
+
+    with :math:`v_0` the value it starts from (the configured scale, or the
+    optimizer's learning rate) and :math:`K` = ``total_iters``. Its name in a
     scheduler dict is ``"anneal"``, for example ``{"name": "anneal",
     "end_value": 0.0, "total_iters": 100}``.
 
@@ -49,7 +51,7 @@ class Anneal(lr_scheduler.LRScheduler):
     ``CosineAnnealingLR`` rises again after ``T_max`` instead of holding.
 
     It sets the value from this formula, not from the value of the
-    previous step, so inside ``SequentialLR`` it starts again from $v_0$ at
+    previous step, so inside ``SequentialLR`` it starts again from :math:`v_0` at
     its milestone, and ``build_scheduler`` keeps it out of
     ``ChainedScheduler``, where it would undo the other schedulers.
     """
@@ -70,7 +72,7 @@ class Anneal(lr_scheduler.LRScheduler):
         total_iters : int
             The number of steps to reach ``end_value``; at least 1.
         shape : {"linear", "cosine"}, default "linear"
-            The interpolation $f$.
+            The interpolation :math:`f`.
 
         Raises
         ------
@@ -132,7 +134,7 @@ def register_scheduler(name: str, scheduler_class: type) -> None:
     own arguments (the other keys of the scheduler dict). Its ``get_lr()``
     returns one value per parameter group, usually from ``self.last_epoch``
     (the step, from 0) and ``self.base_lrs`` (the configured values); see
-    [Custom schedulers][custom-schedulers]. Call it before
+    :ref:`Custom schedulers <custom-schedulers>`. Call it before
     building the ``PathIntegrator`` or ``PathOptimizer`` whose settings use
     the name, since schedulers are built then (with ``Popcornn``, before
     ``optimize_path``). Registering a user name again replaces the
@@ -374,7 +376,7 @@ class ScheduledValue:
     ----------
     finish_step : int or None
         The step from which the value never changes again (see the table of
-        finish steps in [Schedulers][schedulers]): 0 for a constant value,
+        finish steps in :ref:`Schedulers <schedulers>`): 0 for a constant value,
         None when the scheduler has none or popcornn cannot tell.
     scheduler : torch.optim.lr_scheduler.LRScheduler or None
         The scheduler, or None for a constant value.

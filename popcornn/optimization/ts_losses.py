@@ -5,14 +5,14 @@ optimizer step's TS search (``path.ts_search``) finds. The TS is held fixed
 within the step: no gradient flows through the search. Each loss adds its
 gradient to the path's parameters' ``.grad`` and returns its value and the
 norm of that gradient. They are Eqs. B47 and B48 of Hegazy et al., 2026,
-[arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary Note
-B.5, where each is written with a single integrand $\ell_\mathrm{TS}$;
+`arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Supplementary Note
+B.5, where each is written with a single integrand :math:`\ell_\mathrm{TS}`;
 popcornn allows a weighted sum of integrands.
 
 ``PathOptimizer`` builds them from the ``optimizer_params`` keys
 ``ts_time_loss`` and ``ts_region_loss``, decides whether they run on a step,
 and calls ``add_gradient``. See
-[Transition-state losses][transition-state-losses] for how to set them.
+:ref:`Transition-state losses <transition-state-losses>` for how to set them.
 """
 
 from __future__ import annotations
@@ -71,8 +71,8 @@ class _TSLoss:
         names : str or list of str
             The integrands, by their names in ``PATH_INTEGRANDS``: built-in
             names (for example ``"E"`` or ``"F_mag"``, see
-            [Loss functions][loss-functions]) or names added with
-            [`register_integrand`][popcornn.tools.integrand.register_integrand].
+            :ref:`Loss functions <loss-functions>`) or names added with
+            :func:`~popcornn.tools.register_integrand`.
         scales : float or list of float, optional
             The starting weight of each name; default all 1.
         kwargs : dict, optional
@@ -137,36 +137,38 @@ class TSTimeLoss(_TSLoss):
 
     The loss is
 
-    $$L_\mathrm{TS} = \sum_j w_j\, \ell_j\big(x(t_\mathrm{TS})\big),$$
+    .. math::
 
-    where $\ell_j$ are integrands, $w_j$ their weights, and $t_\mathrm{TS}$
+       L_\mathrm{TS} = \sum_j w_j\, \ell_j\big(x(t_\mathrm{TS})\big),
+
+    where :math:`\ell_j` are integrands, :math:`w_j` their weights, and :math:`t_\mathrm{TS}`
     the path parameter ``t`` of the TS that each step's TS search found
-    (Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
+    (Hegazy et al., 2026, `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__,
     Supplementary Note B.5, Eq. B47, with a single integrand). Set it with the
     ``optimizer_params`` key ``ts_time_loss``, a dict of the parameters
     below, for example ``{"names": ["F_mag"]}``; see
-    [Transition-state losses][transition-state-losses].
+    :ref:`Transition-state losses <transition-state-losses>`.
 
     Its integrands can read two variables beyond ``INTEGRAND_VARIABLES``:
     ``reactant_energy`` and ``product_energy``, the energies (eV for atomic
     systems) at ``t = 0`` and ``t = 1`` that the step's TS search compared
     the TS with, each of shape ``[1, 1]``. They are constants (no gradient
     flows through them), so for example ``energies - reactant_energy`` is a
-    loss on the forward barrier (see [The variables][the-variables]).
+    loss on the forward barrier (see :ref:`The variables <the-variables>`).
 
     Parameters
     ----------
     names : str or list of str
         The integrands, by their names in ``PATH_INTEGRANDS``: built-in
         names (for example ``"E"`` or ``"F_mag"``) or names added with
-        [`register_integrand`][popcornn.tools.integrand.register_integrand].
+        :func:`~popcornn.tools.register_integrand`.
     scales : float or list of float, optional
         The starting weight of each name; default all 1.
     kwargs : dict, optional
         Constructor arguments per name, for example
         ``{"pvre_huber": {"delta": 0.5}}``.
     schedulers : dict, optional
-        A scheduler of the weight per name (see [Schedulers][schedulers]);
+        A scheduler of the weight per name (see :ref:`Schedulers <schedulers>`);
         each starts from the name's scale.
 
     Raises
@@ -214,16 +216,18 @@ class TSRegionLoss(_TSLoss):
 
     The loss is
 
-    $$L_\mathrm{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,dt,
-    \qquad t_i < t_\mathrm{TS} < t_f,$$
+    .. math::
 
-    where $[t_i, t_f]$ is a window in the path parameter ``t`` around the TS
+       L_\mathrm{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,dt,
+       \qquad t_i < t_\mathrm{TS} < t_f,
+
+    where :math:`[t_i, t_f]` is a window in the path parameter ``t`` around the TS
     that each step's TS search found (Hegazy et al., 2026,
-    [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary Note
+    `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Supplementary Note
     B.5, Eq. B48, with a single integrand; the paper does not define the
     window, so the four window definitions are popcornn's own). Set it with
     the ``optimizer_params`` key ``ts_region_loss``, a dict of this class's
-    arguments other than ``integrator``; see [TS region loss][ts-region-loss].
+    arguments other than ``integrator``; see :ref:`TS region loss <ts-region-loss>`.
 
     A second integrator (the region integrator) integrates the loss's
     gradient over the window with adaptive quadrature (numerical integration
@@ -257,28 +261,28 @@ class TSRegionLoss(_TSLoss):
         names : str or list of str
             The integrands, by their names in ``PATH_INTEGRANDS``: built-in
             names (for example ``"E"`` or ``"F_mag"``) or names added with
-            [`register_integrand`][popcornn.tools.integrand.register_integrand].
+            :func:`~popcornn.tools.register_integrand`.
         window : dict
             The window, required: ``{"name": <definition>, <parameter>:
             <value>}`` with one of
 
-            - ``{"name": "fixed", "half_width": h}``: $[t_\mathrm{TS} - h,
-              t_\mathrm{TS} + h]$, cut at the path's ends $t = 0$ and
-              $t = 1$; ``h > 0``.
+            - ``{"name": "fixed", "half_width": h}``: :math:`[t_\mathrm{TS} - h,
+              t_\mathrm{TS} + h]`, cut at the path's ends :math:`t = 0` and
+              :math:`t = 1`; ``h > 0``.
             - ``{"name": "samples", "n_samples": k}``: from the k-th
               quadrature point of the step's path integral below
-              $t_\mathrm{TS}$ to the k-th above it, or to the path's end on a
+              :math:`t_\mathrm{TS}` to the k-th above it, or to the path's end on a
               side with fewer than k points; ``k`` an integer >= 1.
             - ``{"name": "energy", "delta_energy": dE}``: the connected
-              stretch around $t_\mathrm{TS}$ where
-              $E \geq E_\mathrm{TS} - \Delta E$ (``dE`` in eV for atomic
+              stretch around :math:`t_\mathrm{TS}` where
+              :math:`E \geq E_\mathrm{TS} - \Delta E` (``dE`` in eV for atomic
               systems, > 0). On each side the bound is where the energy,
               interpolated linearly from the TS through the step's
-              quadrature points, first drops below $E_\mathrm{TS} - \Delta E$,
+              quadrature points, first drops below :math:`E_\mathrm{TS} - \Delta E`,
               or the path's end if no point on that side does.
             - ``{"name": "barrier_fraction", "fraction": a}``: as ``energy``,
-              with $\Delta E = a\,(E_\mathrm{TS} - \max(E_R, E_P))$, a
-              fraction of the smaller of the two barriers; $0 < a \leq 1$.
+              with :math:`\Delta E = a\,(E_\mathrm{TS} - \max(E_R, E_P))`, a
+              fraction of the smaller of the two barriers; :math:`0 < a \leq 1`.
         integrator : PathIntegrator
             The stage's integrator, the one ``PathOptimizer`` holds. The
             region integrator takes every setting from it (device, dtype and
@@ -295,18 +299,18 @@ class TSRegionLoss(_TSLoss):
             Constructor arguments per name, for example
             ``{"pvre_huber": {"delta": 0.5}}``.
         schedulers : dict, optional
-            A scheduler of the weight per name (see [Schedulers][schedulers]);
+            A scheduler of the weight per name (see :ref:`Schedulers <schedulers>`);
             each starts from the name's scale.
         rtol, atol : float, default 1e-2 and 0.0
             The relative and absolute tolerances of the region integral.
             As in the path integral (see ``rtol`` of
-            [`PathIntegrator`][popcornn.tools.integrator.PathIntegrator]),
+            :class:`~popcornn.tools.PathIntegrator`),
             each panel is accepted on its own once the norm of its error
             estimate is below the larger of ``atol`` and ``rtol`` times the
             norm of the current estimate of the whole integral, so the
             error of the whole integral can be several times that. The
             default ``rtol`` is tighter than the path integral's default of
-            1.0; [TS region loss][ts-region-loss] gives the errors measured
+            1.0; :ref:`TS region loss <ts-region-loss>` gives the errors measured
             with each.
 
         Raises
@@ -384,7 +388,7 @@ class TSRegionLoss(_TSLoss):
         the stage's integrator, which has just integrated the path: with
         padaquad, the batch size that integral used, after any reduction for
         lack of memory (see ``settings_from`` of
-        [`PathIntegrator.integrate_path`][popcornn.tools.integrator.PathIntegrator.integrate_path]).
+        :meth:`PathIntegrator.integrate_path <popcornn.tools.PathIntegrator.integrate_path>`).
         It adds its gradient to ``.grad`` out of place, and reports the norm
         of that gradient alone.
 

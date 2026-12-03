@@ -52,8 +52,6 @@ docs = [
     "pydata-sphinx-theme>=0.24",
     "sphinx-design>=0.6",
     "sphinx-copybutton>=0.5",
-    # Writes llms.txt and llms-full.txt, plain-text copies of the site for agents.
-    "sphinx-llms-txt>=0.7",
 ]
 
 [project.urls]

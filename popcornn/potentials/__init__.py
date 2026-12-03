@@ -1,7 +1,7 @@
 """Potentials: the analytic test surfaces, pair potentials and machine-learned interatomic potentials popcornn can optimize a path on.
 
-[`get_potential`][popcornn.potentials.get_potential] builds one by name. The
-[potentials page][built-in-analytic-potentials] lists them with their
+:func:`~popcornn.potentials.get_potential` builds one by name. The
+:ref:`potentials page <built-in-analytic-potentials>` lists them with their
 configuration keys and installation notes.
 """
 
@@ -18,22 +18,23 @@ def get_potential(name, **kwargs):
     Parameters
     ----------
     name : str
-        The potential's name, case-insensitive. Analytic surfaces:
+        Required. The potential's name, case-insensitive. Analytic surfaces:
         ``"muller_brown"``, ``"wolfe_schlegel"``, ``"schwefel"``,
         ``"sphere"`` and ``"constant"``. Pair potentials for atoms:
         ``"lennard_jones"``, ``"morse"``, ``"harmonic"`` and ``"repel"``.
         MLIPs: ``"uma"``, ``"mace"``, ``"newtonnet"``, ``"leftnet"`` (or
-        ``"left"``), ``"orb"``, ``"escaip"`` and ``"ani"``. See
-        [built-in analytic and pair potentials][built-in-analytic-potentials] and
-        [machine-learned interatomic potentials][machine-learned-interatomic-potentials].
+        ``"left"``), ``"orb"``, ``"escaip"`` and ``"ani"``. Any other name
+        raises ``ValueError``. See
+        :ref:`built-in analytic and pair potentials <built-in-analytic-potentials>` and
+        :ref:`machine-learned interatomic potentials <machine-learned-interatomic-potentials>`.
     **kwargs
         Passed to the potential's constructor. Every potential needs
-        ``images`` (an [`Images`][popcornn.tools.images.Images]),
+        ``images`` (an :class:`~popcornn.tools.Images`),
         ``device`` (a ``torch.device``) and ``dtype``; the rest are the
         potential's own arguments, for example ``model_name`` and
         ``task_name`` for UMA, or ``model_path`` for MACE. Inside
-        [`Popcornn`][popcornn.popcornn.Popcornn], these come from a stage's
-        ``potential_params`` (see [potential_params][potential_params]).
+        :class:`~popcornn.Popcornn`, these come from a stage's
+        ``potential_params`` (see :ref:`potential_params <potential_params>`).
 
     Returns
     -------

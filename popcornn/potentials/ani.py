@@ -21,20 +21,20 @@ class AniPotential(BasePotential):
     passed to it, so it applies to molecules. With periodic images the positions it
     receives are wrapped into the cell, so a molecule that straddles a cell
     face is cut in two; use it with ``pbc`` False (see
-    [what the potentials do with the cell][potentials-and-the-cell]).
+    :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
 
     References
     ----------
     J. S. Smith, O. Isayev and A. E. Roitberg, 2017, "ANI-1: an extensible
     neural network potential with DFT accuracy at force field computational
     cost", *Chemical Science* 8, 3192-3203,
-    [doi:10.1039/C6SC05720A](https://doi.org/10.1039/C6SC05720A).
+    `doi:10.1039/C6SC05720A <https://doi.org/10.1039/C6SC05720A>`__.
 
     X. Gao, F. Ramezanghorbani, O. Isayev, J. S. Smith and A. E. Roitberg,
     2020, "TorchANI: A free and open source PyTorch-based deep learning
     implementation of the ANI neural network potentials", *Journal of
     Chemical Information and Modeling* 60, 3408-3415,
-    [doi:10.1021/acs.jcim.0c00451](https://doi.org/10.1021/acs.jcim.0c00451).
+    `doi:10.1021/acs.jcim.0c00451 <https://doi.org/10.1021/acs.jcim.0c00451>`__.
     """
 
     def __init__(self, model_path, **kwargs):
@@ -49,7 +49,7 @@ class AniPotential(BasePotential):
             model must accept ``(atomic_numbers, positions)``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            [`BasePotential`][popcornn.potentials.base_potential.BasePotential].
+            :class:`~popcornn.potentials.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.model = self._load_model(model_path)
