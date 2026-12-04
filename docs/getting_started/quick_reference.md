@@ -50,6 +50,16 @@ it is expected ({ref}`normal-run-warnings`).
 
 ## Minimal run
 
+From ASE structures with your calculator attached ({func}`~popcornn.find_ts`, which runs the two stages of {func}`~popcornn.default_stages`, the recipe of `gg3.yaml`):
+
+```python
+from popcornn import find_ts
+
+# reactant and product: relaxed on calc, aligned; reactant.calc = calc.
+# ts.calc is calc (ts is None if there is no TS); path: 101 Atoms with energies.
+ts, path = find_ts(reactant, product)
+```
+
 Python ({class}`~popcornn.Popcornn`, then
 {meth}`~popcornn.Popcornn.optimize_path` with one dict per stage):
 

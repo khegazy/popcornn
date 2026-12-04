@@ -87,6 +87,20 @@ python run.py --config configs/muller_brown.yaml
 [Getting started](https://khegazy.github.io/popcornn/getting_started/index.html)
 goes from here to a run on your own reaction.
 
+## From your ASE calculator
+
+With the reactant and the product as `ase.Atoms`, relaxed on your ASE calculator and with it attached, one call runs popcornn's two-stage recipe on that calculator and returns the TS with the calculator attached:
+
+```python
+from popcornn import find_ts
+from sella import Sella
+
+ts, path = find_ts(reactant, product)  # reactant.calc is your calculator
+Sella(ts).run(fmax=0.01)  # refine the TS on the same calculator
+```
+
+`path` holds 101 structures along the path, each with its own energy and forces. See [Your own reaction](https://khegazy.github.io/popcornn/getting_started/your_reaction.html).
+
 ## Documentation
 
 - [Getting started](https://khegazy.github.io/popcornn/getting_started/index.html):

@@ -39,6 +39,14 @@ run.optimize_path(
 ts = run.get_ts()  # the transition state, as an ase.Atoms
 ```
 
+From `ase.Atoms` with your own ASE calculator attached, one call runs the same two stages on it, and the TS comes back with the calculator attached:
+
+```python
+from popcornn import find_ts
+
+ts, path = find_ts(reactant, product)  # reactant.calc is your calculator
+```
+
 ::::{grid} 1 2 2 3
 :gutter: 3
 

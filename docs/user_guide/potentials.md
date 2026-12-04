@@ -26,27 +26,35 @@ optimization_params:
 In Python, {func}`~popcornn.potentials.get_potential` builds a potential by
 the same name. An unknown name raises `ValueError`.
 
-In Python, a stage can instead take the ASE calculator you already use, with {confval}`potential_params.calculator` in place of `name`; see {ref}`your-own-ase-calculator`. This is the simplest way to run popcornn on an MLIP.
+In Python, a stage can instead take the ASE calculator you already use, with {confval}`potential_params.calculator` in place of `name`, and {func}`~popcornn.find_ts` reads it from your structures; see {ref}`your-own-ase-calculator`. This is the simplest way to run popcornn on an MLIP.
 
 (your-own-ase-calculator)=
 ## Your own ASE calculator
 
-Pass the calculator object itself as the stage's potential. The same object then relaxes the endpoints, finds the path and refines the TS, so all three steps use the same model, task, precision and device, and popcornn loads nothing a second time:
+Use the calculator object itself. The same object then relaxes the endpoints, finds the path and refines the TS, so all three steps use the same model, task, precision and device, and popcornn loads nothing a second time. {func}`~popcornn.find_ts` reads it from the structures and runs the two stages of {func}`~popcornn.default_stages` on it ({ref}`the-same-run-in-python` lists what else it does):
 
 ```python
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
+from popcornn import find_ts
 from sella import Sella
 
 calc = FAIRChemCalculator(
     pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda"), task_name="omol"
 )
-# ... relax the reactant and the product with calc, then:
+# ... relax the reactant and the product with calc attached, then:
+# ts.calc is calc, with its energy and forces at the TS.
+ts, path = find_ts(reactant, product)
+Sella(ts).run(fmax=0.01)
+```
+
+With `Popcornn`, give it as the stage's potential:
+
+```python
 mep.optimize_path(
     {"potential_params": {"name": "repel"}, ...},  # geodesic interpolation
     {"potential_params": {"calculator": calc}, ...},  # the TS-finding stage
 )
-ts = mep.get_ts()  # ts.calc is calc, with its energy and forces at the TS
-Sella(ts).run(fmax=0.01)
+ts = mep.get_ts()  # ts.calc is calc
 ```
 
 A calculator is a Python object, so it cannot be given in a YAML file; there, use the potential's `name` and keys as before. The two ways can be mixed: a stage by name, such as `repel`, followed by a stage on a calculator.
