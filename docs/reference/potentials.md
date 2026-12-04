@@ -65,17 +65,6 @@ placeholder that `get_potential` does not offer.
    ~popcornn.potentials.chgnet.CHGNetPotential
 ```
 
-## Your own ASE calculator
-
-The potential that {func}`~popcornn.potentials.get_potential` builds for an ASE calculator popcornn has no native wrapper for (see {ref}`your-own-ase-calculator`).
-
-```{eval-rst}
-.. autosummary::
-   :toctree: generated
-
-   ~popcornn.potentials.calculator.CalculatorPotential
-```
-
 ## Base class
 
 Subclass {class}`~popcornn.potentials.base_potential.BasePotential` to add a

@@ -50,7 +50,7 @@ it is expected ({ref}`normal-run-warnings`).
 
 ## Minimal run
 
-From ASE structures with your calculator attached ({func}`~popcornn.find_ts`, which runs the two stages of {func}`~popcornn.default_stages`, the recipe of `gg3.yaml`):
+From ASE structures with your UMA, MACE or NewtonNet calculator attached ({func}`~popcornn.find_ts`, which runs the two stages of {func}`~popcornn.default_stages`, the recipe of `gg3.yaml`):
 
 ```python
 from popcornn import find_ts

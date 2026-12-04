@@ -87,7 +87,7 @@ second derivatives of the energy at every evaluation point of every
 iteration (Hegazy et al., 2026, Sec. 2.1, the paragraph after Eq. 5). NEB
 and the string method need only the forces. For a PyTorch model popcornn differentiates the forces again by {term}`autograd`, and an
 iteration costs more time and memory than a force evaluation at the same
-points (see {ref}`what-one-call-costs`). For any other ASE calculator it takes the derivative along the needed direction by a finite difference of two more force evaluations (see {ref}`your-own-ase-calculator`).
+points (see {ref}`what-one-call-costs`). This is why popcornn takes as your own ASE calculator only those of PyTorch models it can run itself (see {ref}`your-own-ase-calculator`).
 
 ## Which loss
 

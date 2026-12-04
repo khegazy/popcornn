@@ -40,7 +40,12 @@ from ase.optimize import BFGS
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 # The same model, task, charge and spin as the popcornn stage that finds the TS.
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")  # or "cpu"
+# device="cpu" without a GPU. inference_settings="batch" turns off GPU
+# defaults that popcornn cannot differentiate or that lower the precision
+# (fairchem-core 2.26 or later; leave it out before 2.26).
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p1", device="cuda", inference_settings="batch"
+)
 reactant, product = read("reactant.xyz"), read("product.xyz")
 for atoms in (reactant, product):
     atoms.info.update(charge=0, spin=1)
@@ -198,7 +203,7 @@ write("popcornn_ts.xyz", ts)  # ts.calc is the calculator of step 1
 
 What `find_ts` does for you:
 
-- **The calculator** is read from `reactant.calc`, or from `product.calc` if the reactant has none; `calculator=calc` gives it explicitly. A `SinglePointCalculator`, which `ase.io.read` attaches to structures read with their energies, holds stored results only and is never used. The calculator runs as described in {ref}`your-own-ase-calculator`: those of UMA, MACE and NewtonNet as fast as the potential by `name`, any other more slowly.
+- **The calculator** is read from `reactant.calc`, or from `product.calc` if the reactant has none; `calculator=calc` gives it explicitly. A `SinglePointCalculator`, which `ase.io.read` attaches to structures read with their energies, holds stored results only and is never used. It must be the calculator of UMA, MACE or NewtonNet, whose PyTorch model popcornn runs and differentiates itself, as fast as the potential by `name`; any other raises `TypeError` before anything runs ({ref}`your-own-ase-calculator`).
 - **The endpoints** are evaluated once before the run, after the settings are checked, so that a calculator that fails, fails at once; a warning is logged when the largest force on an atom of either is above 0.05 eV/Å, a sign that it was not relaxed on this calculator. popcornn works on copies, so the positions, `info` and calculators of `reactant` and `product` are not changed. The calculator itself is used, though, and an ASE calculator keeps the results of its last call only: afterwards they are the TS's, and `ase.io.write` of an endpoint would write them (`reactant.get_potential_energy()` computes the reactant's again). Of intermediate images, only the positions are used.
 - **The stages** are those of the YAML above, from {func}`~popcornn.default_stages`, with the CPU settings above added when the run is on a CPU. Its other keywords are those of `Popcornn`, such as `device`, `dtype`, `seed` and `log_file`, plus `intermediates`, `num_optimizer_iterations` and `max_batch`.
 - **The result.** The TS is a copy of the reactant (its `info`, arrays and constraints) at the TS, with the calculator attached and its energy and forces computed there, and no velocities. Each structure of the path carries its own energy and forces, computed by the calculator. If the TS stage ends without reaching its threshold, a warning is logged and the TS is returned anyway; `ts.get_forces()` tells how far it is from a saddle point. If the final path has no TS, a warning is logged and the TS is None, with the path returned for a look at its energy profile. The warnings go where popcornn's progress log goes, `log_file` included.

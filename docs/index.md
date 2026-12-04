@@ -39,7 +39,7 @@ run.optimize_path(
 ts = run.get_ts()  # the transition state, as an ase.Atoms
 ```
 
-From `ase.Atoms` with your own ASE calculator attached, one call runs the same two stages on it, and the TS comes back with the calculator attached:
+From `ase.Atoms` with your own ASE calculator of UMA, MACE or NewtonNet attached, one call runs the same two stages on it, and the TS comes back with the calculator attached:
 
 ```python
 from popcornn import find_ts
@@ -110,7 +110,7 @@ errors. Also the starting point for AI agents.
   determined. Refine the reported transition state with a saddle-point
   optimizer, and run an intrinsic reaction coordinate calculation from it if
   you need the minimum-energy path ({ref}`what-the-barrier-is`).
-- **Each iteration differentiates the forces along the path** ({doc}`user_guide/how_it_works`). popcornn does this exactly, and fast, for PyTorch models: the analytic potentials, UMA, MACE and NewtonNet, given by name or as your own ASE calculator. Any other ASE calculator also works, with the derivatives taken by finite differences of its forces, at about three calculator calls per point of the path; that suits fast models, not a quantum-chemistry code ({ref}`your-own-ase-calculator`).
+- **Each iteration differentiates the forces along the path** ({doc}`user_guide/how_it_works`). popcornn does this exactly, and fast, for PyTorch models: the analytic potentials, UMA, MACE and NewtonNet, given by name or as your own ASE calculator. Other ASE calculators are not supported: popcornn would have to take those derivatives by finite differences of the forces, whose error depends on the step and the precision, at about three calculator calls per point ({ref}`your-own-ase-calculator`).
 
 ## Find it fast
 
