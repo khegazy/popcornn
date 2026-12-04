@@ -55,7 +55,9 @@ From ASE structures with your UMA, MACE or NewtonNet calculator attached ({func}
 ```python
 from popcornn import find_ts
 
-# reactant and product: relaxed on calc, aligned; reactant.calc = calc.
+# reactant, product: ase.Atoms relaxed on calc, and aligned.
+reactant.calc = calc
+product.calc = calc
 # ts.calc is calc (ts is None if there is no TS); path: 101 Atoms with energies.
 ts, path = find_ts(reactant, product)
 ```

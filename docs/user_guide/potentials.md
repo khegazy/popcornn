@@ -31,12 +31,11 @@ In Python, a stage can instead take the ASE calculator you already use, with {co
 (your-own-ase-calculator)=
 ## Your own ASE calculator
 
-Use the calculator object itself. The same object then relaxes the endpoints, finds the path and refines the TS, so all three steps use the same model, task, precision and device, and popcornn loads nothing a second time. {func}`~popcornn.find_ts` reads it from the structures and runs the two stages of {func}`~popcornn.default_stages` on it ({ref}`the-same-run-in-python` lists what else it does):
+Use the calculator object itself. The same object then relaxes the endpoints, finds the path and refines the TS ({ref}`refine-the-ts`), so all three steps use the same model, task, precision and device, and popcornn loads nothing a second time. {func}`~popcornn.find_ts` reads it from the structures and runs the two stages of {func}`~popcornn.default_stages` on it ({ref}`the-same-run-in-python` lists what else it does):
 
 ```python
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from popcornn import find_ts
-from sella import Sella
 
 # inference_settings="batch" (fairchem-core 2.26 or later; leave it out before
 # 2.26): on a GPU, the default settings may run kernels popcornn cannot
@@ -45,10 +44,12 @@ predictor = pretrained_mlip.get_predict_unit(
     "uma-s-1p1", device="cuda", inference_settings="batch"
 )
 calc = FAIRChemCalculator(predictor, task_name="omol")
-# ... relax the reactant and the product with calc attached, then:
+
+# reactant, product: ase.Atoms relaxed on calc, and aligned.
+reactant.calc = calc
+product.calc = calc
 # ts.calc is calc, with its energy and forces at the TS.
 ts, path = find_ts(reactant, product)
-Sella(ts).run(fmax=0.01)
 ```
 
 With `Popcornn`, give it as the stage's potential:

@@ -269,12 +269,15 @@ def find_ts(
 
     Examples
     --------
+    With ``reactant`` and ``product`` relaxed on your calculator ``calc``,
+    and aligned:
+
     >>> from popcornn import find_ts
     >>> reactant.calc = calc  # doctest: +SKIP
+    >>> product.calc = calc  # doctest: +SKIP
     >>> ts, path = find_ts(reactant, product)  # doctest: +SKIP
     >>> ts.calc is calc  # doctest: +SKIP
     True
-    >>> Sella(ts).run(fmax=0.01)  # doctest: +SKIP
     """
     for key in ("images", "track_ts"):
         if key in popcornn_kwargs:

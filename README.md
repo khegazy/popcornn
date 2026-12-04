@@ -89,17 +89,33 @@ goes from here to a run on your own reaction.
 
 ## From your ASE calculator
 
-With the reactant and the product as `ase.Atoms`, relaxed on your ASE calculator of UMA, MACE or NewtonNet and with it attached, one call runs popcornn's two-stage recipe on that calculator and returns the TS with the calculator attached:
+If you already use an ASE calculator for UMA, MACE or NewtonNet, give popcornn the reactant and the product as `ase.Atoms` with that calculator attached. One call runs popcornn's two-stage recipe on the calculator and returns the TS with the same calculator attached:
 
 ```python
+from ase.build import minimize_rotation_and_translation
+from ase.io import read
+from ase.optimize import BFGS
+from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from popcornn import find_ts
-from sella import Sella
 
-ts, path = find_ts(reactant, product)  # reactant.calc is your calculator
-Sella(ts).run(fmax=0.01)  # refine the TS on the same calculator
+# Your ASE calculator: UMA here. MACE's MACECalculator and NewtonNet's
+# MLAseCalculator work the same way.
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p1", device="cuda", inference_settings="batch"
+)
+calc = FAIRChemCalculator(predictor, task_name="omol")
+
+reactant, product = read("reactant.xyz"), read("product.xyz")
+for atoms in (reactant, product):
+    atoms.info.update(charge=0, spin=1)  # UMA's omol task reads charge and spin
+    atoms.calc = calc  # attach the calculator
+    BFGS(atoms).run(fmax=0.01)  # relax on it: popcornn keeps the endpoints as given
+minimize_rotation_and_translation(reactant, product)  # align the product
+
+ts, path = find_ts(reactant, product)  # reads the calculator from reactant.calc
 ```
 
-`path` holds 101 structures along the path, each with its own energy and forces. See [Your own reaction](https://khegazy.github.io/popcornn/getting_started/your_reaction.html).
+`ts` is the transition state as an `ase.Atoms`, with `calc` attached and its energy and forces computed there. `path` holds 101 structures from the reactant to the product, each with its own energy and forces, so `ase.io.write("path.xyz", path)` saves the energy profile. Without a GPU, use `device="cpu"`; `inference_settings="batch"` needs fairchem-core 2.26 or later. [Your own reaction](https://khegazy.github.io/popcornn/getting_started/your_reaction.html) explains each step, and how to refine the TS into a saddle point.
 
 ## Documentation
 

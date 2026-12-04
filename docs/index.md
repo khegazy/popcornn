@@ -44,7 +44,10 @@ From `ase.Atoms` with your own ASE calculator of UMA, MACE or NewtonNet attached
 ```python
 from popcornn import find_ts
 
-ts, path = find_ts(reactant, product)  # reactant.calc is your calculator
+# reactant, product: ase.Atoms relaxed on your calculator calc, and aligned.
+reactant.calc = calc
+product.calc = calc
+ts, path = find_ts(reactant, product)  # ts.calc is calc
 ```
 
 ::::{grid} 1 2 2 3
