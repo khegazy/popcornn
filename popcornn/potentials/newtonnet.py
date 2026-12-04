@@ -72,7 +72,8 @@ class NewtonNetPotential(BasePotential):
             # A zero cell: no periodic images.
             self._model_cell = torch.zeros((3, 3), device=self.device, dtype=self.dtype)
         else:
-            # Stored outside nn.Module's registry (see CalculatorPotential): the
+            # Stored outside nn.Module's registry, so that the calculator's weights
+            # never join the path's parameters or its state_dict: the
             # calculator's models are not popcornn's and keep their weights
             # trainable.
             object.__setattr__(self, "calculator", calculator)

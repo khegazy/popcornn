@@ -20,6 +20,7 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
 from popcornn.popcornn import Popcornn
+from popcornn.potentials import _native_name
 
 if TYPE_CHECKING:
     from ase.calculators.calculator import BaseCalculator
@@ -168,11 +169,13 @@ def find_ts(
     then the TS stage on your calculator) through
     :class:`~popcornn.Popcornn`, and returns the TS with your calculator
     attached, ready for a saddle-point optimizer such as Sella, and the path.
-    Your calculator runs as described in :ref:`your-own-ase-calculator`:
-    natively for UMA, MACE and NewtonNet, generically for any other.
+    The calculator must be one of UMA, MACE or NewtonNet, whose PyTorch
+    model popcornn runs and differentiates exactly (see
+    :ref:`your-own-ase-calculator`); any other raises ``TypeError`` before
+    anything runs.
 
-    The settings are checked first, then the calculator is called once on
-    each endpoint, so that a calculator that cannot compute fails at once
+    The calculator and the settings are checked first, then the calculator
+    is called once on each endpoint, so that a calculator that cannot compute fails at once
     rather than after the interpolation stage. A warning is logged when the
     largest force on an atom of an endpoint is above 0.05 eV/Å: popcornn
     keeps the endpoints as given and assumes they are minima of the
@@ -201,7 +204,9 @@ def find_ts(
         ``info``, constraints, tags and calculators need not match the
         reactant's; their atoms must.
     calculator : ase calculator, optional
-        The calculator to run on. If None, the reactant's ``calc`` is used,
+        The calculator to run on: fairchem's ``FAIRChemCalculator`` (UMA),
+        MACE's ``MACECalculator`` or NewtonNet's ``MLAseCalculator``. If
+        None, the reactant's ``calc`` is used,
         or the product's if the reactant has none. A
         ``SinglePointCalculator``, which ``ase.io.read`` attaches to
         structures read with their energies, holds stored results only and
@@ -237,9 +242,9 @@ def find_ts(
     ------
     TypeError
         If an image is not an ``ase.Atoms`` (or ``intermediates`` is one
-        ``Atoms`` or a file name rather than a sequence of them), or
-        ``popcornn_kwargs`` holds ``images``, ``track_ts`` or a key
-        ``Popcornn`` does not take.
+        ``Atoms`` or a file name rather than a sequence of them), if the
+        calculator is not one of the three above, or if ``popcornn_kwargs``
+        holds ``images``, ``track_ts`` or a key ``Popcornn`` does not take.
     ValueError
         If ``calculator`` is None and the endpoints carry no calculator,
         only a ``SinglePointCalculator``, or calculators of different
@@ -292,6 +297,7 @@ def find_ts(
                 f"{index} (0 is the reactant) is a {type(image).__name__}."
             )
     calculator = _choose_calculator(reactant, product, calculator)
+    _native_name(calculator)  # raises TypeError for a calculator popcornn cannot run
 
     # Copies: Atoms.copy leaves out the calculator, and process_images unwraps
     # periodic images in place, so the user's structures stay as they are. An

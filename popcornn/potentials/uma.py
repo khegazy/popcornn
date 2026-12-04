@@ -9,8 +9,7 @@ from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from fairchem.core.datasets import data_list_collater
 from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
 
-from .base_potential import BasePotential, PotentialOutput
-from .calculator import _calculator_template
+from .base_potential import BasePotential, PotentialOutput, _calculator_template
 
 
 class UMAPotential(BasePotential):
@@ -64,7 +63,8 @@ class UMAPotential(BasePotential):
                     "task_name, not both; the calculator's own model and task are used."
                 )
             fairchem_calculator = calculator
-            # Stored outside nn.Module's registry (see CalculatorPotential).
+            # Stored outside nn.Module's registry, so that the calculator's weights
+            # never join the path's parameters or its state_dict.
             object.__setattr__(self, "calculator", calculator)
             template = _calculator_template(images, from_first_image=True)
         object.__setattr__(self, "_fairchem_calculator", fairchem_calculator)

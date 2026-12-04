@@ -11,7 +11,28 @@ import contextlib
 from dataclasses import dataclass
 
 import torch
+from ase import Atoms
 from torch import nn
+
+
+def _calculator_template(images, from_first_image=True):
+    """Return the structure an ASE calculator is handed, with the positions still to be set.
+
+    With ``from_first_image``, it is a copy of the first image as given (``images.template``), with its ``info`` and per-atom arrays, so that the calculator sees what it would see on your own structures. Otherwise, or for images built without a template, it has the images' atomic numbers, cell, periodic boundary conditions, tags, and charge and spin in ``info`` (0 when the images have none). It never has constraints, so that the forces are the raw ones.
+    """
+    if from_first_image and images.template is not None:
+        template = images.template.copy()
+        template.set_constraint()
+    else:
+        template = Atoms(
+            numbers=images.atomic_numbers.detach().cpu().numpy(),
+            cell=images.cell.detach().cpu().numpy(),
+            pbc=images.pbc.detach().cpu().numpy(),
+            tags=images.tags.detach().cpu().numpy(),
+            info={"charge": images.charge.item(), "spin": images.spin.item()},
+        )
+    template.calc = None
+    return template
 
 
 @contextlib.contextmanager
@@ -124,7 +145,7 @@ class BasePotential(nn.Module):
     def _native_problem(self):
         """Return why the potential cannot run its ASE calculator's model itself, or None if it can.
 
-        :func:`~popcornn.potentials.get_potential` asks a potential built from a calculator before using it, and runs the calculator by finite differences instead when there is a problem. The base class has none.
+        :func:`~popcornn.potentials.get_potential` asks a potential built from a calculator before using it, and raises ``ValueError`` with the problem when there is one. The base class has none.
         """
 
     @staticmethod

@@ -7,8 +7,12 @@ from torch.nn.functional import one_hot
 from torch_geometric.data import Data
 from torch_geometric.nn import radius_graph
 
-from .base_potential import BasePotential, PotentialOutput, _frozen_weights
-from .calculator import _calculator_template
+from .base_potential import (
+    BasePotential,
+    PotentialOutput,
+    _calculator_template,
+    _frozen_weights,
+)
 
 
 class MacePotential(BasePotential):
@@ -74,7 +78,8 @@ class MacePotential(BasePotential):
                 "'calculator', not both or neither."
             )
         if calculator is not None:
-            # Stored outside nn.Module's registry (see CalculatorPotential).
+            # Stored outside nn.Module's registry, so that the calculator's weights
+            # never join the path's parameters or its state_dict.
             object.__setattr__(self, "calculator", calculator)
             self._template = _calculator_template(kwargs["images"])
             return

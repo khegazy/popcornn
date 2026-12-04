@@ -28,7 +28,7 @@ from ase import Atoms
 
 from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.paths import get_path
-from popcornn.potentials import get_potential
+from popcornn.potentials import _native_name, get_potential
 from popcornn.tools import PathIntegrator, output_to_atoms, process_images
 
 if TYPE_CHECKING:
@@ -212,6 +212,44 @@ class _StageLogger:
         if self._metrics_fh is not None:
             self._metrics_fh.close()
             self._metrics_fh = None
+
+
+def _check_potential_params(potential_params, stage_idx):
+    """Check a stage's ``potential_params`` before its potential is built.
+
+    It must be a dict with either a ``name`` or a ``calculator`` (a key set to
+    None counts as absent), and a calculator must be one popcornn can run
+    natively.
+
+    Raises
+    ------
+    ValueError
+        If ``potential_params`` is not such a dict.
+    TypeError
+        If the calculator is not one popcornn can run (see
+        :func:`~popcornn.potentials.get_potential`).
+    """
+    if not isinstance(potential_params, Mapping) or (
+        (potential_params.get("name") is None)
+        == (potential_params.get("calculator") is None)
+    ):
+        raise ValueError(
+            f"Stage {stage_idx}: potential_params must be a dict with either "
+            "the potential's 'name', for example {'name': 'muller_brown'}, or "
+            "your ASE calculator, {'calculator': calc}; got "
+            f"{potential_params!r}."
+        )
+    if potential_params.get("calculator") is not None:
+        _check_calculator(potential_params["calculator"], stage_idx)
+
+
+def _check_calculator(calculator, stage_idx):
+    """Raise ``TypeError``, noting the stage, if popcornn cannot run ``calculator``."""
+    try:
+        _native_name(calculator)
+    except TypeError as error:
+        error.add_note(f"In the potential_params of stage {stage_idx}.")
+        raise
 
 
 class Popcornn:
@@ -581,14 +619,30 @@ class Popcornn:
         ------
         TypeError
             If a stage dict has an unknown key, or has a ``track_ts`` that is
-            not a bool.
+            not a bool, or if a stage's ``calculator`` is not one popcornn can
+            run (see :ref:`your-own-ase-calculator`).
         ValueError
             If a stage's settings are rejected (see
             :ref:`optimization_params`), for example a stage without ``optimizer_params.optimizer``, a stage
             whose ``potential_params`` has neither or both of ``name`` and ``calculator``, or, at the stage's
             first iteration, a stage whose ``integrator_params`` has no
-            ``path_integrand_names``.
+            ``path_integrand_names``. A calculator popcornn cannot run raises
+            before the first stage runs.
         """
+        # Every stage's calculator is checked before the first stage runs, so
+        # that one popcornn cannot run fails at once rather than after the
+        # earlier stages. Other mistakes are reported by the stage itself, as
+        # before.
+        for i, params in enumerate(optimization_params):
+            potential_params = (
+                params.get("potential_params") if isinstance(params, Mapping) else None
+            )
+            if (
+                isinstance(potential_params, Mapping)
+                and potential_params.get("name") is None
+                and potential_params.get("calculator") is not None
+            ):
+                _check_calculator(potential_params["calculator"], i)
         self.converged = []
         with self._log_outputs():
             for i, params in enumerate(optimization_params):
@@ -744,7 +798,7 @@ class Popcornn:
         potential_params : dict
             Required. The potential: its ``name`` and that potential's own
             keys, passed to :func:`~popcornn.potentials.get_potential`; see
-            :ref:`potential_params`. In Python, ``{"calculator": calc}`` takes your own ASE calculator instead of a ``name`` (see :ref:`your-own-ase-calculator`). Leaving it out, or giving both or neither of ``name`` and ``calculator``, raises ``ValueError``.
+            :ref:`potential_params`. In Python, ``{"calculator": calc}`` takes your own ASE calculator of UMA, MACE or NewtonNet instead of a ``name`` (see :ref:`your-own-ase-calculator`). Leaving it out, or giving both or neither of ``name`` and ``calculator``, raises ``ValueError``; another calculator raises ``TypeError``.
         integrator_params : dict
             Required in practice. The integrands of the loss and the
             numerical integration, passed to
@@ -802,8 +856,8 @@ class Popcornn:
         ValueError
             If ``potential_params`` is not a dict with either a ``name`` or a ``calculator``.
         TypeError
-            If the stage's ``track_ts`` (or, without one, the constructor's)
-            is not a bool.
+            If the calculator is not one popcornn can run, or if the stage's
+            ``track_ts`` (or, without one, the constructor's) is not a bool.
         """
         # The stage's track_ts wins; without one, the constructor's applies.
         if track_ts is None:
@@ -815,16 +869,7 @@ class Popcornn:
             )
 
         # The stage's potential, attached to the path.
-        if not isinstance(potential_params, Mapping) or (
-            (potential_params.get("name") is None)
-            == (potential_params.get("calculator") is None)
-        ):
-            raise ValueError(
-                f"Stage {stage_idx}: potential_params must be a dict with either "
-                "the potential's 'name', for example {'name': 'muller_brown'}, or "
-                "your ASE calculator, {'calculator': calc}; got "
-                f"{potential_params!r}."
-            )
+        _check_potential_params(potential_params, stage_idx)
         potential = get_potential(
             images=self.images,
             **potential_params,
