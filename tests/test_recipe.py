@@ -1,11 +1,11 @@
 """Tests of ``find_ts`` and ``default_stages`` (popcornn/recipe.py).
 
 ``find_ts`` takes ``ase.Atoms`` with a calculator attached and returns the TS
-with that calculator attached. These tests run it on ASE's Lennard-Jones
-calculator (the generic route, as in ``test_calculator.py``) and on EMT for a
-periodic slab, with two iterations per stage: they check the wiring, the
-choice of calculator, what is returned and what is left unchanged, not the
-quality of the TS.
+with that calculator attached. These tests run it on
+``PopcornnLennardJonesCalculator`` (tests/__init__.py), registered as a native
+calculator for every test of this module, with two iterations per stage: they
+check the wiring, the choice of calculator, what is returned and what is left
+unchanged, not the quality of the TS.
 """
 
 from __future__ import annotations
@@ -15,21 +15,18 @@ import logging
 import numpy as np
 import pytest
 from ase import Atoms
-from ase.build import add_adsorbate, fcc100
-from ase.calculators.calculator import Calculator, all_changes
 from ase.calculators.emt import EMT
 from ase.calculators.lj import LennardJones as AseLennardJones
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.constraints import FixAtoms
 from ase.geometry import find_mic
 from ase.io import read, write
-from ase.optimize import BFGS
 
 import popcornn
 from popcornn import Popcornn, default_stages, find_ts
 from popcornn.recipe import _choose_calculator
 from popcornn.tools import import_run_config, unwrap_atoms
-from tests import IMAGES_DIR
+from tests import IMAGES_DIR, PopcornnLennardJonesCalculator
 
 LJ13 = str(IMAGES_DIR / "LJ13.xyz")
 GG3_CONFIG = IMAGES_DIR.parent.parent / "examples" / "configs" / "gg3.yaml"
@@ -45,9 +42,14 @@ FAST = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _native(native_lennard_jones):
+    """Run every test of this module with the test calculator registered as native."""
+
+
 def _lj_calculator():
-    """ASE's Lennard-Jones calculator with the parameters of popcornn's ``lennard_jones``."""
-    return AseLennardJones(epsilon=1.0, sigma=1.0, rc=1e3)
+    """A calculator of popcornn's ``lennard_jones``, which popcornn runs natively here."""
+    return PopcornnLennardJonesCalculator()
 
 
 def _lj13_endpoints(calc=None):
@@ -57,13 +59,13 @@ def _lj13_endpoints(calc=None):
     return reactant, product
 
 
-class _BrokenCalculator(Calculator):
-    """A calculator that raises whenever it is asked to compute."""
+def _break_calculator(monkeypatch):
+    """Make the test calculator raise whenever it is asked to compute, for one test."""
 
-    implemented_properties = ("energy", "forces")
-
-    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+    def calculate(self, *args, **kwargs):
         raise RuntimeError("the calculator is broken")
+
+    monkeypatch.setattr(PopcornnLennardJonesCalculator, "calculate", calculate)
 
 
 def test_default_stages_are_the_gg3_config():
@@ -233,23 +235,20 @@ def test_find_ts_with_intermediates():
 
 
 def test_find_ts_leaves_periodic_inputs_unchanged():
-    """The user's Atoms keep their positions, calculators and info on a periodic slab.
+    """The user's Atoms keep their positions, calculators and info in a box periodic along x and y.
 
-    The product's bottom-layer atom is moved by a whole cell vector, the same
+    One atom of the product is moved by a whole cell vector, the same
     structure under periodic boundary conditions, which popcornn unwraps; it
     unwraps a copy, not the product. The TS is a copy of the reactant, with
-    its info and constraints. The run is in float32, the default.
+    its info, cell, periodic boundary conditions and fixed atom (atom 12, at
+    the same place in both minima). The run is in float32, the default.
     """
-    slab = fcc100("Al", size=(2, 2, 3))
-    add_adsorbate(slab, "Au", 1.7, "hollow")
-    slab.center(axis=2, vacuum=4.0)
-    slab.set_constraint(FixAtoms(mask=[atom.tag > 1 for atom in slab]))
-    reactant, product = slab.copy(), slab.copy()
-    product[-1].x += slab.cell[0, 0] / 2
+    reactant, product = _lj13_endpoints(_lj_calculator())
     for atoms in (reactant, product):
-        atoms.calc = EMT()
-        BFGS(atoms, logfile=None).run(fmax=0.01)
-    product.positions[0] += product.cell[0]
+        atoms.cell = [20.0, 20.0, 20.0]
+        atoms.pbc = [True, True, False]
+        atoms.set_constraint(FixAtoms(indices=[12]))
+    product.positions[5] += product.cell[0]
     reactant.info["note"] = "mine"
     before = [
         (atoms.positions.copy(), atoms.calc, dict(atoms.info))
@@ -264,8 +263,12 @@ def test_find_ts_leaves_periodic_inputs_unchanged():
         assert atoms.info == info
     assert ts.calc is reactant.calc
     assert ts.info["note"] == "mine"
-    assert isinstance(ts.constraints[0], FixAtoms)
     assert ts.pbc.tolist() == [True, True, False]
+    np.testing.assert_array_equal(ts.cell.array, reactant.cell.array)
+    assert isinstance(ts.constraints[0], FixAtoms)
+    np.testing.assert_array_equal(ts.get_forces()[12], 0.0)
+    for frame in path:
+        np.testing.assert_array_equal(frame.constraints[0].index, [12])
     # popcornn would have unwrapped the product itself; the path still ends at
     # the same structure.
     unwrapped = unwrap_atoms([reactant.copy(), product.copy()])[1]
@@ -289,7 +292,9 @@ def test_choose_calculator():
     assert _choose_calculator(reactant, product, None) is second
     product.calc = EMT()
     reactant.calc = first
-    with pytest.raises(ValueError, match="different classes, LennardJones and EMT"):
+    with pytest.raises(
+        ValueError, match="different classes, PopcornnLennardJonesCalculator and EMT"
+    ):
         _choose_calculator(reactant, product, None)
     assert _choose_calculator(reactant, product, given) is given
     with pytest.raises(ValueError, match="calculator is a SinglePointCalculator"):
@@ -316,13 +321,23 @@ def test_find_ts_needs_a_calculator_that_computes(tmp_path):
         find_ts(reactant, product, **FAST)
 
 
-def test_find_ts_reports_a_failing_calculator():
+@pytest.mark.parametrize("calc", [EMT(), AseLennardJones()], ids=["EMT", "LJ"])
+def test_find_ts_refuses_other_calculators(calc):
+    """A calculator popcornn cannot run natively fails before anything runs."""
+    reactant, product = _lj13_endpoints(calc)
+    with pytest.raises(TypeError, match=r"cannot use .* as a potential"):
+        find_ts(reactant, product, **FAST)
+    assert calc.results == {}  # never called
+
+
+def test_find_ts_reports_a_failing_calculator(monkeypatch):
     """An error of the calculator on an endpoint propagates with a note, before the run.
 
     Settings are checked before the calculator is called: a misspelled
     keyword fails without a calculator call.
     """
-    reactant, product = _lj13_endpoints(_BrokenCalculator())
+    _break_calculator(monkeypatch)
+    reactant, product = _lj13_endpoints(_lj_calculator())
     with pytest.raises(TypeError, match="unexpected keyword argument 'devise'"):
         find_ts(reactant, product, **FAST, devise="cpu")
     with pytest.raises(RuntimeError, match="the calculator is broken") as info:

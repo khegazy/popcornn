@@ -1,228 +1,177 @@
 """Tests of ASE calculators as potentials (``potential_params: {calculator: calc}``).
 
-The generic route, :class:`~popcornn.potentials.calculator.CalculatorPotential`,
-is checked against popcornn's own Lennard-Jones potential, which computes the
-same energies and forces in PyTorch and differentiates them exactly: ASE's
-``LennardJones`` calculator with a cutoff far beyond the cluster
-(``rc=1e3``) differs from it only by a constant energy shift of
-``4 * ((1 / rc)**12 - (1 / rc)**6)`` per pair, about ``-3e-16`` eV in all.
-These tests need no MLIP package, so they run in CI.
+popcornn runs a calculator only natively: it runs the calculator's own
+PyTorch model and differentiates it exactly, for the calculators of UMA, MACE
+and NewtonNet, and raises for any other. The tests that run in CI use
+``PopcornnLennardJonesCalculator`` (tests/__init__.py), which the
+``native_lennard_jones`` fixture registers as a native calculator; the real
+native routes are checked at the end of this file, where their packages and
+weights are available.
 """
 
 from __future__ import annotations
 
-import multiprocessing
-import os
-import sys
-
 import numpy as np
 import pytest
 import torch
-from ase.build import fcc111
-from ase.calculators.calculator import Calculator, all_changes
 from ase.calculators.emt import EMT
-from ase.calculators.lj import LennardJones as AseLennardJones
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.constraints import FixAtoms
 from ase.io import read, write
 
 from popcornn import Popcornn, potentials
 from popcornn.potentials import get_potential
-from popcornn.potentials.calculator import CalculatorPotential
 from popcornn.tools import process_images
-from tests import IMAGES_DIR
+from tests import IMAGES_DIR, NativeLennardJones
 
 LJ13 = str(IMAGES_DIR / "LJ13.xyz")
 CPU = torch.device("cpu")
-
-# Limit on the error of the finite-difference Hessian-vector products, as the
-# relative error of a whole batched gradient. Measured on LJ13 with
-# finite_difference_step=1e-3 (2026-12-03, CPU): 6.1e-6 in float64 and 8.4e-6
-# in float32, the h**2 truncation error of the central difference.
-FINITE_DIFFERENCE_TOL = 1e-4
+PATH = {"name": "mlp", "width": 8, "depth": 2}
 
 
-def _lj_calculator():
-    """ASE's Lennard-Jones calculator with the parameters of popcornn's ``lennard_jones``."""
-    return AseLennardJones(epsilon=1.0, sigma=1.0, rc=1e3)
+def _stage(cheap_integrator_params, potential_params, **integrator_params):
+    """A one-iteration pvre stage on ``potential_params``."""
+    return {
+        "potential_params": potential_params,
+        "integrator_params": {
+            **cheap_integrator_params,
+            "path_integrand_names": "pvre",
+            **integrator_params,
+        },
+        "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
+        "num_optimizer_iterations": 1,
+    }
 
 
-class _TorchLennardJones(Calculator):
-    """An ASE calculator that computes popcornn's Lennard-Jones forces by ``torch.autograd.grad``.
-
-    Most MLIP calculators are built this way. It sets no grad mode of its own,
-    so it fails if popcornn calls it where autograd is off (in an autograd
-    function's forward, or below the dispatcher in a custom operator). It is
-    also an ``nn.Module``'s owner with a weight that requires gradients, to
-    check that the weight never joins the path's parameters.
-    """
-
-    implemented_properties = ("energy", "forces")
-
-    def __init__(self):
-        super().__init__()
-        self.model = torch.nn.Linear(1, 1, dtype=torch.float64)  # unused weights
-
-    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
-        super().calculate(atoms, properties, system_changes)
-        positions = torch.tensor(
-            self.atoms.positions, dtype=torch.float64, requires_grad=True
-        )
-        i, j = torch.triu_indices(len(positions), len(positions), 1)
-        r = torch.linalg.norm(positions[i] - positions[j], dim=-1)
-        energy = (4 * (r**-12 - r**-6)).sum()
-        (grad,) = torch.autograd.grad(energy, positions)
-        self.results = {"energy": energy.item(), "forces": -grad.numpy()}
+# ---------------------------------------------------------------------------
+# Which calculators popcornn takes.
+# ---------------------------------------------------------------------------
 
 
-def _batched_gradient(energies, forces, positions, weights):
-    """Gradient of a force- and energy-dependent per-point loss, one row per point.
-
-    The loss of row ``i``, ``w_i . F_i + 1e-3 E_i**2``, reads the force as the
-    ``pvre`` integrand does and the energy as the ``energy`` integrand does.
-    The gradient is taken with ``is_grads_batched=True``, as popcornn's
-    gradient integral takes it.
-    """
-    loss = (forces * weights).sum(-1) + 1e-3 * energies.squeeze(-1) ** 2
-    eye = torch.eye(len(loss), dtype=loss.dtype, device=loss.device)
-    (grad,) = torch.autograd.grad(
-        loss, positions, grad_outputs=eye, is_grads_batched=True
-    )
-    return grad
-
-
-def test_calculator_potential_matches_torch_lennard_jones(dtype):
-    images = process_images(LJ13, device=CPU, dtype=dtype)
-    reference = get_potential("lennard_jones", images=images, device=CPU, dtype=dtype)
-    potential = get_potential(
-        calculator=_lj_calculator(), images=images, device=CPU, dtype=dtype
-    )
-    assert isinstance(potential, CalculatorPotential)
-
-    x0 = images.positions[0]
-    positions = (x0 + 0.02 * torch.randn(5, x0.numel(), dtype=dtype)).requires_grad_()
-    weights = torch.randn_like(positions)
-    expected, output = reference(positions), potential(positions)
-
-    assert output.energies.shape == (5, 1)
-    assert output.forces.shape == (5, 39)
-    assert output.energies.dtype == output.forces.dtype == dtype
-    scale = expected.forces.abs().max().item()
-    tol = {torch.float64: 1e-10, torch.float32: 2e-5}[dtype]
-    torch.testing.assert_close(
-        output.forces, expected.forces, rtol=0.0, atol=tol * scale
-    )
-    # Only a constant shift of the energy, far below rounding.
-    shift = (output.energies - expected.energies).detach()
-    assert (shift.max() - shift.min()).item() <= tol * expected.energies.abs().max()
-
-    grad = _batched_gradient(output.energies - shift, output.forces, positions, weights)
-    expected_grad = _batched_gradient(
-        expected.energies, expected.forces, positions, weights
-    )
-    relative = (grad - expected_grad).norm() / expected_grad.norm()
-    assert relative.item() < FINITE_DIFFERENCE_TOL
-
-
-def test_torch_autograd_calculator_in_the_backward_pass():
-    """A calculator that differentiates with PyTorch works in both gradient modes.
-
-    popcornn calls the calculator inside its own forward and backward passes,
-    where autograd is off; the calls run on a worker thread of their own.
-    """
-    dtype = torch.float64
-    images = process_images(LJ13, device=CPU, dtype=dtype)
-    reference = get_potential("lennard_jones", images=images, device=CPU, dtype=dtype)
-    potential = get_potential(
-        calculator=_TorchLennardJones(), images=images, device=CPU, dtype=dtype
-    )
-    x0 = images.positions[0]
-    positions = (x0 + 0.02 * torch.randn(4, x0.numel(), dtype=dtype)).requires_grad_()
-    weights = torch.randn_like(positions)
-    expected, output = reference(positions), potential(positions)
-    expected_grad = _batched_gradient(
-        expected.energies, expected.forces, positions, weights
-    )
-    grad = _batched_gradient(output.energies, output.forces, positions, weights)
-    assert ((grad - expected_grad).norm() / expected_grad.norm()).item() < (
-        FINITE_DIFFERENCE_TOL
-    )
-    # The plain backward pass, as integrate_gradient=False and the TS loss take it.
-    output = potential(positions)
-    loss = (output.forces * weights).sum() + 1e-3 * (output.energies**2).sum()
-    (plain,) = torch.autograd.grad(loss, positions)
-    expected_plain = expected_grad.sum(0)  # row i of the loss reads only row i
-    assert ((plain - expected_plain).norm() / expected_plain.norm()).item() < (
-        FINITE_DIFFERENCE_TOL
-    )
-
-
-def test_calculator_potential_passes_cell_pbc_and_tags():
-    """A periodic slab gets the calculator's own energies and forces, configuration by configuration."""
-    slab = fcc111("Cu", size=(2, 2, 3), vacuum=5.0)
-    slab.pbc = True
-    moved = slab.copy()
-    moved.positions[-1] += [0.3, 0.1, 0.2]
-    images = process_images([slab, moved], device=CPU, dtype=torch.float64)
-    calc = EMT()
-    potential = get_potential(
-        calculator=calc, images=images, device=CPU, dtype=torch.float64
-    )
-    output = potential(images.positions.clone().requires_grad_())
-    for i, image in enumerate((slab, moved)):
-        expected = image.copy()
-        expected.calc = EMT()
-        assert output.energies[i, 0].item() == pytest.approx(
-            expected.get_potential_energy(), abs=1e-10
-        )
-        np.testing.assert_allclose(
-            output.forces[i].detach().numpy(),
-            expected.get_forces().reshape(-1),
-            atol=1e-10,
+def test_other_calculators_raise():
+    """A calculator popcornn cannot run natively raises, naming the ones it can."""
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+    with pytest.raises(TypeError, match=r"cannot use EMT as a potential.*FAIRChem"):
+        get_potential(calculator=EMT(), images=images, device=CPU, dtype=torch.float64)
+    atoms = read(LJ13)
+    with pytest.raises(TypeError, match="SinglePointCalculator holds stored results"):
+        get_potential(
+            calculator=SinglePointCalculator(atoms, energy=0.0),
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
         )
 
 
-def test_calculator_is_not_registered_with_the_path():
+def test_a_later_stage_with_another_calculator_fails_before_any_stage_runs(
+    cheap_integrator_params,
+):
+    mep = Popcornn(images=LJ13, path_params=PATH, device="cpu", quiet=True)
+    with pytest.raises(TypeError, match="cannot use EMT") as info:
+        mep.optimize_path(
+            _stage(cheap_integrator_params, {"name": "lennard_jones"}),
+            _stage(cheap_integrator_params, {"calculator": EMT()}),
+        )
+    assert any("stage 1" in note for note in info.value.__notes__)
+    assert mep.converged is None  # no stage ran
+
+
+def test_subclass_that_overrides_calculate_raises(native_lennard_jones):
+    """A subclass of a native calculator class with its own calculate is refused.
+
+    Running the parent's model natively would silently drop the override, for
+    example a restraint that is zero at the reactant, where popcornn's check
+    compares the two. A subclass that changes nothing about the energy is run
+    natively.
+    """
+
+    class Restrained(native_lennard_jones):
+        def calculate(self, *args, **kwargs):
+            super().calculate(*args, **kwargs)
+
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+    with pytest.raises(TypeError, match="overrides calculate"):
+        get_potential(
+            calculator=Restrained(), images=images, device=CPU, dtype=torch.float64
+        )
+    # The same override set on the calculator object itself.
+    calc = native_lennard_jones()
+    calc.get_forces = lambda atoms=None: None
+    with pytest.raises(TypeError, match="overrides get_forces"):
+        get_potential(calculator=calc, images=images, device=CPU, dtype=torch.float64)
+
+    class Renamed(native_lennard_jones):
+        """Changes nothing about the energy."""
+
+    potential = get_potential(
+        calculator=Renamed(), images=images, device=CPU, dtype=torch.float64
+    )
+    assert type(potential) is NativeLennardJones
+
+
+def test_failing_native_route_raises(monkeypatch, native_lennard_jones):
+    """A native potential that raises, disagrees with its calculator, or cannot be differentiated is an error, not a fallback."""
+    images = process_images(LJ13, device=CPU, dtype=torch.float64)
+
+    def build(potential_class):
+        monkeypatch.setattr(
+            potentials, "_potential_class", lambda name: potential_class
+        )
+        return get_potential(
+            calculator=native_lennard_jones(),
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+
+    class Broken(NativeLennardJones):
+        def forward(self, positions):
+            raise RuntimeError("the model changed")
+
+    with pytest.raises(RuntimeError, match="the model changed") as info:
+        build(Broken)
+    assert any("which it runs itself" in note for note in info.value.__notes__)
+
+    class Doubled(NativeLennardJones):
+        def forward(self, positions):
+            output = super().forward(positions)
+            output.energies = 2 * output.energies
+            return output
+
+    with pytest.raises(ValueError, match="differs from the calculator"):
+        build(Doubled)
+
+    class Detached(NativeLennardJones):
+        def forward(self, positions):
+            output = super().forward(positions)
+            output.forces = output.forces.detach()
+            return output
+
+    with pytest.raises(ValueError, match="cannot be differentiated"):
+        build(Detached)
+
+
+def test_calculator_is_not_registered_with_the_path(native_lennard_jones):
     """The calculator stays outside the module tree: no parameters, no state_dict keys.
 
-    ``_TorchLennardJones`` holds an ``nn.Module`` whose weight requires
-    gradients; it must not become a parameter the optimizer updates.
+    The calculator holds an ``nn.Module`` whose weight requires gradients; it
+    must not become a parameter the optimizer updates.
     """
+    calc = native_lennard_jones()
+    calc.model = torch.nn.Linear(1, 1, dtype=torch.float64)
     images = process_images(LJ13, device=CPU, dtype=torch.float64)
     mep = Popcornn(
-        images=LJ13,
-        path_params={"name": "mlp", "width": 8, "depth": 2},
-        device="cpu",
-        dtype="float64",
-        quiet=True,
+        images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
     n_params = sum(p.numel() for p in mep.path.parameters())
     keys = set(mep.path.state_dict())
     potential = get_potential(
-        calculator=_TorchLennardJones(), images=images, device=CPU, dtype=torch.float64
+        calculator=calc, images=images, device=CPU, dtype=torch.float64
     )
+    assert potential.calculator is calc
     mep.path.set_potential(potential)
     assert sum(p.numel() for p in mep.path.parameters()) == n_params
     assert set(mep.path.state_dict()) == keys
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "match"),
-    [
-        ({"finite_difference_step": 0.0}, "finite_difference_step"),
-        ({"finite_difference_step": -1e-3}, "finite_difference_step"),
-    ],
-)
-def test_calculator_potential_rejects_bad_settings(kwargs, match):
-    images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    with pytest.raises(ValueError, match=match):
-        get_potential(
-            calculator=_lj_calculator(),
-            images=images,
-            device=CPU,
-            dtype=torch.float64,
-            **kwargs,
-        )
 
 
 @pytest.mark.parametrize(
@@ -232,11 +181,7 @@ def test_calculator_potential_rejects_bad_settings(kwargs, match):
 )
 def test_stage_needs_name_or_calculator(potential_params):
     mep = Popcornn(
-        images=LJ13,
-        path_params={"name": "mlp", "width": 8, "depth": 2},
-        device="cpu",
-        dtype="float64",
-        quiet=True,
+        images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
     with pytest.raises(ValueError, match="either"):
         mep.optimize_path(
@@ -259,119 +204,69 @@ def test_get_potential_needs_name_or_calculator(kwargs):
         get_potential(images=images, device=CPU, dtype=torch.float64, **kwargs)
 
 
-def test_calculator_rejects_other_keys():
-    """With a calculator, a key other than finite_difference_step is a mistake, not a fallback."""
+@pytest.mark.parametrize("key", ["model_name", "finite_difference_step"])
+def test_calculator_takes_no_other_key(key, native_lennard_jones):
     images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    with pytest.raises(TypeError, match="model_name"):
+    with pytest.raises(TypeError, match=f"no other key.*{key}"):
         get_potential(
-            calculator=_lj_calculator(),
-            model_name="uma-s-1p1",
+            calculator=native_lennard_jones(),
             images=images,
             device=CPU,
             dtype=torch.float64,
+            **{key: 1},
         )
 
 
-def _evaluate_in_child(queue):
-    """Evaluate and differentiate a calculator potential, in a forked child process."""
-    images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    potential = get_potential(
-        calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
-    )
-    positions = images.positions.clone().requires_grad_()
-    output = potential(positions)
-    (grad,) = torch.autograd.grad(output.forces.square().sum(), positions)
-    queue.put(float(grad.norm()))
-
-
-@pytest.mark.skipif(
-    "fork" not in multiprocessing.get_all_start_methods()
-    or (
-        sys.platform == "darwin"
-        and os.environ.get("OBJC_DISABLE_INITIALIZE_FORK_SAFETY") != "YES"
-    ),
-    reason="no fork, or macOS, whose Objective-C runtime aborts a child forked "
-    "after PyTorch started (set OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES to run it)",
-)
-def test_calculator_potential_works_in_a_forked_child():
-    """A child forked after the parent used the calculator worker thread starts a worker of its own.
-
-    The child inherits the worker's executor but not its thread; without
-    resetting it at fork, the child's first calculator call waits forever.
-    """
-    images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    potential = get_potential(
-        calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
-    )
-    potential(images.positions.clone().requires_grad_())  # starts the worker
-    context = multiprocessing.get_context("fork")
-    queue = context.Queue()
-    child = context.Process(target=_evaluate_in_child, args=(queue,))
-    child.start()
-    child.join(timeout=60)
-    if child.is_alive():
-        child.kill()
-        pytest.fail("the forked child hung")
-    assert child.exitcode == 0
-    assert queue.get(timeout=5) > 0
-
-
-def test_calculator_potential_rejects_bare_coordinates():
-    images = process_images([[0.0, 0.0], [1.0, 1.0]], device=CPU, dtype=torch.float64)
-    with pytest.raises(ValueError, match=r"ase\.Atoms"):
-        get_potential(
-            calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
-        )
+# ---------------------------------------------------------------------------
+# Stages on a calculator, and the TS that comes back.
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
-def test_stage_with_calculator_follows_the_torch_potential(
-    integrate_gradient, cheap_integrator_params
+def test_stage_with_calculator_follows_the_potential_by_name(
+    integrate_gradient, cheap_integrator_params, native_lennard_jones
 ):
-    """A stage on ASE's Lennard-Jones calculator optimizes the path as popcornn's own does.
+    """A stage on a native calculator optimizes the path as the same potential by name does.
 
-    Both runs start from the same weights (``seed=0``) and take the same
-    steps up to the error of the finite-difference Hessian-vector products,
-    so their paths agree closely after a few iterations. The TS comes back
-    with the calculator attached and its results computed at the TS.
+    The TS comes back with the calculator attached and its results computed
+    at the TS.
     """
     kwargs = {
         "images": LJ13,
-        "path_params": {"name": "mlp", "width": 8, "depth": 2},
+        "path_params": PATH,
         "num_record_points": 11,
         "device": "cpu",
         "dtype": "float64",
         "quiet": True,
     }
-    stage = {
-        "integrator_params": {
-            **cheap_integrator_params,
-            "path_integrand_names": "pvre",
-            "integrate_gradient": integrate_gradient,
-        },
-        "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
-        "num_optimizer_iterations": 3,
-    }
+    settings = {"integrate_gradient": integrate_gradient}
     reference = Popcornn(**kwargs)
-    reference.optimize_path({**stage, "potential_params": {"name": "lennard_jones"}})
-
-    calc = _lj_calculator()
+    reference.optimize_path(
+        {
+            **_stage(cheap_integrator_params, {"name": "lennard_jones"}, **settings),
+            "num_optimizer_iterations": 3,
+        }
+    )
+    calc = native_lennard_jones()
     mep = Popcornn(**kwargs)
-    mep.optimize_path({**stage, "potential_params": {"calculator": calc}})
+    mep.optimize_path(
+        {
+            **_stage(cheap_integrator_params, {"calculator": calc}, **settings),
+            "num_optimizer_iterations": 3,
+        }
+    )
 
     np.testing.assert_allclose(
         np.array(mep.get_discrete_path(output_ase_atoms=False)),
         np.array(reference.get_discrete_path(output_ase_atoms=False)),
-        atol=1e-6,
+        atol=1e-12,
     )
     ts = mep.get_ts()
     assert ts.calc is calc
-    reference_ts = reference.get_ts()
-    np.testing.assert_allclose(ts.positions, reference_ts.positions, atol=1e-6)
-    # The calculator's results are those of the returned TS, so writing the TS
-    # writes its own energy and forces.
+    np.testing.assert_allclose(ts.positions, reference.get_ts().positions, atol=1e-12)
+    # The calculator's results are those of the returned TS.
     expected = ts.copy()
-    expected.calc = _lj_calculator()
+    expected.calc = native_lennard_jones()
     assert calc.results["energy"] == pytest.approx(
         expected.get_potential_energy(), abs=1e-10
     )
@@ -380,32 +275,24 @@ def test_stage_with_calculator_follows_the_torch_potential(
     )
 
 
-def test_get_ts_without_calculator_keeps_single_point_results(cheap_integrator_params):
+def test_get_ts_without_calculator_keeps_single_point_results(
+    cheap_integrator_params, native_lennard_jones
+):
     """A last stage given by name returns the TS with frozen results, as before."""
     mep = Popcornn(
-        images=LJ13,
-        path_params={"name": "mlp", "width": 8, "depth": 2},
-        device="cpu",
-        dtype="float64",
-        quiet=True,
+        images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
-    stage = {
-        "integrator_params": {
-            **cheap_integrator_params,
-            "path_integrand_names": "pvre",
-            "integrate_gradient": False,
-        },
-        "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
-        "num_optimizer_iterations": 1,
-    }
+    settings = {"integrate_gradient": False}
     mep.optimize_path(
-        {**stage, "potential_params": {"calculator": _lj_calculator()}},
-        {**stage, "potential_params": {"name": "lennard_jones"}},
+        _stage(
+            cheap_integrator_params, {"calculator": native_lennard_jones()}, **settings
+        ),
+        _stage(cheap_integrator_params, {"name": "lennard_jones"}, **settings),
     )
     assert isinstance(mep.get_ts().calc, SinglePointCalculator)
 
 
-def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params):
+def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params, native_lennard_jones):
     """The TS keeps the first image's info, arrays and constraints, with nothing filled in.
 
     A spin that the images do not set stays unset, as on the user's own
@@ -418,25 +305,12 @@ def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params):
         atoms.info["note"] = "mine"
         atoms.set_initial_magnetic_moments([0.5] * len(atoms))
         atoms.set_constraint(FixAtoms(indices=[0]))
-    calc = _lj_calculator()
+    calc = native_lennard_jones()
     mep = Popcornn(
-        images=images,
-        path_params={"name": "mlp", "width": 8, "depth": 2},
-        device="cpu",
-        dtype="float64",
-        quiet=True,
+        images=images, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
     mep.optimize_path(
-        {
-            "potential_params": {"calculator": calc},
-            "integrator_params": {
-                **cheap_integrator_params,
-                "path_integrand_names": "pvre",
-                "integrate_gradient": False,
-            },
-            "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
-            "num_optimizer_iterations": 1,
-        }
+        _stage(cheap_integrator_params, {"calculator": calc}, integrate_gradient=False)
     )
     ts = mep.get_ts()
     assert ts.calc is calc
@@ -453,118 +327,32 @@ def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params):
     assert len(images[0].constraints) == 1
 
 
-def test_written_ts_holds_its_own_energy(tmp_path, cheap_integrator_params):
+def test_written_ts_holds_its_own_energy(
+    tmp_path, cheap_integrator_params, native_lennard_jones
+):
     """Writing the returned TS to extxyz stores the TS's energy, not the calculator's last call."""
-    calc = _lj_calculator()
     mep = Popcornn(
-        images=LJ13,
-        path_params={"name": "mlp", "width": 8, "depth": 2},
-        device="cpu",
-        dtype="float64",
-        quiet=True,
+        images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
     mep.optimize_path(
-        {
-            "potential_params": {"calculator": calc},
-            "integrator_params": {
-                **cheap_integrator_params,
-                "path_integrand_names": "pvre",
-                "integrate_gradient": False,
-            },
-            "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
-            "num_optimizer_iterations": 1,
-        }
+        _stage(
+            cheap_integrator_params,
+            {"calculator": native_lennard_jones()},
+            integrate_gradient=False,
+        )
     )
     ts = mep.get_ts()
     write(tmp_path / "ts.xyz", ts)
     expected = ts.copy()
-    expected.calc = _lj_calculator()
+    expected.calc = native_lennard_jones()
     assert read(tmp_path / "ts.xyz").get_potential_energy() == pytest.approx(
         expected.get_potential_energy(), abs=1e-10
     )
 
 
 # ---------------------------------------------------------------------------
-# Native routes: a calculator whose model popcornn runs itself.
+# The real native routes: UMA, MACE and NewtonNet.
 # ---------------------------------------------------------------------------
-
-
-def test_failing_native_route_falls_back_to_finite_differences(monkeypatch, caplog):
-    """A native potential that raises, or that disagrees with its calculator, gives way to the generic route.
-
-    ASE's ``LennardJones`` is declared native here: first to ``lennard_jones``,
-    whose class does not take a calculator (``TypeError``), then to a potential
-    that takes it but returns twice the energy.
-    """
-    images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    monkeypatch.setitem(
-        potentials._NATIVE_CALCULATORS, ("ase", "LennardJones"), "lennard_jones"
-    )
-    with caplog.at_level("WARNING", logger="popcornn.potentials"):
-        potential = get_potential(
-            calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
-        )
-    assert isinstance(potential, CalculatorPotential)
-    assert "TypeError" in caplog.text
-
-    torch_lj = potentials._potential_class("lennard_jones")
-
-    class Doubled(torch_lj):
-        def __init__(self, calculator, **kwargs):
-            super().__init__(**kwargs)
-            object.__setattr__(self, "calculator", calculator)
-
-        def forward(self, positions):
-            output = super().forward(positions)
-            output.energies = 2 * output.energies
-            return output
-
-    monkeypatch.setattr(
-        potentials,
-        "_potential_class",
-        lambda name: Doubled if name == "lennard_jones" else torch_lj,
-    )
-    caplog.clear()
-    with caplog.at_level("WARNING", logger="popcornn.potentials"):
-        potential = get_potential(
-            calculator=_lj_calculator(), images=images, device=CPU, dtype=torch.float64
-        )
-    assert isinstance(potential, CalculatorPotential)
-    assert "differs from the calculator" in caplog.text
-
-
-def test_subclass_that_overrides_calculate_is_not_run_natively(monkeypatch, caplog):
-    """A subclass of a native calculator class with its own calculate runs through that method.
-
-    Running the parent's model natively would silently drop the override, for
-    example a restraint that is zero at the reactant, where the stage-build
-    check compares the two. ASE's ``LennardJones`` is declared native, so the
-    parent class attempts the native route (and falls back with a warning),
-    while the subclass goes straight to the finite-difference route.
-    """
-    images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    monkeypatch.setitem(
-        potentials._NATIVE_CALCULATORS, ("ase", "LennardJones"), "lennard_jones"
-    )
-
-    class Restrained(AseLennardJones):
-        def calculate(self, *args, **kwargs):
-            super().calculate(*args, **kwargs)
-
-    with caplog.at_level("WARNING", logger="popcornn.potentials"):
-        potential = get_potential(
-            calculator=Restrained(epsilon=1.0, sigma=1.0, rc=1e3),
-            images=images,
-            device=CPU,
-            dtype=torch.float64,
-        )
-    assert isinstance(potential, CalculatorPotential)
-    assert caplog.text == ""
-
-    class Renamed(AseLennardJones):
-        """A subclass that changes nothing about the energy goes native."""
-
-    assert potentials._native_name(Renamed()) == "lennard_jones"
 
 
 def _check_native_route(calc, images_path, potential_class, dtype, tol, weights):
@@ -572,7 +360,8 @@ def _check_native_route(calc, images_path, potential_class, dtype, tol, weights)
 
     ``tol`` bounds the energy and force differences; the Hessian-vector product
     of the first configuration is compared with a central finite difference of
-    the calculator's forces (step 1e-3 Å), to relative 1e-2. A ``.backward()``
+    the calculator's forces (step 1e-2 Å, as popcornn's own check), to relative
+    1e-2. A ``.backward()``
     through the potential, as with ``integrate_gradient=False``, must leave
     the model's ``weights`` without gradients and with their ``requires_grad``.
     """
@@ -606,13 +395,13 @@ def _check_native_route(calc, images_path, potential_class, dtype, tol, weights)
             atol=tol,
         )
     vector = weights[0].detach().double().numpy()
-    step = 1e-3 * vector / np.linalg.norm(vector)
+    step = 1e-2 * vector / np.linalg.norm(vector)
     x0 = x[0].detach().double().numpy()
     forces = []
     for sign in (1, -1):
         reference.positions = (x0 + sign * step).reshape(-1, 3)
         forces.append(reference.get_forces().reshape(-1))
-    finite_difference = (forces[0] - forces[1]) / 2e-3 * np.linalg.norm(vector)
+    finite_difference = (forces[0] - forces[1]) / 2e-2 * np.linalg.norm(vector)
     hvp = grad[0, 0].double().numpy()
     assert np.linalg.norm(hvp - finite_difference) < 1e-2 * np.linalg.norm(
         finite_difference
