@@ -40,7 +40,12 @@ from ase.optimize import BFGS
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 # The same model, task, charge and spin as the popcornn stage that finds the TS.
-predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")  # or "cpu"
+# device="cpu" without a GPU. inference_settings="batch" turns off GPU
+# defaults that popcornn cannot differentiate or that lower the precision
+# (fairchem-core 2.26 or later; leave it out before 2.26).
+predictor = pretrained_mlip.get_predict_unit(
+    "uma-s-1p1", device="cuda", inference_settings="batch"
+)
 reactant, product = read("reactant.xyz"), read("product.xyz")
 for atoms in (reactant, product):
     atoms.info.update(charge=0, spin=1)
@@ -51,6 +56,8 @@ for atoms in (reactant, product):
 minimize_rotation_and_translation(reactant, product)  # rotates and moves the product
 write("my_reaction.xyz", [reactant, product])  # reactant first, product last
 ```
+
+To run popcornn from Python, you can skip the file: leave out `atoms.calc = None`, so that the relaxed `reactant` and `product` keep their calculator, and pass them to `find_ts` ({ref}`the-same-run-in-python`).
 
 `fmax` is the largest force on any one atom at which BFGS stops. The paper
 relaxed its endpoints with BFGS on the MLIP without stating a threshold;
@@ -164,7 +171,7 @@ on an A100 GPU and 105 to 366 s on 8 CPU threads (see
 - **The stage.** Replace the UMA stage's `potential_params` with
   `{name: mace, model_path: path/to/model.model}`, a MACE model saved
   whole with `torch.save`, such as the MACE-OFF `.model` files; the other
-  keys of the stage stay as they are. See {ref}`mace`.
+  keys of the stage stay as they are. See {ref}`mace`. In Python, `{"calculator": calc}` with your `MACECalculator` (for example `mace_off()`) works too, and also handles periodic boxes; see {ref}`your-own-ase-calculator`.
 - **The install.** `pip install mace-torch`, plus the `torch-cluster`
   wheel that matches your PyTorch and CUDA versions; without
   `torch-cluster` the stage fails at its first evaluation. See
@@ -178,61 +185,51 @@ on an A100 GPU and 105 to 366 s on 8 CPU threads (see
   data, which sets the units of the force target behind `threshold`.
 :::
 
+(the-same-run-in-python)=
 ### The same run in Python
 
-```python
-from ase.io import read, write
-from popcornn import Popcornn
+From the relaxed `reactant` and `product` of step 1, with their calculator still attached, {func}`~popcornn.find_ts` runs these two stages on that calculator and returns the TS with the calculator attached, together with the path:
 
-images = read("my_reaction.xyz", index=":")
-for atoms in images:
-    atoms.info.update(charge=0, spin=1)  # total charge and spin multiplicity, for UMA
+```python
+from ase.io import write
+from popcornn import find_ts
+
+# reactant and product of step 1: relaxed, aligned, with charge and spin in
+# atoms.info and the FAIRChemCalculator still attached.
+ts, path = find_ts(reactant, product)
+write("popcornn_path.xyz", path)  # 101 structures, with their energies and forces
+write("popcornn_ts.xyz", ts)  # ts.calc is the calculator of step 1
+```
+
+What `find_ts` does for you:
+
+- **The calculator** is read from `reactant.calc`, or from `product.calc` if the reactant has none; `calculator=calc` gives it explicitly. A `SinglePointCalculator`, which `ase.io.read` attaches to structures read with their energies, holds stored results only and is never used. It must be the calculator of UMA, MACE or NewtonNet, whose PyTorch model popcornn runs and differentiates itself, as fast as the potential by `name`; any other raises `TypeError` before anything runs ({ref}`your-own-ase-calculator`).
+- **The endpoints** are evaluated once before the run, after the settings are checked, so that a calculator that fails, fails at once; a warning is logged when the largest force on an atom of either is above 0.05 eV/Å, a sign that it was not relaxed on this calculator. popcornn works on copies, so the positions, `info` and calculators of `reactant` and `product` are not changed. The calculator itself is used, though, and an ASE calculator keeps the results of its last call only: afterwards they are the TS's, and `ase.io.write` of an endpoint would write them (`reactant.get_potential_energy()` computes the reactant's again). Of intermediate images, only the positions are used.
+- **The stages** are those of the YAML above, from {func}`~popcornn.default_stages`, with the CPU settings above added when the run is on a CPU. Its other keywords are those of `Popcornn`, such as `device`, `dtype`, `seed` and `log_file`, plus `intermediates`, `num_optimizer_iterations` and `max_batch`.
+- **The result.** The TS is a copy of the reactant (its `info`, arrays and constraints) at the TS, with the calculator attached and its energy and forces computed there, and no velocities. Each structure of the path carries its own energy and forces, computed by the calculator. If the TS stage ends without reaching its threshold, a warning is logged and the TS is returned anyway; `ts.get_forces()` tells how far it is from a saddle point. If the final path has no TS, a warning is logged and the TS is None, with the path returned for a look at its energy profile. The warnings go where popcornn's progress log goes, `log_file` included.
+
+To change a setting of the recipe, run its stages through `Popcornn` yourself; this also gives you the convergence flags:
+
+```python
+from popcornn import Popcornn, default_stages
 
 mep = Popcornn(
-    images=images,
+    # Copies: periodic images are unwrapped in place.
+    images=[reactant.copy(), product.copy()],
     path_params={"name": "mlp"},
     track_loss=True,  # also show the loss in the progress table
 )
-
-converged = mep.optimize_path(
-    {
-        "potential_params": {"name": "repel"},
-        "integrator_params": {
-            "path_integrand_names": "geodesic",
-            "rtol": 1.0,
-        },
-        "optimizer_params": {
-            "optimizer": {"name": "adam", "lr": 0.01},
-            "threshold": 0.1,
-        },
-        "num_optimizer_iterations": 1000,
-        "track_ts": False,  # no TS search in the interpolation stage
-    },
-    {
-        "potential_params": {
-            "name": "uma",
-            "model_name": "uma-s-1p1",
-            "task_name": "omol",
-        },
-        "integrator_params": {
-            "path_integrand_names": "pvre",
-            "rtol": 1.0,
-        },
-        "optimizer_params": {
-            "optimizer": {"name": "adam", "lr": 0.01},
-            "threshold": 0.1,
-        },
-        "num_optimizer_iterations": 1000,
-    },
-)
-
+# Or {"name": "uma", ...} as in the YAML.
+stages = default_stages({"calculator": reactant.calc})
+stages[1]["num_optimizer_iterations"] = 2000
+converged = mep.optimize_path(*stages)
 write("popcornn_path.xyz", mep.get_discrete_path())
-write("popcornn_ts.xyz", mep.get_ts())
+write("popcornn_ts.xyz", mep.get_ts())  # with the calculator attached, as from find_ts
 ```
 
 ## 4. Read the result
 
-- **`converged`** holds one flag per stage, True if the stage met its
+- **`converged`** (from `optimize_path`; `find_ts` logs a warning instead) holds one flag per stage, True if the stage met its
   `threshold`. True says only that the gradient norm fell below
   `threshold`; it does not say that a TS was found. A stage that runs out
   of iterations has not necessarily failed; see
@@ -240,7 +237,7 @@ write("popcornn_ts.xyz", mep.get_ts())
 - **The stage-end line** of the UMA stage gives `barrier` (eV) and
   `ts_force_norm` (eV/Å) of the final path. Compare `ts_force_norm` with
   your target; `barrier=—` means no TS (see {ref}`when-there-is-no-ts`).
-- **`popcornn_path.xyz`** holds the path as 101 structures, positions only;
+- **`popcornn_path.xyz`** holds the path as 101 structures: with their energies and forces when written from `find_ts`, positions only from `run.py` or `get_discrete_path()`;
   **`popcornn_ts.xyz`** holds the TS with its energy and forces. `get_ts()`
   raises `ValueError` when the path has no TS, or when the last stage ran
   with `track_ts` off; `run.py` catches this and warns instead. Open the
@@ -280,6 +277,8 @@ from ase.io import read
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from sella import IRC, Sella
 
+# After ts, path = find_ts(reactant, product) (step 3, in Python), ts already
+# has the calculator attached and replaces the four lines below.
 predictor = pretrained_mlip.get_predict_unit("uma-s-1p1", device="cuda")
 ts = read("popcornn_ts.xyz")
 ts.info.update(charge=0, spin=1)  # as in the popcornn run

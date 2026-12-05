@@ -7,10 +7,49 @@ returns their energies and, usually, the forces on them. See
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 
 import torch
+from ase import Atoms
 from torch import nn
+
+
+def _calculator_template(images, from_first_image=True):
+    """Return the structure an ASE calculator is handed, with the positions still to be set.
+
+    With ``from_first_image``, it is a copy of the first image as given (``images.template``), with its ``info`` and per-atom arrays, so that the calculator sees what it would see on your own structures. Otherwise, or for images built without a template, it has the images' atomic numbers, cell, periodic boundary conditions, tags, and charge and spin in ``info`` (0 when the images have none). It never has constraints, so that the forces are the raw ones.
+    """
+    if from_first_image and images.template is not None:
+        template = images.template.copy()
+        template.set_constraint()
+    else:
+        template = Atoms(
+            numbers=images.atomic_numbers.detach().cpu().numpy(),
+            cell=images.cell.detach().cpu().numpy(),
+            pbc=images.pbc.detach().cpu().numpy(),
+            tags=images.tags.detach().cpu().numpy(),
+            info={"charge": images.charge.item(), "spin": images.spin.item()},
+        )
+    template.calc = None
+    return template
+
+
+@contextlib.contextmanager
+def _frozen_weights(module):
+    """Inside the block, no weight of ``module`` requires gradients; each is put back on exit.
+
+    A model taken from your ASE calculator may leave its weights trainable. Called inside this block, the model's outputs do not depend on its weights in the autograd graph, so a backward pass (popcornn's ``.backward()`` with ``integrate_gradient=False``) never computes their gradients or writes them into their ``.grad``.
+    """
+    parameters = list(module.parameters())
+    requires_grad = [parameter.requires_grad for parameter in parameters]
+    for parameter in parameters:
+        parameter.requires_grad_(False)
+    try:
+        yield
+    finally:
+        for parameter, flag in zip(parameters, requires_grad, strict=True):
+            parameter.requires_grad_(flag)
 
 
 @dataclass
@@ -59,7 +98,14 @@ class BasePotential(nn.Module):
     differentiation). Potentials are built by
     :func:`~popcornn.potentials.get_potential`; see
     :ref:`adding your own potential <adding-your-own-potential>` to write one.
+
+    Attributes
+    ----------
+    calculator : ase.calculators.calculator.BaseCalculator or None
+        The user's ASE calculator that the potential evaluates, when it was built from one (``potential_params: {calculator: calc}``); :meth:`Popcornn.get_ts <popcornn.Popcornn.get_ts>` attaches it to the TS. None, the class default, for a potential built by name.
     """
+
+    calculator = None
 
     def __init__(self, images, device, dtype) -> None:
         """Store the system's metadata and put the module in evaluation mode.
@@ -95,6 +141,12 @@ class BasePotential(nn.Module):
         # Evaluation mode turns off training-only behavior, such as dropout,
         # in wrapped networks.
         self.eval()
+
+    def _native_problem(self):
+        """Return why the potential cannot run its ASE calculator's model itself, or None if it can.
+
+        :func:`~popcornn.potentials.get_potential` asks a potential built from a calculator before using it, and raises ``ValueError`` with the problem when there is one. The base class has none.
+        """
 
     @staticmethod
     def calculate_conservative_forces(energies, position, create_graph=True):
