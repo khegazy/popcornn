@@ -17,11 +17,14 @@ from pathlib import Path
 import pytest
 import torch
 
+from popcornn import potentials
 from popcornn.tools import PathIntegrator
 from tests import (
     IMAGES_DIR,
     MB_IMAGES,
     TEST_SEED,
+    NativeLennardJones,
+    PopcornnLennardJonesCalculator,
     cheap_integrator_settings,
     make_path,
 )
@@ -105,6 +108,30 @@ def device(request):
 def dtype(request):
     """Every dtype a test runs in. A test's own ``parametrize`` overrides this."""
     return request.param
+
+
+@pytest.fixture
+def native_lennard_jones(monkeypatch):
+    """Register ``PopcornnLennardJonesCalculator`` as a calculator popcornn runs natively, and return its class.
+
+    Its native potential is ``NativeLennardJones``. Undone after the test.
+    """
+    monkeypatch.setitem(
+        potentials._NATIVE_CALCULATORS,
+        ("tests", "PopcornnLennardJonesCalculator"),
+        "test_lennard_jones",
+    )
+    potential_class = potentials._potential_class
+    monkeypatch.setattr(
+        potentials,
+        "_potential_class",
+        lambda name: (
+            NativeLennardJones
+            if name == "test_lennard_jones"
+            else potential_class(name)
+        ),
+    )
+    return PopcornnLennardJonesCalculator
 
 
 @pytest.fixture

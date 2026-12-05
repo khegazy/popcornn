@@ -80,6 +80,8 @@ mep.optimize_path(
 )
 ```
 
+{func}`~popcornn.default_stages` returns these two stage dicts, with the potential of the second stage of your choice, for example `default_stages({"calculator": calc})`; on a CPU it adds the settings of {ref}`first-run-cpu`. {func}`~popcornn.find_ts` runs them on the calculator attached to your structures.
+
 You can chain more stages, for example to switch integrands, lower the
 learning rate, or change potentials. **What carries over:** the path's
 network parameters, from stage to stage. **What starts again** in each

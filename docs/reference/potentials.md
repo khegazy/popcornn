@@ -1,7 +1,7 @@
 # Potentials
 
 A stage's potential is built by {func}`~popcornn.potentials.get_potential`
-from the stage's `potential_params`: `name` picks the class below, and every
+from the stage's `potential_params`: `name` (or, in Python, `calculator`) picks the class below, and every
 other key is passed to that class's constructor. The constructor's
 `Parameters` section on each class's page lists those keys.
 

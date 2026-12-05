@@ -7,7 +7,12 @@ from torch.nn.functional import one_hot
 from torch_geometric.data import Data
 from torch_geometric.nn import radius_graph
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import (
+    BasePotential,
+    PotentialOutput,
+    _calculator_template,
+    _frozen_weights,
+)
 
 
 class MacePotential(BasePotential):
@@ -45,21 +50,39 @@ class MacePotential(BasePotential):
     `arXiv:2206.07697 <https://arxiv.org/abs/2206.07697>`__.
     """
 
-    def __init__(self, model_path, **kwargs):
-        """Load the model and encode the elements.
+    def __init__(self, model_path=None, calculator=None, **kwargs):
+        """Load the model and encode the elements, or take the models of a calculator.
 
         Parameters
         ----------
-        model_path : str
+        model_path : str, optional
             Path to a MACE model saved whole with ``torch.save`` (not a state
             dictionary). It is loaded with ``weights_only=False``, which runs
             code stored in the file, so load only files you trust. The model
-            is converted to ``dtype``.
+            is converted to ``dtype``. Required without ``calculator``.
+        calculator : mace.calculators.MACECalculator, optional
+            Your own calculator, in place of ``model_path``, for example from ``mace_mp()`` or ``mace_off()``. Each configuration is converted to MACE's input as the calculator converts it, with its cutoff, element table, head, precision, device, unit conversions and the ``atoms.info`` keys it reads (such as total charge and spin), and with its neighbor list, which includes periodic copies; so, unlike a model loaded by name, it applies to periodic systems and has no neighbor cap. A committee of models is averaged, as the calculator averages it. The models are called with ``training=True``, a call argument that keeps the force graph and changes no state. Passed by :func:`~popcornn.potentials.get_potential` for ``potential_params: {calculator: calc}``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.potentials.base_potential.BasePotential`.
+
+        Raises
+        ------
+        ValueError
+            If both or neither of ``model_path`` and ``calculator`` are given.
         """
         super().__init__(**kwargs)
+        if (model_path is None) == (calculator is None):
+            raise ValueError(
+                "The mace potential needs either model_path or a MACECalculator as "
+                "'calculator', not both or neither."
+            )
+        if calculator is not None:
+            # Stored outside nn.Module's registry, so that the calculator's weights
+            # never join the path's parameters or its state_dict.
+            object.__setattr__(self, "calculator", calculator)
+            self._template = _calculator_template(kwargs["images"])
+            return
         self.model = self._load_model(model_path)
         # One-hot element encoding over the elements the model was trained on,
         # in the model's order.
@@ -81,6 +104,8 @@ class MacePotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` and ``forces`` ``[N, D]``.
         """
+        if self.calculator is not None:
+            return self._forward_calculator(positions)
         data = self._data_formatter(positions)
         pred = self.model(data.to_dict(), compute_force=False)
         # pred = self.model(data.to_dict(), training=True)
@@ -90,6 +115,68 @@ class MacePotential(BasePotential):
         # return PotentialOutput(energies=energies)
         forces = forces.view(*positions.shape)
         return PotentialOutput(energies=energies, forces=forces)
+
+    def _forward_calculator(self, positions):
+        """Evaluate the calculator's models, with the calculator's own conversion of each configuration."""
+        from mace import data as mace_data  # noqa: PLC0415
+        from mace.tools import torch_geometric as mace_geometric  # noqa: PLC0415
+        from mace.tools import torch_tools  # noqa: PLC0415
+
+        calc = self.calculator
+        shape = positions.shape
+        x = positions.reshape(-1, shape[-1])
+        keys = mace_data.KeySpecification(
+            info_keys=calc.info_keys,
+            arrays_keys={**calc.arrays_keys, "charges": calc.charges_key},
+        )
+        graphs = []
+        atoms = self._template.copy()
+        with torch_tools.default_dtype(calc.default_dtype):
+            for row in x.detach().cpu().numpy():
+                # The neighbor list is built from the detached positions; the
+                # model builds the edge vectors from the positions set below.
+                atoms.positions = row.reshape(-1, 3)
+                config = mace_data.config_from_atoms(
+                    atoms, key_specification=keys, head_name=calc.head
+                )
+                graphs.append(
+                    mace_data.AtomicData.from_config(
+                        config,
+                        z_table=calc.z_table,
+                        cutoff=calc.r_max,
+                        heads=calc.available_heads,
+                    )
+                )
+        batch = mace_geometric.Batch.from_data_list(graphs).to(calc.device).to_dict()
+        energies = forces = 0.0
+        for calculator_model in calc.models:
+            # The eager model, if the calculator compiled it.
+            model = getattr(calculator_model, "_orig_mod", calculator_model)
+            model_dtype = next(model.parameters()).dtype
+            data = {
+                key: value.to(model_dtype)
+                if torch.is_tensor(value) and value.is_floating_point()
+                else value
+                for key, value in batch.items()
+            }
+            data["positions"] = x.reshape(-1, 3).to(
+                device=calc.device, dtype=model_dtype
+            )
+            # In the calculator's default dtype, as MACECalculator calls it:
+            # some MACE kernels create tensors during the forward pass.
+            with torch_tools.default_dtype(calc.default_dtype), _frozen_weights(model):
+                output = model(
+                    data, training=True, compute_force=True, compute_stress=False
+                )
+            energies = energies + output["energy"]
+            forces = forces + output["forces"]
+        k = len(calc.models)
+        energies = energies / k * calc.energy_units_to_eV
+        forces = forces / k * calc.energy_units_to_eV / calc.length_units_to_A
+        return PotentialOutput(
+            energies=energies.reshape(*shape[:-1], 1).to(positions),
+            forces=forces.reshape(shape).to(positions),
+        )
 
     def _load_model(self, model_path):
         """Load the pickled model onto the device in ``self.dtype`` and freeze its weights."""

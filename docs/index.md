@@ -24,7 +24,8 @@ run.optimize_path(
         "integrator_params": {"path_integrand_names": "geodesic"},
         "optimizer_params": adam,
     },
-    # Stage 2: move the path across the lowest barrier on the MLIP.
+    # Stage 2: move the path across the lowest barrier on the MLIP. In Python,
+    # {"calculator": calc} also works: your own ASE calculator, attached to the TS.
     {
         "potential_params": {
             "name": "uma",
@@ -36,6 +37,17 @@ run.optimize_path(
     },
 )
 ts = run.get_ts()  # the transition state, as an ase.Atoms
+```
+
+From `ase.Atoms` with your own ASE calculator of UMA, MACE or NewtonNet attached, one call runs the same two stages on it, and the TS comes back with the calculator attached:
+
+```python
+from popcornn import find_ts
+
+# reactant, product: ase.Atoms relaxed on your calculator calc, and aligned.
+reactant.calc = calc
+product.calc = calc
+ts, path = find_ts(reactant, product)  # ts.calc is calc
 ```
 
 ::::{grid} 1 2 2 3
@@ -101,10 +113,7 @@ errors. Also the starting point for AI agents.
   determined. Refine the reported transition state with a saddle-point
   optimizer, and run an intrinsic reaction coordinate calculation from it if
   you need the minimum-energy path ({ref}`what-the-barrier-is`).
-- **The energy model must be a PyTorch model whose forces can be
-  differentiated.** Each iteration differentiates the forces along the path,
-  so popcornn runs on MLIPs and analytic potentials, not on a
-  quantum-chemistry code ({doc}`user_guide/how_it_works`).
+- **Each iteration differentiates the forces along the path** ({doc}`user_guide/how_it_works`). popcornn does this exactly, and fast, for PyTorch models: the analytic potentials, UMA, MACE and NewtonNet, given by name or as your own ASE calculator. Other ASE calculators are not supported: popcornn would have to take those derivatives by finite differences of the forces, whose error depends on the step and the precision, at about three calculator calls per point ({ref}`your-own-ase-calculator`).
 
 ## Find it fast
 

@@ -89,7 +89,7 @@ explains the usual two-stage recipe.
 The energy model of the stage. `name` picks it, and every other key is passed
 to that potential's class: see {doc}`reference/potentials` for each class's
 keys, such as `model_name` and `task_name` of
-{class}`~popcornn.potentials.uma.UMAPotential`.
+{class}`~popcornn.potentials.uma.UMAPotential`. In Python, `calculator` can take the place of `name`: your own ASE calculator object (see {ref}`your-own-ase-calculator`).
 
 ```{popcornn-config} popcornn.potentials.get_potential
 :prefix: potential_params

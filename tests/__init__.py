@@ -9,12 +9,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
+from ase import Atoms
+from ase.calculators.calculator import Calculator, all_changes
 
 from popcornn import Popcornn
 from popcornn.optimization.optimizer import PathOptimizer
 from popcornn.paths import get_path
 from popcornn.potentials import get_potential
-from popcornn.tools import PathIntegrator, process_images
+from popcornn.potentials.lennard_jones import LennardJones
+from popcornn.tools import Images, PathIntegrator, process_images
 
 if TYPE_CHECKING:
     from popcornn.optimization.optimizer import StepLosses
@@ -405,3 +408,50 @@ def mb_popcornn(images=MB_ENDPOINTS, **kwargs) -> Popcornn:
         dtype="float64",
         **kwargs,
     )
+
+
+class PopcornnLennardJonesCalculator(Calculator):
+    """An ASE calculator that computes popcornn's own ``lennard_jones`` energies and forces, in float64.
+
+    popcornn takes only calculators whose PyTorch model it runs itself (UMA,
+    MACE and NewtonNet), none of which CI can run. The
+    ``native_lennard_jones`` fixture registers this calculator as one, with
+    :class:`NativeLennardJones` as its potential, so that tests of calculator
+    stages, ``get_ts`` and ``find_ts`` run anywhere. Both compute the same
+    function, so popcornn's check of a native calculator passes, as it does
+    for a real one.
+    """
+
+    implemented_properties = ("energy", "forces")
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        super().calculate(atoms, properties, system_changes)
+        n_atoms = len(self.atoms)
+        images = Images(
+            image_type=Atoms,
+            positions=torch.tensor(
+                self.atoms.positions.reshape(1, -1), dtype=torch.float64
+            ),
+            fix_positions=torch.zeros(3 * n_atoms, dtype=torch.bool),
+            atomic_numbers=torch.tensor(self.atoms.numbers),
+            pbc=torch.tensor(self.atoms.pbc),
+            cell=torch.tensor(self.atoms.cell.array, dtype=torch.float64),
+            tags=torch.tensor(self.atoms.get_tags()),
+            charge=torch.tensor(0),
+            spin=torch.tensor(0),
+        )
+        potential = LennardJones(images=images, device=CPU, dtype=torch.float64)
+        with torch.enable_grad():
+            output = potential(images.positions.clone().requires_grad_())
+        self.results = {
+            "energy": output.energies.item(),
+            "forces": output.forces.detach().numpy().reshape(n_atoms, 3),
+        }
+
+
+class NativeLennardJones(LennardJones):
+    """popcornn's ``lennard_jones`` built from a :class:`PopcornnLennardJonesCalculator`, as a native potential is."""
+
+    def __init__(self, calculator, **kwargs):
+        super().__init__(**kwargs)
+        object.__setattr__(self, "calculator", calculator)

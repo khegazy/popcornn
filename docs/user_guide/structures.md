@@ -300,7 +300,7 @@ These are read from the first image and must be the same in all images.
   warns: on the reactant of `gg3.xyz`, UMA's energy with spin 0 differs
   from that with spin 1 by 0.03 eV. For the other tasks (`oc20`, `omat`,
   ...), leave both unset: popcornn's 0 and 0 are the values fairchem's
-  calculator uses for them.
+  calculator uses for them. All of this is for `name: uma`. A stage that takes your own ASE calculator ({ref}`your-own-ase-calculator`) hands it your first image's `atoms.info` as given, so a missing charge or spin gets the calculator's own default, as on your own structures.
 
 In an extended XYZ file, write them on each frame's comment line, as in
 the shipped `examples/configs/gg3.xyz`:
