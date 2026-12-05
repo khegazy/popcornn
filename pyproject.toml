@@ -34,7 +34,6 @@ dependencies = [
     "numpy",
     "torch",
     "torch_geometric",
-    "matplotlib",
     "ase",
     "PyYAML",
     "padaquad >= 2.0.0, < 3",
@@ -42,7 +41,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.4.0", "pytest-cov>=3.0.0", "ruff>=0.0.285", "pre-commit"]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-cov>=3.0.0",
+    "ruff>=0.0.285",
+    "pre-commit",
+    # examples/run.py draws 2-D paths with it, and tests/test_ts_end_to_end.py runs that script.
+    "matplotlib",
+]
 docs = [
     # The combination the documentation is built and tested with.
     "sphinx>=9.1",
