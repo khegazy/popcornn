@@ -36,8 +36,6 @@ dependencies = [
     "torch_geometric",
     "matplotlib",
     "ase",
-    "pytest",
-    "pytest-cov",
     "PyYAML",
     "padaquad >= 2.0.0, < 3",
     "fairchem-core >= 2.4.0",
