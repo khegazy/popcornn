@@ -262,17 +262,18 @@ atoms, so a fixed atom moves on the straight line between its reactant and
 product positions. If, as usual, it has the same position in both, it does
 not move at all. Three consequences:
 
-- The potential still sees the fixed atoms and computes forces on them.
-  Those forces are included in the TS force that popcornn reports: the
-  `force` column of the progress table and the stage-end `ts_force_norm`
-  are the Euclidean norm of the force over all coordinates, fixed atoms
-  included, and `ts_force_mag` is the largest force on any atom, fixed atoms
-  included. A slab whose bottom layers are fixed away from their
-  equilibrium positions can therefore show a large TS force that the path
-  cannot reduce.
-- The convergence `threshold`, in contrast, sees only the free atoms: it
-  bounds the force on the free atoms (see {ref}`force-norm` for which
-  number to compare with your target).
+- The potential still sees the fixed atoms and computes forces on them,
+  which the path cannot reduce: a slab whose bottom layers are fixed away
+  from their equilibrium positions has a large force on them however well
+  the path is converged. The TS force that popcornn reports leaves them
+  out, as ASE does: the `force` column of the progress table and the
+  stage-end `ts_force_norm` are the Euclidean norm of the force over the
+  coordinates of the free atoms, and `ts_force_mag` is the largest force on
+  any free atom. Only `path.ts_force`, the raw force of the potential at
+  the TS, includes them.
+- The convergence `threshold` likewise sees only the free atoms: it bounds
+  the force on the free atoms (see {ref}`force-norm` for which number to
+  compare with your target).
 - The constraint is copied to every structure popcornn returns, so
   `get_ts().get_forces()` returns zero force on the fixed atoms, as ASE does
   for any structure with `FixAtoms`.

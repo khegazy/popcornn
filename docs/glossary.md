@@ -73,9 +73,10 @@ fmax
   Two ways to turn the force on all atoms into one number. The *force
   norm* $\lVert \mathbf{F} \rVert_2$ is the Euclidean norm over all `D`
   coordinates (all atoms together); *fmax* is the largest force on any one
-  atom, which ASE's optimizers, NEB codes and Sella stop on. Popcornn's
-  force target and its `force` column are force norms. See
-  {ref}`force-norm` for which popcornn output is which.
+  atom, which ASE's optimizers, NEB codes and Sella stop on. Both leave
+  out {term}`fixed atoms`, in ASE and in popcornn. Popcornn's force target
+  and its `force` column are force norms. See {ref}`force-norm` for which
+  popcornn output is which.
 
 Geodesic interpolation
   A way to build a first guess of a reaction path that avoids atoms passing

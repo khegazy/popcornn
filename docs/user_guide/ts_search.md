@@ -40,10 +40,11 @@ Consequences:
   is noise.
 
 With a TS, the search sets `path.ts_time` (its $t$), `path.ts_energy` (eV),
-`path.ts_force` (eV/Å), `path.ts_force_mag` (for atomic systems the largest
-force on any one atom, often called fmax, which is what NEB and Sella
-usually stop on; for the analytic potentials the norm of the whole force;
-not the `force` column, which is the Euclidean norm over all coordinates;
+`path.ts_force` (eV/Å, on every coordinate, fixed atoms included),
+`path.ts_force_mag` (for atomic systems the largest force on any one free
+atom, often called fmax, which is what NEB and Sella usually stop on; for
+the analytic potentials the norm of the whole force; not the `force`
+column, which is the Euclidean norm over the coordinates of the free atoms;
 see {ref}`force-norm`), `path.barrier` ($E_\text{TS} - E_R$, positive, eV)
 and `path.endpoint_energies` (the energies at $t = 0$ and $t = 1$ that the
 TS was compared with). Without one, these six are `None` and

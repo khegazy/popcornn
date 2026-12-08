@@ -148,7 +148,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | `mep.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
 | `mep.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
 | `mep.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.paths.base_path.BasePath.ts_metrics`). |
-| `mep.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; {ref}`force-norm`). |
+| `mep.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
 | Progress table (stdout) | One row per iteration; `grad` is the gradient norm, not a force. |
 | `<log_path>/stage_<i>_metrics.jsonl` | One JSON line per iteration with every logged value. |
 | `popcornn_path.xyz`, `popcornn_ts.xyz`, `popcornn_path.pdf` | The files `examples/run.py` writes. |
