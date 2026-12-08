@@ -930,3 +930,16 @@ def test_potential_rejects_unknown_keyword(key, dtype, device):
         get_potential(
             "sphere", images=images, device=device, dtype=dtype, **{key: True}
         )
+
+
+@pytest.mark.parametrize("name", ["escaip", "chgnet", "not_a_potential"])
+def test_unknown_potential_name_raises(name):
+    """A name popcornn does not provide raises a clear ``ValueError``; ``escaip`` and
+    ``chgnet`` were removed (one could not be imported, the other was a stub)."""
+    images = process_images(
+        str(IMAGES_DIR / "sphere.json"), device=torch.device("cpu"), dtype=torch.float64
+    )
+    with pytest.raises(ValueError, match=f"Cannot handle potential type {name}"):
+        get_potential(
+            name, images=images, device=torch.device("cpu"), dtype=torch.float64
+        )

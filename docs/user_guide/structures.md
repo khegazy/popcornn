@@ -286,9 +286,8 @@ a charge or spin set on some images but not on others counts as different.
 
 - **Tags** (`atoms.get_tags()`, integers, 0 by default in ASE) are copied
   to the output structures and passed to `uma`, but the UMA model code in
-  fairchem-core 2.20.0 does not read them. Of the other potentials, only
-  `escaip`, which does not currently work, passes them on. You do not need
-  to relabel them, for example to the OC20 convention.
+  fairchem-core 2.20.0 does not read them. No other potential uses them.
+  You do not need to relabel them, for example to the OC20 convention.
 - **Charge** (`atoms.info["charge"]`, the total charge, an integer) and
   **spin** (`atoms.info["spin"]`, an integer) are passed only to `uma`, and
   they matter only for its molecular task (`task_name: omol`): fairchem's

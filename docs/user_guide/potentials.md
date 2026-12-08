@@ -131,7 +131,6 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only. |
 | `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
 | `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
-| `escaip` | [EScAIP](https://arxiv.org/abs/2410.24169) | **Does not work** with the fairchem-core that popcornn installs; see {ref}`escaip`. | — |
 
 "Molecules only" means that the wrapper builds the list of neighboring
 atoms without periodic copies, so atoms near a cell face do not see the
@@ -155,10 +154,6 @@ UMA returns energies in eV and forces in eV/Å; `ani` converts TorchANI's
 Hartree to eV. The `mace`, `orb`, `newtonnet` and `leftnet` wrappers return
 the energy and forces in the units of the model's training data, which you
 need to know to choose a {ref}`convergence threshold <convergence>`.
-
-A [CHGNet](https://github.com/CederGroupHub/chgnet) wrapper exists in the
-source (`popcornn/potentials/chgnet.py`) but is unfinished and not
-registered: `name: chgnet` raises `ValueError`.
 
 :::{warning}
 `mace`, `orb`, `leftnet` and `ani` load their model with
@@ -334,16 +329,6 @@ and return energies in Hartree (TorchANI's API reference). Saving one with
 `torch.save(model, path)` should give a file this wrapper accepts; the
 developers have not tested this. ANI-2x covers H, C, N, O, F, S and Cl
 only.
-
-(escaip)=
-### `escaip`
-
-The wrapper ({class}`~popcornn.potentials.escaip.EScAIPPotential`) takes
-`config_yml`, `checkpoint_path` and `cpu`, and builds the model through
-fairchem's `OCPCalculator`. It imports that class from
-`fairchem.core.common.relaxation.ase_utils`, a module that the
-fairchem-core 2.x releases popcornn installs do not have, so `name: escaip`
-currently fails with `ModuleNotFoundError`.
 
 ## Your own potential
 

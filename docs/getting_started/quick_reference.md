@@ -166,12 +166,12 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `ValueError` about schedules with no end step | A schedule never stops changing; set `start_threshold_after`. | {ref}`convergence-waits-for-the-schedules` |
 | `ValueError` for a TS loss | The stage runs with `track_ts` off. | {ref}`transition-state-losses` |
 | `ValueError: optimizer got an empty parameter list` | The `linear` path cannot be optimized. | {ref}`linear` |
-| `ImportError` or `ModuleNotFoundError` for a potential | Its package is not installed, or (`escaip`) it cannot work. | {ref}`machine-learned-interatomic-potentials` |
+| `ImportError` or `ModuleNotFoundError` for a potential | Its package is not installed. | {ref}`machine-learned-interatomic-potentials` |
 | `ValueError` about `pbc` "some True and some False" | UMA with slab `pbc` such as `[True, True, False]` on fairchem-core older than 2.21.0. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
 | `ValueError: Unknown integrand '<name>'; choose from [...]` | A misspelled integrand name, or a custom integrand registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-integrands` |
-| `ValueError: Cannot handle potential type <name>` | A misspelled potential name, or one that popcornn does not provide (such as `chgnet`). | {doc}`../user_guide/potentials` |
+| `ValueError: Cannot handle potential type <name>` | A misspelled potential name, or one that popcornn does not provide. | {doc}`../user_guide/potentials` |
 
 Warnings that do not mean failure: {ref}`normal-run-warnings`. All
 symptoms: {doc}`../user_guide/troubleshooting`.

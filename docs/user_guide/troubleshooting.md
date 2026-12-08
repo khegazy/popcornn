@@ -117,8 +117,7 @@ entry is a short diagnosis; follow its link for the details and the fix.
   fairchem-core older than 2.21.0. Upgrade it, or set `pbc` True on all
   three axes. See {ref}`potentials-and-the-cell`.
 - **`ImportError` or `ModuleNotFoundError` for a potential.** Its package is
-  not installed (or, for `escaip`, cannot work). See
-  {ref}`machine-learned-interatomic-potentials`.
+  not installed. See {ref}`machine-learned-interatomic-potentials`.
 - **`mace` or `orb` fail on their first evaluation.** `torch-cluster` is
   missing. Same section.
 - **`Unknown integrand 'name'` or another error about your own
