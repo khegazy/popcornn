@@ -167,7 +167,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `ValueError` for a TS loss | The stage runs with `track_ts` off. | {ref}`transition-state-losses` |
 | `ValueError: optimizer got an empty parameter list` | The `linear` path cannot be optimized. | {ref}`linear` |
 | `ImportError` or `ModuleNotFoundError` for a potential | Its package is not installed, or (`escaip`) it cannot work. | {ref}`machine-learned-interatomic-potentials` |
-| `AssertionError: We can only accept pbc that is all true or all false` | UMA with slab `pbc` such as `[True, True, False]`. | {ref}`potentials-and-the-cell` |
+| `ValueError` about `pbc` "some True and some False" | UMA with slab `pbc` such as `[True, True, False]` on fairchem-core older than 2.21.0. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
 | `ValueError: Unknown integrand '<name>'; choose from [...]` | A misspelled integrand name, or a custom integrand registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-integrands` |

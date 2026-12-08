@@ -16,8 +16,10 @@ entry is a short diagnosis; follow its link for the details and the fix.
   in {ref}`when-there-is-no-ts`, then relax the endpoints
   ({ref}`relax-the-endpoints`). Why this lets a stage converge without a
   TS: {ref}`endpoints-must-be-minima`.
-- **UMA `omol` with no spin set.** A missing spin becomes 0, which is not a
-  valid multiplicity, and nothing warns. See {ref}`tags-charge-and-spin`.
+- **UMA `omol` with no charge or spin set.** fairchem then assumes charge 0
+  and spin multiplicity 1, and warns (`task_name='omol' detected, but spin
+  multiplicity is not set in atoms.info`). For an ion or an open-shell
+  molecule, set both on every image. See {ref}`tags-charge-and-spin`.
 
 ## A stage never converges
 
@@ -110,8 +112,10 @@ entry is a short diagnosis; follow its link for the details and the fix.
   path cannot be optimized or fitted to intermediates. See {ref}`linear`.
 - **`ValueError: The integrator has no integrands`.** Set
   {confval}`integrator_params.path_integrand_names`.
-- **`AssertionError: We can only accept pbc that is all true or all
-  false`.** UMA with slab `pbc`. See {ref}`potentials-and-the-cell`.
+- **`ValueError` about periodic boundary conditions "some True and some
+  False".** UMA with slab `pbc` such as `[True, True, False]`, on a
+  fairchem-core older than 2.21.0. Upgrade it, or set `pbc` True on all
+  three axes. See {ref}`potentials-and-the-cell`.
 - **`ImportError` or `ModuleNotFoundError` for a potential.** Its package is
   not installed (or, for `escaip`, cannot work). See
   {ref}`machine-learned-interatomic-potentials`.
@@ -120,8 +124,9 @@ entry is a short diagnosis; follow its link for the details and the fix.
 - **`Unknown integrand 'name'` or another error about your own
   integrand.** See the error table in {ref}`custom-integrands`.
 - **`ValueError` when images are read.** The images differ in atoms, cell,
-  `pbc`, constraints, tags, charge or spin, or use an unsupported
-  constraint or file ending. See {doc}`structures`.
+  `pbc`, constraints, tags, charge or spin (including a charge or spin set
+  on some images only), or use an unsupported constraint or file ending.
+  See {doc}`structures`.
 
 If none of these fits, open a
 [GitHub issue](https://github.com/khegazy/popcornn/issues) with the full

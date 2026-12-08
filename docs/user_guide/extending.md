@@ -425,7 +425,8 @@ atoms), and returns a
 `energies` of shape `[N, 1]` and `forces` of shape `[N, D]`. The base class
 stores the system's data from the images as attributes you can use:
 `atomic_numbers`, `n_atoms`, `cell`, `pbc`, `tags`, `charge` and `spin`
-(each None for bare-coordinate images), and `device` and `dtype`.
+(each None for bare-coordinate images, and `charge` and `spin` also when
+the images do not set them), and `device` and `dtype`.
 
 This example is a two-dimensional double well with minima at $(\pm 1, 0)$
 and a saddle point at the origin:

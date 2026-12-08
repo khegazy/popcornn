@@ -198,17 +198,18 @@ whether it is safe for your system:
 
 | Potential | Neighbors across a cell face | Safe for |
 | --- | --- | --- |
-| `uma` | Built by fairchem, with periodic copies. | Molecules (`pbc` False on all three cell vectors) and periodic systems with `pbc` True on all three. Mixed `pbc`, such as `[True, True, False]`, fails (see below). |
+| `uma` | Built by fairchem, with periodic copies. | Molecules (`pbc` False on all three cell vectors) and periodic systems with `pbc` True on all three. Mixed `pbc`, such as `[True, True, False]`, needs fairchem-core 2.21.0 or later (see below). |
 | `lennard_jones`, `repel` | One periodic copy per atom pair (see below). | Exact for any cell if `cutoff` is set to at most half the smallest distance between opposite faces of the cell, along the periodic directions. |
 | `morse`, `harmonic` | None: plain distances between the wrapped positions. | `pbc` False, or a periodic system in which no atom crosses a cell face anywhere along the path. |
 | `mace`, `orb`, `newtonnet`, `ani`, `leftnet` | None: the neighbor list has no periodic copies. | `pbc` False. |
 
 - **`uma` and mixed `pbc`.** `ase.build.fcc111` and other slab builders set
-  `pbc = [True, True, False]`. fairchem's UMA model accepts only `pbc` that
-  is all True or all False, so such images fail at the first evaluation
-  with `AssertionError: We can only accept pbc that is all true or all
-  false`. For a slab with vacuum above it, set `atoms.pbc = True` on every
-  image; the vacuum then separates the slab from its periodic copy above.
+  `pbc = [True, True, False]`. fairchem-core 2.21.0 and later run UMA with
+  such `pbc`. Older versions accept only `pbc` that is all True or all
+  False, and popcornn then raises `ValueError` when it builds the
+  potential. With them, set `atoms.pbc = True` on every image of a slab
+  with vacuum above it; the vacuum then separates the slab from its
+  periodic copy above.
 - **`lennard_jones` and `repel`.** For each atom pair, the displacement is
   shifted by whole cell vectors into the range from −0.5 to 0.5 cell
   vectors along each periodic direction, and only that one copy of the
@@ -280,27 +281,35 @@ not move at all. Three consequences:
 (tags-charge-and-spin)=
 ## Tags, charge and spin
 
-These are read from the first image and must be the same in all images.
+These are read from the first image and must be the same in all images;
+a charge or spin set on some images but not on others counts as different.
 
 - **Tags** (`atoms.get_tags()`, integers, 0 by default in ASE) are copied
   to the output structures and passed to `uma`, but the UMA model code in
   fairchem-core 2.20.0 does not read them. Of the other potentials, only
   `escaip`, which does not currently work, passes them on. You do not need
   to relabel them, for example to the OC20 convention.
-- **Charge** (`atoms.info["charge"]`, the total charge, an integer, 0 if
-  missing) and **spin** (`atoms.info["spin"]`, an integer, 0 if missing,
-  without a warning) are passed only to `uma`, and they matter only for its
-  molecular task (`task_name: omol`): fairchem's documentation of its ASE
-  calculator (fairchem-core 2.20.0, `fairchem/core/calculate/ase_calculator.py`)
-  states that charge and spin are used only for the `omol` head. For
-  `omol`, fairchem expects the spin multiplicity $2S + 1$, so a
-  closed-shell singlet has `spin = 1`. Set it explicitly: popcornn passes 0
-  when it is missing, whereas fairchem's own ASE calculator would assume 1
-  for `omol`. A missing spin is not a valid multiplicity, and nothing
-  warns: on the reactant of `gg3.xyz`, UMA's energy with spin 0 differs
-  from that with spin 1 by 0.03 eV. For the other tasks (`oc20`, `omat`,
-  ...), leave both unset: popcornn's 0 and 0 are the values fairchem's
-  calculator uses for them. All of this is for `name: uma`. A stage that takes your own ASE calculator ({ref}`your-own-ase-calculator`) hands it your first image's `atoms.info` as given, so a missing charge or spin gets the calculator's own default, as on your own structures.
+- **Charge** (`atoms.info["charge"]`, the total charge, an integer) and
+  **spin** (`atoms.info["spin"]`, an integer) are passed only to `uma`, and
+  they matter only for its molecular task (`task_name: omol`): fairchem's
+  documentation of its ASE calculator (fairchem-core 2.20.0,
+  `fairchem/core/calculate/ase_calculator.py`) states that charge and spin
+  are used only for the `omol` head. For `omol`, fairchem expects the spin
+  multiplicity $2S + 1$, so a closed-shell singlet has `spin = 1`.
+  popcornn fills in no default: a charge or spin that your images do not
+  set gets fairchem's default, as with fairchem's own ASE calculator on
+  your structures. For `omol` that is charge 0 and spin 1, each with a
+  warning from fairchem; set both explicitly for an ion or an open-shell
+  molecule. A value you set, 0 included, is passed unchanged. Spin 0 is
+  not a multiplicity: on the reactant of `gg3.xyz`, UMA's energy with
+  spin 0 differs from that with spin 1 by 3.25 eV with `uma-s-1p2` and
+  0.03 eV with `uma-s-1p1`. For the other tasks (`oc20`, `omat`, ...),
+  leave both unset; fairchem uses 0 and 0 for them. This holds for
+  `name: uma` and for a stage that takes your own ASE calculator
+  ({ref}`your-own-ase-calculator`), which is handed your first image's
+  `atoms.info` as given. The structures popcornn returns carry the charge
+  and the spin in `atoms.info` only when your images set them
+  ({ref}`output-structures`).
 
 In an extended XYZ file, write them on each frame's comment line, as in
 the shipped `examples/configs/gg3.xyz`:

@@ -247,12 +247,13 @@ than both, the last stage ran with `track_ts` off, or `optimize_path` has
 not run.
 
 Every returned `ase.Atoms` carries the images' atomic numbers, cell,
-periodic boundary conditions, `FixAtoms` constraint, tags, and charge and
-spin in `atoms.info`. When your images had no charge or spin, the returned
-structures carry the defaults, `charge=0` and `spin=0`, and an XYZ file
-written from them says so; before reading such a file into UMA's `omol`
-task, set the spin to the real multiplicity. Positions are wrapped into the
-cell for periodic systems.
+periodic boundary conditions, `FixAtoms` constraint and tags, and the
+charge and spin in `atoms.info` if your images set them. popcornn writes no
+charge or spin that your images did not set, so a calculator you use on
+the returned structures, such as UMA's for a saddle-point refinement,
+fills in its own defaults as it did during the run
+({ref}`tags-charge-and-spin`). Positions are wrapped into the cell for
+periodic systems.
 
 To write them yourself:
 

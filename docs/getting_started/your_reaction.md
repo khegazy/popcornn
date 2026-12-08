@@ -85,13 +85,14 @@ details; in short:
   previous one, assuming that no atom moves more than half a cell between
   them; if one does, unwrap them yourself and set
   `unwrap_positions: false`. Of the MLIPs, only `uma` builds periodic
-  neighbors, and it needs `pbc` True along all three cell vectors (or all
-  False); for a molecule, set `pbc` False. See
+  neighbors; mixed `pbc`, such as a slab's `[True, True, False]`, needs
+  fairchem-core 2.21.0 or later. For a molecule, set `pbc` False. See
   {ref}`potentials-and-the-cell`.
 - For UMA's molecular task (`omol`), set the **charge and the spin
   multiplicity** on every structure (`charge=0 spin=1` on each frame's
   comment line of an extended XYZ file, or `atoms.info` in Python). A
-  missing spin silently becomes 0; see {ref}`tags-charge-and-spin`.
+  missing one gets fairchem's default, charge 0 and spin 1, with a
+  warning; see {ref}`tags-charge-and-spin`.
 
 ## 3. Run two stages
 

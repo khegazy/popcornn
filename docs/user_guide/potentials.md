@@ -125,7 +125,7 @@ the potential that needs it. All of them need `ase.Atoms` images.
 
 | `name` | Model | Install | Systems |
 | --- | --- | --- | --- |
-| `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems, with `pbc` all True or all False. |
+| `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems; mixed `pbc`, as for a slab, needs `fairchem-core` ≥ 2.21.0. |
 | `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `torch-cluster` (see the note below). | Molecules only. |
 | `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `torch-cluster`. | Molecules only. |
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only. |
@@ -176,16 +176,19 @@ Keys: `model_name`, a UMA checkpoint name such as `uma-s-1p1`, and
 required; see {class}`~popcornn.potentials.uma.UMAPotential`. In Python, your own `FAIRChemCalculator` as `{"calculator": calc}` replaces both, with its own task, precision, device and inference settings (see {ref}`your-own-ase-calculator`).
 
 The wrapper also passes the total charge, the spin and the tags from the
-images to the model. Only `omol` uses the charge and the spin, and you must
-set the spin multiplicity explicitly for it; the model does not use the
-tags (see {ref}`tags-charge-and-spin`). The model runs in the run's
+images to the model. Only `omol` uses the charge and the spin; a charge or
+spin the images do not set gets fairchem's default, for `omol` charge 0
+and spin multiplicity 1 with a warning, so set both for an ion or an
+open-shell molecule. The model does not use the tags (see
+{ref}`tags-charge-and-spin`). The model runs in the run's
 {confval}`initialization_params.dtype`.
 
 For a slab or a bulk crystal, choose the task that matches the system
-(`oc20` for adsorbates on surfaces, `omat` for inorganic materials) and set
-`pbc` True along all three cell vectors on every image; no charge or spin
-is needed. Mixed `pbc` such as `[True, True, False]`, which
-`ase.build.fcc111` sets, fails at the first evaluation (see
+(`oc20` for adsorbates on surfaces, `omat` for inorganic materials); no
+charge or spin is needed. Mixed `pbc` such as `[True, True, False]`, which
+`ase.build.fcc111` sets, needs fairchem-core 2.21.0 or later; with an older
+version, popcornn raises `ValueError` when it builds the potential, and
+`pbc` must be True along all three cell vectors on every image (see
 {ref}`potentials-and-the-cell`).
 
 ```yaml
