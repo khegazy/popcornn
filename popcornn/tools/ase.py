@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import ase
 import torch
 from ase import Atoms
@@ -200,17 +202,24 @@ def radius_graph(
         Periodic boundary conditions along the three cell vectors, shape
         ``[3]``, boolean.
     cutoff : float or None, default None
-        Pair distance in Å below which a pair is kept. With ``method="mic"``,
-        None keeps every pair.
+        Pair distance in Å below which a pair is kept. With ``method="mic"``
+        and ``pbc`` False along all three cell vectors, None keeps every
+        pair; with ``pbc`` True along any cell vector, a cutoff is required.
     max_neighbors : int or None, default None
         Largest number of neighbors per atom, used only by
         ``method="fairchem"``; -1 means no limit.
     method : str, default "mic"
-        ``"mic"`` lists each pair ``i < j`` of every configuration once,
-        with its displacement wrapped by ``wrap_positions(center=0.0)``:
-        one periodic copy per pair and none of an atom with itself, which
-        is a full periodic neighbor list only when ``cutoff`` is at most
-        half the cell's smallest face-to-face width.
+        ``"mic"`` lists each pair once. Without periodic boundary
+        conditions, these are the pairs ``i < j`` of every configuration.
+        With them, it is the full periodic neighbor list within
+        ``cutoff``, for any cutoff and cell shape: every periodic copy of
+        atom ``i`` closer than ``cutoff`` to atom ``j`` (``i < j``), and
+        every periodic copy of an atom closer than ``cutoff`` to the atom
+        itself, each pair of an atom with its own copy listed once
+        (the copy shifted by ``+n`` cell vectors and the one shifted by
+        ``-n`` are the same pair). This is the list that ASE's
+        ``ase.neighborlist.neighbor_list`` returns, without its two
+        directions of each pair.
         ``"fairchem"`` uses fairchem's ``generate_graph``.
 
     Returns
@@ -218,16 +227,21 @@ def radius_graph(
     dict
         With ``method="mic"``: ``"edge_index"`` (``[2, n_pairs]``, integer;
         atom indices run over the whole batch, configuration ``n`` owning
-        indices ``n * n_atoms`` to ``(n + 1) * n_atoms - 1``),
-        ``"edge_distance"`` (``[n_pairs]``, Å) and ``"edge_distance_vec"``
-        (``[n_pairs, 3]``, the vector from atom ``j`` to atom ``i``, in Å).
+        indices ``n * n_atoms`` to ``(n + 1) * n_atoms - 1``, and the pairs
+        are ordered by configuration), ``"edge_distance"`` (``[n_pairs]``,
+        Å) and ``"edge_distance_vec"`` (``[n_pairs, 3]``, the vector from
+        atom ``j`` to the periodic copy of atom ``i``, in Å; for a pair of
+        an atom with its own copy, ``i`` equals ``j`` and the vector is a
+        sum of whole cell vectors).
         With ``method="fairchem"``: the dictionary returned by
         ``fairchem.core.graph.compute.generate_graph``.
 
     Raises
     ------
     ValueError
-        If ``method`` is neither ``"mic"`` nor ``"fairchem"``.
+        If ``method`` is neither ``"mic"`` nor ``"fairchem"``, or if
+        ``method="mic"``, ``pbc`` is True along any cell vector and
+        ``cutoff`` is None.
     """
     if method == "mic":
         return _radius_graph_mic(positions, cell, pbc, cutoff)
@@ -243,13 +257,24 @@ def _radius_graph_mic(
     pbc: torch.Tensor,
     cutoff: float | None = None,
 ) -> dict[str, torch.Tensor]:
-    """List every atom pair ``i < j`` of every configuration once, with its wrapped displacement, optionally cut off.
+    """List the atom pairs within the cutoff, with periodic copies when ``pbc`` is set.
 
     Used by ``radius_graph(method="mic")``; arguments and returned dictionary
-    are described there. All ``n_atoms * (n_atoms - 1) / 2`` pairs per
-    configuration are formed before the cutoff is applied, so the cost grows
-    with the square of the number of atoms.
+    are described there. Without periodic boundary conditions, all
+    ``n_atoms * (n_atoms - 1) / 2`` pairs per configuration are formed before
+    the cutoff is applied, so the cost grows with the square of the number of
+    atoms. With them, the pairs are formed for every cell offset that can
+    hold a copy within the cutoff (see :func:`_radius_graph_periodic`).
     """
+    if pbc is not None and pbc.any():
+        if cutoff is None:
+            raise ValueError(
+                "A periodic neighbor list needs a cutoff: with periodic boundary "
+                "conditions every atom has infinitely many periodic copies, so "
+                "there is no finite sum over all pairs. Set the potential's cutoff."
+            )
+        return _radius_graph_periodic(positions, cell, pbc, cutoff)
+
     device = positions.device
     n_data, n_atoms, _ = positions.shape
 
@@ -264,13 +289,6 @@ def _radius_graph_mic(
     edge_index = edge_index.view(2, -1)
     positions_flat = positions.view(-1, 3)
     disp = positions_flat[edge_index[0]] - positions_flat[edge_index[1]]
-
-    # For periodic systems, wrapping the displacement into [-0.5, 0.5) of the
-    # cell (center=0.0) gives the nearest periodic copy for every pair closer
-    # than half the cell's smallest face-to-face width, which is all a cutoff
-    # no larger than that half-width needs.
-    if pbc.any():
-        disp = wrap_positions(disp, cell, pbc, center=0.0)
 
     # Create graph based on cutoff distance
     dist = torch.norm(disp, dim=-1)
@@ -287,6 +305,86 @@ def _radius_graph_mic(
         "edge_index": edge_index,
         "edge_distance": edge_distance,
         "edge_distance_vec": edge_distance_vec,
+    }
+
+
+def _radius_graph_periodic(
+    positions: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
+    cutoff: float,
+) -> dict[str, torch.Tensor]:
+    """List every periodic copy of every atom pair within the cutoff, each pair once.
+
+    Each displacement ``x_i - x_j`` is first wrapped into
+    ``[-0.5, 0.5)`` of the cell along the periodic directions (by
+    :func:`wrap_positions` with ``center=0.0``), so that the positions need
+    not lie inside the cell. A copy within ``cutoff`` then differs from it by
+    at most ``ceil(cutoff / w_k)`` cell vectors along periodic direction
+    ``k``, where ``w_k`` is the cell's face-to-face width along that
+    direction (its volume divided by the area of the opposite faces). Every
+    such offset ``n`` is tried, for every pair ``i < j`` and, with ``n``
+    nonzero and in one half of the offsets (its first nonzero component
+    positive), for every atom with its own copy. Pairs beyond ``cutoff`` are
+    then dropped. The distances are differentiable with respect to the
+    positions.
+    """
+    device = positions.device
+    dtype = positions.dtype
+    n_data, n_atoms, _ = positions.shape
+
+    # Face-to-face width along cell vector k: 1 / |column k of cell^-1|,
+    # since the fractional coordinate along k is x . (column k of cell^-1).
+    widths = 1.0 / torch.linalg.norm(torch.linalg.inv(cell), dim=0)
+    n_max = [
+        math.ceil(float(cutoff) / width) if periodic else 0
+        for width, periodic in zip(widths.tolist(), pbc.tolist(), strict=True)
+    ]
+    offsets = torch.cartesian_prod(
+        *[torch.arange(-n, n + 1, device=device) for n in n_max]
+    ).view(-1, 3)
+    # One of each pair n, -n of nonzero offsets: the first nonzero component
+    # is positive.
+    first_nonzero = torch.where(
+        offsets[:, 0] != 0,
+        offsets[:, 0],
+        torch.where(offsets[:, 1] != 0, offsets[:, 1], offsets[:, 2]),
+    )
+    self_offsets = offsets[first_nonzero > 0]
+    shifts = offsets.to(dtype) @ cell  # [M, 3]
+    self_shifts = self_offsets.to(dtype) @ cell  # [M_self, 3]
+
+    # Pairs i < j, each at every offset, then each atom with its own copies.
+    pairs = torch.triu_indices(n_atoms, n_atoms, offset=1, device=device)
+    disp = positions[:, pairs[0]] - positions[:, pairs[1]]  # [N, P, 3]
+    disp = wrap_positions(disp, cell, pbc, center=0.0)
+    disp = (disp[:, :, None, :] + shifts[None, None]).reshape(n_data, -1, 3)
+    atoms = torch.arange(n_atoms, device=device)
+    # x_i - x_i is zero but keeps the self pairs in the autograd graph.
+    self_disp = positions - positions  # [N, n_atoms, 3]
+    self_disp = (self_disp[:, :, None, :] + self_shifts[None, None]).reshape(
+        n_data, -1, 3
+    )
+    disp = torch.cat([disp, self_disp], dim=1)  # [N, E, 3]
+    index = torch.cat(
+        [
+            pairs.repeat_interleave(len(offsets), dim=1),
+            atoms.repeat_interleave(len(self_offsets)).expand(2, -1),
+        ],
+        dim=1,
+    )  # [2, E]
+
+    # Keep the pairs within the cutoff; flattening the [N, E] mask row by row
+    # keeps the pairs ordered by configuration.
+    dist = torch.linalg.norm(disp, dim=-1)  # [N, E]
+    mask = dist < cutoff
+    config, edge = mask.nonzero(as_tuple=True)
+    edge_index = index[:, edge] + config[None, :] * n_atoms
+
+    return {
+        "edge_index": edge_index,
+        "edge_distance": dist[mask],
+        "edge_distance_vec": disp[mask],
     }
 
 

@@ -21,11 +21,10 @@ class LennardJones(BasePotential):
        - \left(\frac{\sigma}{r_{ij}}\right)^{6}\right],
 
     where :math:`r_{ij}` is the distance between atoms :math:`i` and :math:`j`. For periodic
-    systems, each pair's displacement is shifted by whole cell vectors into
-    the range from -0.5 to 0.5 cell vectors along each periodic direction,
-    and only that one copy of the pair is counted. This equals a full
-    periodic sum only when ``cutoff`` is at most half the cell's smallest
-    face-to-face width; see
+    systems, the sum runs over every periodic copy within ``cutoff``,
+    including the pairs of an atom with its own copies, as ASE's
+    ``LennardJones`` calculator (with ``smooth=False``) sums it, for any
+    cutoff and cell shape; a ``cutoff`` is then required. See
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`. It is selected with ``name: lennard_jones`` and needs
     images given as ``ase.Atoms``. Forces are computed analytically, and the
     energy and force of each pair are also returned as decomposed terms.
@@ -43,8 +42,10 @@ class LennardJones(BasePotential):
             Distance :math:`\sigma` at which the pair energy is zero, in Å.
         cutoff : float or None, default None
             Pair distance in Å beyond which pairs are ignored. Each pair
-            energy is then shifted so that it is zero at the cutoff. If None,
-            every pair is included.
+            energy is then shifted so that it is zero at the cutoff, as
+            ASE's ``LennardJones`` with ``smooth=False`` does. If None, every
+            pair is included, which is possible only without periodic
+            boundary conditions.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.potentials.base_potential.BasePotential`.
@@ -54,9 +55,20 @@ class LennardJones(BasePotential):
         AssertionError
             If the images carry no atomic numbers (they were not
             ``ase.Atoms``).
+        ValueError
+            If the images are periodic along any cell vector and ``cutoff``
+            is None: the sum over all periodic copies has no finite value
+            without a cutoff.
         """
         super().__init__(**kwargs)
         assert self.n_atoms is not None, "Number of atoms must be defined."
+        if cutoff is None and self.pbc is not None and self.pbc.any():
+            raise ValueError(
+                "lennard_jones needs a cutoff for periodic images: the sum over "
+                "all periodic copies has no finite value without one. Set "
+                "potential_params.cutoff, for example to 3 * sigma as ASE's "
+                "LennardJones calculator does by default."
+            )
         self.epsilon = epsilon
         self.sigma = sigma
         self.cutoff = cutoff
@@ -74,7 +86,8 @@ class LennardJones(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]`` in eV, ``forces`` ``[N, D]`` in eV/Å,
             ``energies_decomposed`` ``[N, K]`` and ``forces_decomposed``
-            ``[N, K, D]``, with one term per pair inside the cutoff. When the
+            ``[N, K, D]``, with one term per pair inside the cutoff (for a
+            periodic system, one per periodic copy of a pair). When the
             number of such pairs differs between configurations, ``K`` is the
             largest number and the missing terms are zero.
         """
