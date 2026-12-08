@@ -90,6 +90,38 @@ def test_constant(dtype, device):
     assert potential_output.forces_decomposed is None
 
 
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_schwefel_standard_offset(dim):
+    """``schwefel`` is the standard Schwefel 26: each of the D terms carries
+    418.9829, so E(0) = 418.9829 D (837.9658 in 2D; it used to be 418.9829 D^2)
+    and the global minimum, every x_i = 420.9687, has an energy near 0."""
+    cpu, dtype = torch.device("cpu"), torch.float64
+    images = process_images([[0.0] * dim, [1.0] * dim], device=cpu, dtype=dtype)
+    potential = get_potential("schwefel", images=images, device=cpu, dtype=dtype)
+
+    origin = potential(torch.zeros(1, dim, dtype=dtype, requires_grad=True))
+    torch.testing.assert_close(
+        origin.energies,
+        torch.tensor([[418.9829 * dim]], dtype=dtype),
+        rtol=0.0,
+        atol=1e-12,
+    )
+    torch.testing.assert_close(
+        origin.energies_decomposed,
+        torch.full((1, dim), 418.9829, dtype=dtype),
+        rtol=0.0,
+        atol=1e-12,
+    )
+    if dim == 2:
+        assert origin.energies.item() == pytest.approx(837.9658, rel=0.0, abs=1e-12)
+
+    # 420.9687 is the minimizer to 4 decimals: each term is 1.27e-5 above 0 there,
+    # with a force of 1.17e-5.
+    minimum = potential(torch.full((1, dim), 420.9687, dtype=dtype, requires_grad=True))
+    assert abs(minimum.energies.item()) <= 2e-5 * dim
+    assert minimum.forces.abs().max().item() <= 2e-5
+
+
 def test_muller_brown(dtype, device):
     images = process_images(
         str(IMAGES_DIR / "muller_brown.json"), device=device, dtype=dtype

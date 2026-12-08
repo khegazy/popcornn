@@ -15,15 +15,14 @@ class Schwefel(BasePotential):
 
     .. math::
 
-       E(x) = \sum_{i=1}^{D} E_i, \qquad
-       E_i = 418.9829\,D - x_i \sin\sqrt{|x_i|}.
+       E(x) = \sum_{i=1}^{D} E_i = 418.9829\,D - \sum_{i=1}^{D} x_i \sin\sqrt{|x_i|},
+       \qquad E_i = 418.9829 - x_i \sin\sqrt{|x_i|}.
 
-    The usual form adds the constant :math:`418.9829\,D` once, so that the global
-    minimum is near 0 (Schwefel 26 in A. Gavana's global optimization
-    benchmarks, see References); here it is added in every one of the :math:`D`
-    terms, which shifts every energy by the same constant and changes no
-    force or barrier. The many local minima make it a stress test for path
-    optimization. Coordinates and energies are unitless. It is selected with
+    This is the standard form (Schwefel 26 in A. Gavana's global optimization
+    benchmarks, see References): each term carries :math:`418.9829`, so the
+    total adds :math:`418.9829\,D` once, and the global minimum, at
+    :math:`x_i \approx 420.9687` for every :math:`i`, has an energy near 0.
+    The many local minima make it a stress test for path optimization. Coordinates and energies are unitless. It is selected with
     ``name: schwefel`` and takes no arguments besides ``images``, ``device``
     and ``dtype``. Because the energy is a sum of terms, it also returns the
     decomposed energies and forces (``K = D``), so it can be used with
@@ -62,10 +61,10 @@ class Schwefel(BasePotential):
             ``energies`` ``[N, 1]``, ``energies_decomposed`` ``[N, D]``,
             ``forces`` ``[N, D]`` and ``forces_decomposed`` ``[N, D, D]``.
         """
-        dim = positions.shape[-1]
-        offset = 418.9829 * dim
-        sinusiods = positions * torch.sin(torch.sqrt(torch.abs(positions)))
-        energies_decomposed = offset - sinusiods
+        # Each of the D terms carries 418.9829, so the total adds 418.9829 * D.
+        offset = 418.9829
+        sinusoids = positions * torch.sin(torch.sqrt(torch.abs(positions)))
+        energies_decomposed = offset - sinusoids
         energies = torch.sum(energies_decomposed, dim=-1, keepdim=True)
         forces = self.calculate_conservative_forces(energies, positions)
         forces_decomposed = self.calculate_conservative_forces_decomposed(
