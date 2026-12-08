@@ -323,9 +323,9 @@ published file of this form: build the model with the LEFTNet code, load
 your trained weights, and save the whole model with
 `torch.save(model, path)`.
 
-The wrapper encodes each atom's element as one of H, C, N or O; an atom of
-any other element gets an all-zero encoding, so the energies are
-meaningless for such molecules.
+The wrapper encodes each atom's element as LEFTNet's T1x training did, as
+one of H, C, N and O (the elements of T1x), and raises `ValueError` for
+images that contain any other element.
 
 ### `ani`
 

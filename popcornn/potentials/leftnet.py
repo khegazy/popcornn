@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import torch
+from ase.data import chemical_symbols
 from torch.nn.functional import one_hot
 from torch_geometric.data import Data
 
 from .base_potential import BasePotential, PotentialOutput
+
+# H, C, N and O: the elements of T1x, on which LEFTNet was trained.
+_SUPPORTED_ATOMIC_NUMBERS = (1, 6, 7, 8)
 
 
 class LeftNetPotential(BasePotential):
@@ -16,9 +20,9 @@ class LeftNetPotential(BasePotential):
     between neighboring atoms in a way that respects rotations and
     translations of the molecule. This wrapper loads a whole LEFTNet model
     saved with ``torch.save`` and calls it on a batched graph. Each atom's
-    element is encoded as a one-hot vector over H, C, N and O only, so atoms
-    of any other element get an all-zero encoding; use it only for molecules
-    made of these elements. No cell or periodic boundary conditions are
+    element is encoded as a one-hot vector as in LEFTNet's training on T1x,
+    whose molecules contain only H, C, N and O, so the wrapper raises
+    ``ValueError`` for images with any other element. No cell or periodic boundary conditions are
     passed to the model, so it raises ``ValueError`` for images that are
     periodic along any cell vector (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
@@ -57,9 +61,19 @@ class LeftNetPotential(BasePotential):
         Raises
         ------
         ValueError
-            If the images are periodic along any cell vector.
+            If the images contain an element other than H, C, N and O, or are
+            periodic along any cell vector.
         """
         super().__init__(**kwargs)
+        unsupported = sorted(
+            set(self.atomic_numbers.tolist()) - set(_SUPPORTED_ATOMIC_NUMBERS)
+        )
+        if unsupported:
+            raise ValueError(
+                "The leftnet potential supports only H, C, N and O, the elements of "
+                "its T1x training data; the images also contain "
+                f"{', '.join(chemical_symbols[z] for z in unsupported)}."
+            )
         if self.pbc is not None and self.pbc.any():
             raise ValueError(
                 "The leftnet potential passes no cell to the model, so it cannot "
@@ -69,10 +83,11 @@ class LeftNetPotential(BasePotential):
             )
         self.model = self._load_model(model_path)
         self.use_autograd = use_autograd
-        # Keep the one-hot columns of H, C, N, O and atomic number 0, in this
-        # order; every other element maps to a row of zeros.
+        # LEFTNet's training encoding, in this order: H, C, N, O and F. The
+        # fifth column (F) was always zero in the T1x training data, and the
+        # check above admits only H, C, N and O, so it is always zero here too.
         self.one_hots = one_hot(self.atomic_numbers, num_classes=118)[
-            :, [1, 6, 7, 8, 0]
+            :, [1, 6, 7, 8, 9]
         ].to(self.dtype)
 
     def forward(self, positions):

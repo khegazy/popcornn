@@ -193,3 +193,38 @@ def test_mace_by_name_keeps_every_neighbor(tmp_path):
             rtol=0,
             atol=1e-9,
         )
+
+
+# ---------------------------------------------------------------------------
+# leftnet: H, C, N and O only.
+# ---------------------------------------------------------------------------
+
+
+def test_leftnet_rejects_other_elements(tmp_path):
+    """leftnet raises for elements outside H, C, N and O, naming them, before it loads its model."""
+    atoms = molecule("CH3CH2OH")
+    atoms.symbols[0] = "S"
+    atoms.symbols[3] = "F"
+    images = process_images([atoms, atoms], device=CPU, dtype=torch.float64)
+    with pytest.raises(ValueError, match=r"H, C, N and O.*contain F, S\.$"):
+        get_potential(
+            "leftnet",
+            model_path=str(tmp_path / "never_loaded.pt"),
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+
+
+def test_leftnet_takes_h_c_n_o(tmp_path):
+    """A molecule of H, C, N and O passes the element check and gets as far as loading the model."""
+    atoms = molecule("CH3CONH2")  # acetamide: H, C, N and O
+    images = process_images([atoms, atoms], device=CPU, dtype=torch.float64)
+    with pytest.raises(FileNotFoundError):
+        get_potential(
+            "leftnet",
+            model_path=str(tmp_path / "missing.pt"),
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
