@@ -68,9 +68,8 @@ class SoftOneHotPath(BasePath):
         Parameters
         ----------
         n : int, default 128
-            Number of bumps. Must be at least 2: ``n = 1`` raises
-            ``ZeroDivisionError``, and ``n`` of 0 or less is not checked
-            and gives a meaningless path.
+            Number of bumps, at least 2, since the spacing between the
+            initial centers is :math:`2/(n - 1)`.
         k : float, default 1.0
             Initial standard deviation of each Gaussian in units of the
             spacing between centers. Larger values give broader, more
@@ -86,11 +85,16 @@ class SoftOneHotPath(BasePath):
 
         Raises
         ------
-        ZeroDivisionError
-            If ``n`` is 1.
+        ValueError
+            If ``n`` is less than 2.
         """
         super().__init__(**kwargs)
         self.n = int(n)
+        if self.n < 2:
+            raise ValueError(
+                f"SoftOneHotPath needs n >= 2 bumps, since the initial centers are "
+                f"spaced 2 / (n - 1) apart; got n={n!r}."
+            )
         self.k = float(k)
 
         D = self.final_position.shape[-1]

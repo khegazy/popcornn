@@ -97,6 +97,22 @@ def test_linear_forces_without_requires_grad(dtype, device):
     )
 
 
+@pytest.mark.parametrize("n", [1, 0, -1])
+def test_soft_one_hot_needs_two_bumps(n):
+    """``n < 2`` raises a ``ValueError`` naming ``n`` (``n = 1`` used to divide by
+    zero, and ``n = 0`` to give a degenerate path silently)."""
+    cpu, dtype = torch.device("cpu"), torch.float64
+    images = process_images(
+        str(IMAGES_DIR / "muller_brown.json"), device=cpu, dtype=dtype
+    )
+    with pytest.raises(ValueError, match=rf"n >= 2 .* got n={n}\."):
+        get_path("soft_one_hot", n=n, images=images, device=cpu, dtype=dtype)
+    # The smallest valid n gives a path through both endpoints.
+    path = get_path("soft_one_hot", n=2, images=images, device=cpu, dtype=dtype)
+    positions = path(torch.tensor([0.0, 1.0], dtype=dtype)).positions
+    torch.testing.assert_close(positions, images.positions, rtol=0.0, atol=1e-12)
+
+
 def test_mlp(dtype, device, caplog):
     caplog.set_level(logging.DEBUG, logger="popcornn")
     images = process_images(
