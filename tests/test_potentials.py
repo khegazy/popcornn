@@ -61,6 +61,35 @@ def test_sphere(dtype, device):
     assert potential_output.forces_decomposed is None
 
 
+def test_constant(dtype, device):
+    """``constant`` returns ``[N, 1]`` energies equal to ``scale`` and zero forces,
+    with the dtype and device of the positions (it used to raise ``AttributeError``)."""
+    images = process_images(str(IMAGES_DIR / "sphere.json"), device=device, dtype=dtype)
+    potential = get_potential(
+        "constant", scale=2.5, images=images, device=device, dtype=dtype
+    )
+    positions = torch.tensor(
+        [[0.0, 1.0], [0.5, -2.0], [3.0, 4.0]], device=device, dtype=dtype
+    )
+
+    potential_output = potential(positions)
+    assert potential_output.energies.shape == (3, 1)
+    assert potential_output.energies.device.type == device.type
+    assert potential_output.energies.dtype == dtype
+    torch.testing.assert_close(
+        potential_output.energies,
+        torch.full((3, 1), 2.5, device=device, dtype=dtype),
+        rtol=0.0,
+        atol=0.0,
+    )
+    assert potential_output.forces.shape == (3, 2)
+    assert potential_output.forces.device.type == device.type
+    assert potential_output.forces.dtype == dtype
+    assert not potential_output.forces.any()
+    assert potential_output.energies_decomposed is None
+    assert potential_output.forces_decomposed is None
+
+
 def test_muller_brown(dtype, device):
     images = process_images(
         str(IMAGES_DIR / "muller_brown.json"), device=device, dtype=dtype

@@ -79,12 +79,11 @@ With a calculator, `potential_params` takes no other key. popcornn hands the cal
 (built-in-analytic-potentials)=
 ## Built-in analytic and pair potentials
 
-These need no extra package. The first four are analytic surfaces (and
-`constant` is meant to be one): they take bare coordinates as
-{ref}`images <accepted-inputs>` and are unitless, and they are useful for
-checking a setup in seconds on a CPU. The last four are pair potentials for
-atoms: they need `ase.Atoms` images and use Å and eV, except `repel`, whose
-energy is unitless.
+These need no extra package. The first five are analytic surfaces: they
+take bare coordinates as {ref}`images <accepted-inputs>` and are unitless,
+and they are useful for checking a setup in seconds on a CPU. The last four
+are pair potentials for atoms: they need `ase.Atoms` images and use Å and
+eV, except `repel`, whose energy is unitless.
 
 | `name` | What it is |
 | --- | --- |
@@ -92,18 +91,19 @@ energy is unitless.
 | `wolfe_schlegel` | A two-dimensional quartic surface of the Wolfe–Quapp type ({class}`~popcornn.potentials.wolfe_schlegel.WolfeSchlegel`), $E = 10\,(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.2x + 0.1y)$, with three minima and three saddle points, so a path can cross different saddles. The term $0.2x$ differs from the published surface, whose coefficient the developers give as 0.3 (Quapp, 2005, [doi:10.1063/1.1885467](https://doi.org/10.1063/1.1885467); not rechecked against the paper); with 0.3 the stationary points move by about 0.03. |
 | `schwefel` | The Schwefel function ({class}`~popcornn.potentials.schwefel.Schwefel`), a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. Its usual form adds the constant $418.9829\,D$ once (Schwefel 26 in A. Gavana's [global optimization benchmarks](http://infinity77.net/global_optimization/test_functions_nd_S.html)); popcornn adds it in every one of the $D$ terms, which shifts every energy by the same constant and changes no force or barrier. |
 | `sphere` | A quadratic bowl ({class}`~popcornn.potentials.sphere.Sphere`), $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
-| `constant` | Meant to be a flat surface of energy `scale` with zero force ({class}`~popcornn.potentials.constant.Constant`). **It does not work:** its `forward` raises `AttributeError`, so it cannot be used. |
+| `constant` | A flat surface ({class}`~popcornn.potentials.constant.Constant`): the energy `scale` (default 1.0) and zero force everywhere, in any number of dimensions. Every path has the same energy on it; it checks the machinery, not a reaction. |
 | `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potentials.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell each pair is counted once, which is exact only with a small enough `cutoff` (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
 | `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potentials.morse.MorsePotential`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
 | `harmonic` | A test surface, like `morse` ({class}`~popcornn.potentials.harmonic.HarmonicPotential`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
 | `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.RepelPotential`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
 
-The analytic surfaces take no keys besides `name`. For the pair potentials,
-distances are in Å and energies in eV (unitless for `repel`), and $r_0$ is
-the sum of the two atoms' covalent radii from `ase.data.covalent_radii`;
-each class's page gives its formula and keys. The pair potentials and
-`schwefel` also return their energy and force split into terms (one per
-atom pair, or per coordinate), which the `geodesic` integrand needs.
+The analytic surfaces take no keys besides `name`, except `scale` for
+`constant`. For the pair potentials, distances are in Å and energies in eV
+(unitless for `repel`), and $r_0$ is the sum of the two atoms' covalent
+radii from `ase.data.covalent_radii`; each class's page gives its formula
+and keys. The pair potentials and `schwefel` also return their energy and
+force split into terms (one per atom pair, or per coordinate), which the
+`geodesic` integrand needs.
 
 **`repel` and the paper.** `repel`'s `alpha` and `beta` default to the
 values of Hegazy et al., 2026,
