@@ -15,15 +15,18 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 import torch
+from ase.constraints import FixAtoms
+from ase.io import read
 from scipy.optimize import brentq
 
+from popcornn import Popcornn
 from popcornn.paths import get_path
 from popcornn.paths.base_path import BasePath
 from popcornn.potentials import get_potential
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
 from popcornn.tools import PathIntegrator, SamplesCache, process_images
 from popcornn.tools.images import Images
-from tests import TEST_SEED, starting_mesh
+from tests import IMAGES_DIR, TEST_SEED, starting_mesh
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -361,3 +364,58 @@ def test_no_peak_through_the_integrator(method, dtype, cheap_integrator_params):
     )
     _search(path, integrator.integrate_path(path).samples)
     _assert_no_ts(path, n_peaks=0)
+
+
+def test_ts_force_metrics_leave_out_fixed_atoms(capsys, cheap_integrator_params):
+    """2.5: ``ts_force_norm`` and ``ts_force_mag`` are those of ``get_ts().get_forces()``, which zeroes fixed atoms.
+
+    The path cannot move atoms fixed by ``FixAtoms``, so the force on them
+    can stay large; ASE, NEB and Sella leave them out. Before, the progress
+    table, the stage-end line, the metrics file and ``ts_force_mag`` included
+    them (``ts_force_norm`` 310 instead of 203 on this run).
+    """
+    fixed = [0, 1, 2, 3, 4]
+    frames = read(str(IMAGES_DIR / "hard.xyz"), index=":")
+    frames[-1].positions[fixed] = frames[0].positions[fixed]
+    for atoms in frames:
+        atoms.set_constraint(FixAtoms(indices=fixed))
+    mep = Popcornn(
+        images=frames,
+        path_params={"name": "mlp", "width": 8, "depth": 2},
+        device="cpu",
+        dtype="float64",
+    )
+    mep.optimize_path(
+        {
+            "potential_params": {"name": "morse"},
+            "integrator_params": {
+                **cheap_integrator_params,
+                "integrate_gradient": False,
+                "path_integrand_names": ["pvre"],
+            },
+            "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
+            "num_optimizer_iterations": 2,
+            "track_ts": True,
+        }
+    )
+    path = mep.path
+    raw = path.ts_force.numpy().reshape(-1, 3)
+    # The fixed atoms carry a large force, so the check below means something.
+    assert np.linalg.norm(raw[fixed], axis=1).max() > 1.0
+
+    forces = mep.get_ts().get_forces()
+    assert np.array_equal(forces[fixed], np.zeros((len(fixed), 3)))
+    norm = np.linalg.norm(forces)
+    fmax = np.linalg.norm(forces, axis=1).max()
+    # get_ts evaluates the potential again at the TS, so the two agree up to
+    # the rounding of that second evaluation.
+    tol = {"rtol": 1e-12, "atol": 0}
+    np.testing.assert_allclose(path.ts_metrics()["ts_force_norm"], norm, **tol)
+    np.testing.assert_allclose(path.ts_force_mag.item(), fmax, **tol)
+    assert path.ts_metrics()["ts_force_norm"] < np.linalg.norm(raw)
+
+    # The stage-end line is written after a last TS search on the final path;
+    # the progress table and the metrics file read the same ts_metrics on
+    # each iteration's path.
+    screen = capsys.readouterr().out.splitlines()
+    assert screen[-1].endswith(f"ts_force_norm={norm:.4f}"), screen[-1]
