@@ -1320,19 +1320,21 @@ BENCHMARK_CASES = [
 # runs (float64, CPU, fixed seed and starting mesh) are bit-identical, at any
 # thread count. A rounding-level change grows little over the 150 steps:
 # multiplying every starting weight by 1 + 1e-15 * N(0, 1) (three draws, every
-# case, 2026-12-02) changed each quantity by at most the value in the comment.
+# case, 2026-12-02; the wolfe_schlegel cases again on the 0.3x surface, three
+# other draws, 2026-12-07) changed each quantity by at most the value in the
+# comment.
 # Each limit is the smallest {1, 2, 5} x 10^k at least 10 times that; time is
 # exact. A change that flips one of padaquad's accept-or-split decisions would
 # move a run by more, so a machine whose rounding does that fails here too.
 BENCHMARK_LIMIT = {
     "time": 0.0,  # 0
-    "positions": 5e-15,  # 4.9e-16
+    "positions": 1e-14,  # 5.2e-16 (wolfe_schlegel, linear)
     "velocities": 2e-14,  # 1.7e-15
     "energies": 1e-14,  # 1.0e-15
     "forces": 5e-14,  # 2.3e-15
     "ts_time": 5e-15,  # 2.2e-16
     "ts_positions": 2e-13,  # 1.6e-14
-    "ts_energies": 2e-13,  # 1.2e-14
+    "ts_energies": 2e-13,  # 1.5e-14 (wolfe_schlegel, linear)
     "ts_velocities": 5e-15,  # 3.6e-16
     "ts_forces": 1e-13,  # 6.4e-15
 }

@@ -190,7 +190,7 @@ def test_wolfe(dtype, device):
     assert torch.allclose(
         potential_output.energies,
         torch.tensor(
-            [[-64.81812976863], [-0.04301175469875001], [-66.45448705023]],
+            [[-63.689565065826244], [-0.09114545207229055], [-67.62452573703426]],
             device=device,
             dtype=dtype,
         ),
@@ -205,15 +205,18 @@ def test_wolfe(dtype, device):
         potential_output.forces,
         torch.tensor(
             [
-                [0.0032145200000005536, 0.04517024000000619],
-                [-2.614820315, -1.194996355],
-                [-0.0003081600000115481, -0.06473332000001358],
+                [-3.008557396832e-05, -5.382263396704e-05],
+                [-3.9575217234134867, -1.077707256251024],
+                [-6.58347329536e-06, 1.017568409988e-05],
             ],
             device=device,
             dtype=dtype,
         ),
         atol=1e-3,
     )
+    # The endpoints are the minima of the 0.3x surface (Quapp 2005, Eq. 11) to
+    # 6 decimals: the force there is below 1e-3 (6e-5 and 1e-5 in exact arithmetic).
+    assert potential_output.forces[[0, 2]].norm(dim=-1).max().item() <= 1e-3
     assert potential_output.forces.grad_fn is not None
     assert potential_output.forces_decomposed is None
 

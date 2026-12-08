@@ -80,13 +80,18 @@ SYSTEMS = {
 }
 WEIGHTS = ("zero", "random")
 
-# (L - grid total variation) / L. Measured at most 3.9e-9 (muller_brown, zero
-# weights); the lower bound allows rounding (LJ13 +2.3e-15). Plan 01, Fact 1.
+# (L - grid total variation) / L. Measured at most 4.4e-9 (wolfe, zero weights,
+# 2026-12-07); the lower bound allows rounding (LJ13 +2.3e-15). Plan 01, Fact 1.
 GRID_TV_LIMITS = (-1e-12, 1e-8)
-# Pre-0.2.0 values from tests_ongoing/test_integrators.py (removed after 0.6.0;
-# see the git history), zero weights. They carry
-# the old integrator's error, including the edge-gap blind spot (#104): measured
-# 3.8e-8, 1.9e-7 and below 1e-10 for L, and 1.2e-6 for the muller_brown gradient.
+# Values at zero weights from outside popcornn's path integrator. muller_brown and
+# LJ13: pre-0.2.0 values from tests_ongoing/test_integrators.py (removed after
+# 0.6.0; see the git history), which carry the old integrator's error, including
+# the edge-gap blind spot (#104): measured 3.8e-8 and below 1e-10 for L, and 1.2e-6
+# for the muller_brown gradient. wolfe: the total variation of E along the straight
+# line, a quartic in t, from its one turning point (t = 0.494374) found with mpmath
+# at 50 digits, on the 0.3x surface (Quapp 2005, Eq. 11). The same computation on
+# the old 0.2x surface and endpoints gives 131.1924330, 1.9e-7 from the pre-0.2.0
+# value 131.1924080 that it replaces.
 LEGACY_LOSS_RTOL = 1e-6
 LEGACY_GRAD_RTOL = 1e-5
 LEGACY = {
@@ -94,11 +99,12 @@ LEGACY = {
         234.27849339874268,
         torch.tensor([36.29373537, 18.90991724], dtype=torch.float64),
     ),
-    "wolfe": (131.19240801706766, None),  # its old gradient is off by about 5e-5
+    "wolfe": (131.16500905543605, None),
     "LJ13": (18.8414107735614, None),
 }
-# Central differences of eq. 1 against eq. 3, relative to |∂L/∂θ|: worst 9.3e-11
-# (wolfe) at h = 1e-4, which minimizes truncation plus rounding. Plan 01, Fact 3.
+# Central differences of eq. 1 against eq. 3, relative to |∂L/∂θ|: worst 7.2e-12
+# (wolfe, 2026-12-07) at h = 1e-4, which minimizes truncation plus rounding. Plan 01,
+# Fact 3.
 FD_STEP = 1e-4
 FD_GRAD_TOL = 1e-9
 FD_DIRECTIONS = 3
@@ -226,7 +232,7 @@ def _exact_reference(system: str, weights: str) -> ExactReference:
 )
 def test_exact_reference(system: str, weights: str) -> None:
     """The exact reference is right: total variation on a dense grid, the sphere's
-    closed form and the pre-0.2.0 numbers at zero weights, and central finite
+    closed form and the ``LEGACY`` numbers at zero weights, and central finite
     differences of L at random weights."""
     ref = _exact_reference(system, weights)
     low, high = GRID_TV_LIMITS
@@ -277,17 +283,18 @@ def test_exact_reference(system: str, weights: str) -> None:
 # Largest single call is 231 points; 500**2 * 128 = 3.2e7 (plan 00 memory rule).
 MAX_BATCH = 500
 MESH_SEEDS = range(10)  # CI runs TEST_SEED; the other meshes are slow cases
-# The float64 loss of muller_brown and wolfe has one error source, a turning point next to
+# The float64 loss of muller_brown has one error source, a turning point next to
 # an endpoint (plan 01, Fact 4; #104). Its worst case is the same in both float64
-# settings (zero weights 3.8e-8 and 1.9e-7, random weights 3.3e-8 and 1.8e-7), so the
-# limit is the same in both settings, at both weights.
-FLOAT64_ENDPOINT_GAP_LOSS_LIMIT = {"muller_brown": 5e-7, "wolfe": 2e-6}
+# settings (zero weights 3.8e-8, random weights 3.3e-8), so the limit is the same in
+# both settings, at both weights.
+FLOAT64_ENDPOINT_GAP_LOSS_LIMIT = {"muller_brown": 5e-7}
 # Limits on the relative gradient and loss errors, [weights][system]: smallest
 # {1,2,5}x10^k >= 10x that case's worst error over starting_mesh(0..9), CPU and CUDA,
-# padaquad 2.0.0, 2026-11-27 (plan 01, Fact 2).
+# padaquad 2.0.0, 2026-11-27 (plan 01, Fact 2). wolfe's were re-measured on the 0.3x
+# surface (Quapp 2005, Eq. 11) on the CPU only, 2026-12-07: its turning point no
+# longer falls in a panel's edge gap (#104), so its errors are smaller than before.
 SETTINGS = {
-    # wolfe: a turning point in an interior panel's edge gap (#104); muller_brown: one
-    # next to t = 0 (#104).
+    # muller_brown: a turning point next to t = 0 (#104).
     "grad_in_integrand-float64": {
         "dtype": torch.float64,
         "integrator": {
@@ -300,7 +307,7 @@ SETTINGS = {
             "loss_atol": 1e-9,
         },
         "max_grad_error": {
-            "zero": {"sphere": 1e-7, "muller_brown": 5e-6, "wolfe": 1e-4, "LJ13": 5e-8},
+            "zero": {"sphere": 1e-7, "muller_brown": 5e-6, "wolfe": 5e-5, "LJ13": 5e-8},
             "random": {
                 "sphere": 5e-8,
                 "muller_brown": 5e-6,
@@ -309,17 +316,21 @@ SETTINGS = {
             },
         },
         "max_loss_error": {
-            "zero": {"sphere": 5e-9, "LJ13": 2e-9, **FLOAT64_ENDPOINT_GAP_LOSS_LIMIT},
+            "zero": {
+                "sphere": 5e-9,
+                "wolfe": 1e-10,
+                "LJ13": 2e-9,
+                **FLOAT64_ENDPOINT_GAP_LOSS_LIMIT,
+            },
             "random": {
                 "sphere": 5e-9,
+                "wolfe": 5e-11,
                 "LJ13": 1e-10,
                 **FLOAT64_ENDPOINT_GAP_LOSS_LIMIT,
             },
         },
     },
-    # As above, plus float32 rounding; the wolfe loss at random weights is set by
-    # padaquad's float32 rounding floor accepting a panel that holds the maximum
-    # (plan 01, Fact 5).
+    # As above, plus float32 rounding.
     "grad_in_integrand-float32": {
         "dtype": torch.float32,
         "integrator": {
@@ -332,7 +343,7 @@ SETTINGS = {
             "loss_atol": 1e-6,
         },
         "max_grad_error": {
-            "zero": {"sphere": 1e-5, "muller_brown": 2e-5, "wolfe": 1e-4, "LJ13": 1e-5},
+            "zero": {"sphere": 1e-5, "muller_brown": 2e-5, "wolfe": 5e-5, "LJ13": 1e-5},
             "random": {
                 "sphere": 1e-5,
                 "muller_brown": 1e-5,
@@ -345,7 +356,7 @@ SETTINGS = {
             "random": {
                 "sphere": 5e-6,
                 "muller_brown": 5e-6,
-                "wolfe": 5e-5,
+                "wolfe": 5e-6,
                 "LJ13": 1e-5,
             },
         },
@@ -362,18 +373,24 @@ SETTINGS = {
             "max_iter": 60,
         },
         "max_grad_error": {
-            "zero": {"sphere": 5e-6, "muller_brown": 5e-5, "wolfe": 5e-4, "LJ13": 5e-6},
+            "zero": {"sphere": 5e-6, "muller_brown": 5e-5, "wolfe": 2e-4, "LJ13": 5e-6},
             "random": {
                 "sphere": 1e-5,
                 "muller_brown": 1e-4,
-                "wolfe": 5e-4,
+                "wolfe": 2e-4,
                 "LJ13": 5e-6,
             },
         },
         "max_loss_error": {
-            "zero": {"sphere": 2e-11, "LJ13": 5e-11, **FLOAT64_ENDPOINT_GAP_LOSS_LIMIT},
+            "zero": {
+                "sphere": 2e-11,
+                "wolfe": 2e-11,
+                "LJ13": 5e-11,
+                **FLOAT64_ENDPOINT_GAP_LOSS_LIMIT,
+            },
             "random": {
                 "sphere": 5e-12,
+                "wolfe": 2e-11,
                 "LJ13": 5e-11,
                 **FLOAT64_ENDPOINT_GAP_LOSS_LIMIT,
             },
