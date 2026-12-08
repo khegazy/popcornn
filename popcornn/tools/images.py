@@ -51,13 +51,16 @@ class Images:
         ASE tags of the atoms, shape ``[n_atoms]``, integer.
     charge : torch.Tensor or None
         Total charge, a 0-dimensional integer tensor, from
-        ``atoms.info["charge"]`` (0 if missing).
+        ``atoms.info["charge"]``; None if the images do not set it.
     spin : torch.Tensor or None
-        Spin, a 0-dimensional integer tensor, from ``atoms.info["spin"]``
-        (0 if missing), passed unchanged to potentials that use it. For
-        UMA's ``omol`` task it is the spin multiplicity :math:`2S + 1`, so 0 is
-        not a valid value there. The value, 0 included, is written into
-        every structure popcornn returns.
+        Spin, a 0-dimensional integer tensor, from ``atoms.info["spin"]``;
+        None if the images do not set it. It is passed unchanged to
+        potentials that use it; for UMA's ``omol`` task it is the spin
+        multiplicity :math:`2S + 1`. popcornn fills in no default: when the
+        charge or the spin is None, a potential that needs it uses its own
+        default (UMA uses fairchem's: for ``omol``, charge 0 and spin 1, with
+        a warning). The structures popcornn returns carry the charge and the
+        spin in ``info`` only when the images set them.
     template : ase.Atoms or None
         A copy of the first image as given, without its calculator: its ``info``, per-atom arrays (such as initial magnetic moments) and constraints are kept as they are, with no defaults filled in. An ASE calculator given as a stage's potential is handed copies of it with only the positions changed, and :meth:`Popcornn.get_ts <popcornn.Popcornn.get_ts>` returns the TS built from it, so that the calculator sees the structure you would give it yourself. None for bare coordinates.
     """
@@ -124,7 +127,7 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
     - a list of ``ase.Atoms``, which carries the atomic numbers, cell,
       periodic boundary conditions, tags, ``FixAtoms`` constraints, and the
       total charge and spin in ``atoms.info["charge"]`` and
-      ``atoms.info["spin"]``;
+      ``atoms.info["spin"]`` (left unset, None, when missing);
     - a list or array of bare coordinate vectors, or a tensor of shape
       ``[n_images, D]``, as for the two-dimensional analytic potentials.
 
@@ -156,7 +159,8 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         If fewer than two images are given, the file type is not supported,
         the images are of an unsupported type, the ``ase.Atoms`` images differ in number of atoms, atomic
         numbers, periodic boundary conditions, cell, constraints, tags,
-        charge or spin, or a constraint other than ``FixAtoms`` is set. The
+        charge or spin (a charge or spin set on some images only differs),
+        or a constraint other than ``FixAtoms`` is set. The
         comparison is exact, with no tolerance, and constraints are
         compared by their printed form, so ``FixAtoms`` with the same
         indices in a different order differ.
@@ -242,14 +246,23 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         fix_positions = fix_positions.flatten()
         require_same("tags", lambda image: image.get_tags())
         tags = torch.tensor(raw_images[0].get_tags(), device=device, dtype=torch.int)
-        require_same("charge", lambda image: image.info.get("charge", 0))
-        charge = torch.tensor(
-            raw_images[0].info.get("charge", 0), device=device, dtype=torch.int
+        # No default is filled in for a missing charge or spin (None), so that
+        # a potential that needs them uses its own (fairchem's for UMA). A
+        # value set on some images but missing on others counts as differing.
+        require_same(
+            "charge (atoms.info['charge'], set on all images or on none)",
+            lambda image: image.info.get("charge"),
         )
-        require_same("spin", lambda image: image.info.get("spin", 0))
-        spin = torch.tensor(
-            raw_images[0].info.get("spin", 0), device=device, dtype=torch.int
+        charge = raw_images[0].info.get("charge")
+        if charge is not None:
+            charge = torch.tensor(charge, device=device, dtype=torch.int)
+        require_same(
+            "spin (atoms.info['spin'], set on all images or on none)",
+            lambda image: image.info.get("spin"),
         )
+        spin = raw_images[0].info.get("spin")
+        if spin is not None:
+            spin = torch.tensor(spin, device=device, dtype=torch.int)
         processed_images = Images(
             image_type=image_type,
             positions=positions,

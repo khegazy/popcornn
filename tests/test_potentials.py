@@ -759,6 +759,56 @@ def test_uma(dtype, device):
     assert potential_output.forces_decomposed is None
 
 
+def _uma_calculator(model_name, task_name):
+    """Return a FAIRChemCalculator on the CPU for a UMA checkpoint, or skip without its weights."""
+    try:
+        predictor = pretrained_mlip.get_predict_unit(model_name, device="cpu")
+    except Exception as error:  # no Hugging Face access to the UMA weights
+        pytest.skip(f"UMA weights are not available: {error}")
+    return FAIRChemCalculator(predictor, task_name=task_name)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "info", [{}, {"charge": 0, "spin": 0}], ids=["unset", "explicit_spin_0"]
+)
+def test_uma_by_name_leaves_missing_charge_and_spin_to_fairchem(info):
+    """By name, UMA gets the charge and spin the images set, and fairchem's defaults for those missing, as fairchem's own calculator does.
+
+    With neither set, fairchem uses charge 0 and spin multiplicity 1 for
+    ``omol``. popcornn used to pass spin 0, UMA's null spin, which on the
+    reactant of gg3 moves the energy of uma-s-1p2 by 3.25 eV. An explicit
+    spin 0 is passed through unchanged.
+    """
+    calc = _uma_calculator("uma-s-1p2", "omol")
+    frames = read(str(IMAGES_DIR / "T1x.xyz"), index=":")[:2]
+    for atoms in frames:
+        del atoms.info["charge"], atoms.info["spin"]
+        atoms.info.update(info)
+    cpu = torch.device("cpu")
+    images = process_images(frames, device=cpu, dtype=torch.float32)
+    potential = get_potential(
+        "uma",
+        model_name="uma-s-1p2",
+        task_name="omol",
+        images=images,
+        device=cpu,
+        dtype=torch.float32,
+    )
+    output = potential(images.positions.clone().requires_grad_())
+    expected = []
+    for atoms in frames:
+        reference = atoms.copy()  # fairchem writes its defaults into its info
+        reference.calc = calc
+        expected.append([reference.get_potential_energy()])
+    torch.testing.assert_close(
+        output.energies.double(),
+        torch.tensor(expected, dtype=torch.float64),
+        rtol=0,
+        atol=1e-3,
+    )
+
+
 @pytest.mark.parametrize(
     "key", ["add_azimuthal_dof", "add_translation_dof", "not_an_option"]
 )

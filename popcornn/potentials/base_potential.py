@@ -18,7 +18,7 @@ from torch import nn
 def _calculator_template(images, from_first_image=True):
     """Return the structure an ASE calculator is handed, with the positions still to be set.
 
-    With ``from_first_image``, it is a copy of the first image as given (``images.template``), with its ``info`` and per-atom arrays, so that the calculator sees what it would see on your own structures. Otherwise, or for images built without a template, it has the images' atomic numbers, cell, periodic boundary conditions, tags, and charge and spin in ``info`` (0 when the images have none). It never has constraints, so that the forces are the raw ones.
+    With ``from_first_image``, it is a copy of the first image as given (``images.template``), with its ``info`` and per-atom arrays, so that the calculator sees what it would see on your own structures. Otherwise, or for images built without a template, it has the images' atomic numbers, cell, periodic boundary conditions, tags, and the charge and spin in ``info``, each only when the images set it, so that the calculator fills in its own defaults for those missing. It never has constraints, so that the forces are the raw ones.
     """
     if from_first_image and images.template is not None:
         template = images.template.copy()
@@ -116,7 +116,8 @@ class BasePotential(nn.Module):
             The processed input structures, the same object the path is built
             from. Atomic numbers, cell, periodic boundary conditions, tags,
             charge and spin are copied from it; each is None when the images
-            were given as bare coordinates rather than ``ase.Atoms``.
+            were given as bare coordinates rather than ``ase.Atoms``, and the
+            charge and the spin also when the images do not set them.
         device : torch.device
             Device on which the potential is evaluated.
         dtype : torch.dtype

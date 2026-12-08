@@ -23,7 +23,9 @@ def output_to_atoms(output, ref_images):
     ref_images : Images
         The images the path was built from; they must be ``ase.Atoms``-based,
         since their atomic numbers, cell, periodic boundary conditions, fixed
-        atoms, tags, charge and spin are copied to every output structure.
+        atoms, tags, charge and spin are copied to every output structure;
+        the charge and the spin go into ``info`` only when the images set
+        them.
 
     Returns
     -------

@@ -7,6 +7,7 @@ from ase import Atoms
 from ase.constraints import FixAtoms
 from ase.io import read
 
+from popcornn import Popcornn
 from popcornn.tools import process_images
 from tests import IMAGES_DIR
 
@@ -308,16 +309,9 @@ def test_xyz(raw_images, dtype, device):
             [0, 0, 0, 0, 1, 1, 1, 0, 2, 2, 2, 2, 2, 2], device=device, dtype=torch.int
         )
     )
-    assert images.charge is not None
-    assert images.charge.shape == ()
-    assert images.charge.device.type == device.type
-    assert images.charge.dtype == torch.int
-    assert images.charge == 0
-    assert images.spin is not None
-    assert images.spin.shape == ()
-    assert images.spin.device.type == device.type
-    assert images.spin.dtype == torch.int
-    assert images.spin == 0
+    # OC20NEB.xyz sets no charge or spin, and none is filled in.
+    assert images.charge is None
+    assert images.spin is None
     assert len(images) == 2
 
 
@@ -528,16 +522,9 @@ def test_traj(raw_images, dtype, device):
             [0, 0, 0, 0, 1, 1, 1, 0, 2, 2, 2, 2, 2, 2], device=device, dtype=torch.int
         )
     )
-    assert images.charge is not None
-    assert images.charge.shape == ()
-    assert images.charge.device.type == device.type
-    assert images.charge.dtype == torch.int
-    assert images.charge == 0
-    assert images.spin is not None
-    assert images.spin.shape == ()
-    assert images.spin.device.type == device.type
-    assert images.spin.dtype == torch.int
-    assert images.spin == 0
+    # OC20NEB.xyz sets no charge or spin, and none is filled in.
+    assert images.charge is None
+    assert images.spin is None
     assert len(images) == 2
 
 
@@ -1156,12 +1143,8 @@ def test_xyz_with_intermediates(raw_images):
         images.tags
         == torch.tensor([0, 0, 0, 0, 1, 1, 1, 0, 2, 2, 2, 2, 2, 2], dtype=torch.int)
     )
-    assert images.charge is not None
-    assert images.charge.shape == ()
-    assert images.charge == 0
-    assert images.spin is not None
-    assert images.spin.shape == ()
-    assert images.spin == 0
+    assert images.charge is None
+    assert images.spin is None
     assert len(images) == 10
 
 
@@ -1179,6 +1162,41 @@ def test_charge_spin(device):
     assert images.spin.device.type == device.type
     assert images.spin.dtype == torch.int
     assert images.spin == 1
+
+
+@pytest.mark.parametrize(
+    "info",
+    [{}, {"spin": 0}, {"charge": 0, "spin": 0}, {"charge": -1, "spin": 2}],
+    ids=["unset", "spin_0_only", "explicit_zeros", "ion"],
+)
+def test_charge_and_spin_are_kept_as_set_and_never_invented(info):
+    """A missing charge or spin stays None and is not written into the outputs;
+    a set value, an explicit 0 included, is passed through unchanged.
+
+    popcornn used to fill in 0 for both, which for UMA's ``omol`` task is not
+    fairchem's default (spin multiplicity 1), and wrote ``charge=0 spin=0``
+    into every structure it returned.
+    """
+    frames = read(str(IMAGES_DIR / "hard.xyz"), index=":")
+    for atoms in frames:
+        atoms.info.update(info)
+    images = process_images(frames, device=torch.device("cpu"), dtype=torch.float64)
+    for key in ("charge", "spin"):
+        value = getattr(images, key)
+        if key in info:
+            assert value is not None
+            assert value.shape == ()
+            assert value.dtype == torch.int
+            assert value.item() == info[key]
+        else:
+            assert value is None
+    assert images.charge_spin_info() == info
+
+    mep = Popcornn(
+        images=frames, path_params={"name": "linear"}, device="cpu", quiet=True
+    )
+    for atoms in mep.get_discrete_path(num_record_points=3):
+        assert atoms.info == info
 
 
 @pytest.mark.parametrize("raw_images", [[], [[0.0, 0.0]]], ids=["none", "one"])
@@ -1876,6 +1894,16 @@ def _set_spin(atoms):
     atoms.info["spin"] = 3
 
 
+def _set_charge_zero(atoms):
+    # Set on one image only: no longer the same as a missing charge, since
+    # popcornn fills in no default.
+    atoms.info["charge"] = 0
+
+
+def _set_spin_zero(atoms):
+    atoms.info["spin"] = 0
+
+
 def _set_tags(atoms):
     atoms.set_tags(1)
 
@@ -1898,12 +1926,24 @@ def _set_constraint(atoms):
         _set_numbers,
         _set_charge,
         _set_spin,
+        _set_charge_zero,
+        _set_spin_zero,
         _set_tags,
         _set_pbc,
         _set_cell,
         _set_constraint,
     ],
-    ids=["atomic_numbers", "charge", "spin", "tags", "pbc", "cell", "constraints"],
+    ids=[
+        "atomic_numbers",
+        "charge",
+        "spin",
+        "charge_on_one_image",
+        "spin_on_one_image",
+        "tags",
+        "pbc",
+        "cell",
+        "constraints",
+    ],
 )
 def test_frames_that_disagree_are_rejected(change):
     """All frames must describe the same system: a last frame with different
@@ -1911,4 +1951,13 @@ def test_frames_that_disagree_are_rejected(change):
     frames = read(str(IMAGES_DIR / "hard.xyz"), index=":")
     change(frames[-1])
     with pytest.raises(ValueError, match="All images must have the same"):
+        process_images(frames, device=torch.device("cpu"), dtype=torch.float64)
+
+
+@pytest.mark.parametrize("key", ["charge", "spin"])
+def test_charge_or_spin_set_on_all_images_but_different_is_rejected(key):
+    """Set on every image (T1x.xyz has charge 0 and spin 1), the values must still agree."""
+    frames = read(str(IMAGES_DIR / "T1x.xyz"), index=":")
+    frames[-1].info[key] = 3
+    with pytest.raises(ValueError, match=f"All images must have the same {key}"):
         process_images(frames, device=torch.device("cpu"), dtype=torch.float64)
