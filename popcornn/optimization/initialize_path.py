@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from popcornn.optimization.optimizer import _check_trainable
+
 if TYPE_CHECKING:
     from popcornn.paths.base_path import BasePath
 
@@ -153,7 +155,8 @@ def initialize_path(
     Parameters
     ----------
     path : BasePath
-        The path to fit. It must have trainable parameters.
+        The path to fit. It must have trainable parameters, which the
+        ``linear`` path does not.
     times : torch.Tensor
         The values of ``t`` of the target points, in [0, 1]; shape ``[N]`` or
         ``[N, 1]``.
@@ -177,13 +180,15 @@ def initialize_path(
     Raises
     ------
     ValueError
-        If ``max_steps`` is negative, if ``init_points`` does not match the
+        If the path has no trainable parameters (the ``linear`` path), if
+        ``max_steps`` is negative, if ``init_points`` does not match the
         shape of the path's positions at ``times``, or if the loss is NaN or
         infinite (a NaN or infinite target or path output).
     """
     if max_steps < 0:
         msg = f"max_steps must be >= 0, got {max_steps}"
         raise ValueError(msg)
+    _check_trainable(path, "fitted to intermediate images")
     logger.info("Beginning path initialization")
     optimizer = torch.optim.Adam(path.parameters(), lr=lr)
     for n_steps in range(max_steps + 1):

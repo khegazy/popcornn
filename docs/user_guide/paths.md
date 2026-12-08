@@ -49,10 +49,11 @@ The straight line between the reactant $x_0$ and the product $x_1$:
 $$x(t) = x_0 + t\,(x_1 - x_0).$$
 
 It has no trainable parameters, so there is nothing to optimize: calling
-`optimize_path` on it, or giving it intermediate images to fit, fails with
-`ValueError: optimizer got an empty parameter list`. Its uses are as the
-base that the other representations add their learned correction to, and
-as a reference for the energy along the straight line:
+`optimize_path` on it, or giving it intermediate images to fit, raises a
+`ValueError` saying that the `'linear'` path has no trainable parameters.
+Its uses are as the base that the other representations add their learned
+correction to, and as a reference for the energy and forces along the
+straight line:
 
 ```python
 import torch
@@ -66,10 +67,9 @@ line = get_path("linear", images=images, device=cpu, dtype=dtype)
 line.set_potential(
     get_potential("muller_brown", images=images, device=cpu, dtype=dtype)
 )
-# t must require gradients: the analytic potentials compute forces by
-# autograd, and a path without parameters gives positions that do not.
-t = torch.linspace(0, 1, 11, dtype=dtype, requires_grad=True)
-energies = line(t, return_energies=True).energies  # shape [11, 1]
+t = torch.linspace(0, 1, 11, dtype=dtype)
+output = line(t, return_energies=True, return_forces=True)
+output.energies.shape, output.forces.shape  # [11, 1] and [11, 2]
 ```
 
 (mlp-default)=

@@ -11,9 +11,32 @@ import torch
 from torch import optim
 
 from popcornn.optimization.ts_losses import TSLossResult, TSRegionLoss, TSTimeLoss
+from popcornn.paths import path_dict
 from popcornn.tools.scheduler import build_scheduler
 
 logger = logging.getLogger(__name__)
+
+
+def _check_trainable(path, purpose):
+    """Raise ``ValueError``, naming the path, if ``path`` has no parameters to train.
+
+    ``torch.optim`` would otherwise fail with "optimizer got an empty
+    parameter list", which does not say which path or why. ``purpose`` ends
+    the sentence "so it cannot be ...", for example ``"optimized"``.
+    """
+    if any(True for _ in path.parameters()):
+        return
+    names = [name for name, cls in path_dict.items() if type(path) is cls]
+    label = (
+        f"The '{names[0]}' path ({type(path).__name__})"
+        if names
+        else f"The path {type(path).__name__}"
+    )
+    raise ValueError(
+        f"{label} has no trainable parameters, so it cannot be {purpose}. Use a "
+        "path with parameters, such as path_params {'name': 'mlp'}; the 'linear' "
+        "path is the fixed straight line, for evaluating that line on a potential."
+    )
 
 
 @dataclass(frozen=True)
@@ -305,7 +328,8 @@ class PathOptimizer:
             ``torch.optim`` class does not take; or if ``optimizer_params``
             has a key that is not a parameter above.
         ValueError
-            If a TS loss is set while ``track_ts`` is False, or its class
+            If ``path`` has no trainable parameters (the ``linear`` path);
+            if a TS loss is set while ``track_ts`` is False, or its class
             rejects its settings; if ``threshold`` is not None or a finite
             number > 0; if ``patience`` is not an integer >= 1; if
             ``start_threshold_after`` is not an integer >= 0; if
@@ -427,6 +451,7 @@ class PathOptimizer:
         self.start_threshold_after = start_threshold_after
 
         #####  Initialize optimizer  #####
+        _check_trainable(path, "optimized")
         self.path = path
         if optimizer is not None:
             self._set_optimizer(**optimizer)

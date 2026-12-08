@@ -27,6 +27,7 @@ import torch
 from ase import Atoms
 
 from popcornn.optimization import PathOptimizer, initialize_path
+from popcornn.optimization.optimizer import _check_trainable
 from popcornn.paths import get_path
 from popcornn.potentials import _native_name, get_potential
 from popcornn.tools import PathIntegrator, output_to_atoms, process_images
@@ -448,8 +449,10 @@ class Popcornn:
             images are given, if ``images`` names a file of another type, if
             the images differ in their atoms, periodic boundary conditions,
             cell, constraints, tags, charge or spin, if a constraint other
-            than ``FixAtoms`` is set, or if the fit through intermediate
-            images gives a loss that is NaN or infinite.
+            than ``FixAtoms`` is set, if intermediate images are given for a
+            path without trainable parameters (the ``linear`` path), or if
+            the fit through intermediate images gives a loss that is NaN or
+            infinite.
         """
         if not isinstance(path_params, Mapping) or "name" not in path_params:
             raise ValueError(
@@ -622,13 +625,18 @@ class Popcornn:
             not a bool, or if a stage's ``calculator`` is not one popcornn can
             run (see :ref:`your-own-ase-calculator`).
         ValueError
-            If a stage's settings are rejected (see
+            If the path has no trainable parameters (the ``linear`` path),
+            before any stage runs; or if a stage's settings are rejected (see
             :ref:`optimization_params`), for example a stage without ``optimizer_params.optimizer``, a stage
             whose ``potential_params`` has neither or both of ``name`` and ``calculator``, or, at the stage's
             first iteration, a stage whose ``integrator_params`` has no
             ``path_integrand_names``. A calculator popcornn cannot run raises
             before the first stage runs.
         """
+        # A path with nothing to train fails here, before any potential is
+        # built.
+        if optimization_params:
+            _check_trainable(self.path, "optimized")
         # Every stage's calculator is checked before the first stage runs, so
         # that one popcornn cannot run fails at once rather than after the
         # earlier stages. Other mistakes are reported by the stage itself, as

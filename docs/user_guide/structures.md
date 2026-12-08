@@ -136,8 +136,8 @@ from your input by whole cell vectors: `ase.build.fcc111`, for example,
 puts some atoms just outside the cell, and popcornn returns them shifted by
 one cell vector. Compare structures with `ase.geometry.find_mic`, not by
 subtracting positions.) The fit needs a path with trainable parameters, so
-the `linear` path cannot be given intermediate images (it fails with
-`ValueError: optimizer got an empty parameter list`). Without intermediate
+the `linear` path cannot be given intermediate images (it raises a
+`ValueError` saying that it has no trainable parameters). Without intermediate
 images, the path starts as the path representation's own initial curve: for
 `mlp`, the straight line plus a random bend set by the network's random
 starting weights (see {ref}`mlp-default`).

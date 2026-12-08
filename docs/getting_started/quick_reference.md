@@ -165,7 +165,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `ValueError` when images are read | The images differ in atoms, cell, `pbc`, constraints, tags, charge or spin, or use an unsupported constraint or file ending. | {doc}`../user_guide/structures` |
 | `ValueError` about schedules with no end step | A schedule never stops changing; set `start_threshold_after`. | {ref}`convergence-waits-for-the-schedules` |
 | `ValueError` for a TS loss | The stage runs with `track_ts` off. | {ref}`transition-state-losses` |
-| `ValueError: optimizer got an empty parameter list` | The `linear` path cannot be optimized. | {ref}`linear` |
+| `ValueError: The 'linear' path (LinearPath) has no trainable parameters` | The `linear` path cannot be optimized or fitted to intermediate images. | {ref}`linear` |
 | `ImportError` or `ModuleNotFoundError` for a potential | Its package is not installed. | {ref}`machine-learned-interatomic-potentials` |
 | `ValueError` about `pbc` "some True and some False" | UMA with slab `pbc` such as `[True, True, False]` on fairchem-core older than 2.21.0. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |

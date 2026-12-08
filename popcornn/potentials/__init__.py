@@ -198,7 +198,7 @@ def get_potential(name=None, calculator=None, **kwargs):
     --------
     Evaluate the Müller-Brown surface at two configurations. The analytic
     potentials compute forces by autograd, so the positions must require
-    gradients (the positions of a path always do).
+    gradients (a path passes the potential positions that do).
 
     >>> import torch
     >>> from popcornn.potentials import get_potential

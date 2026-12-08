@@ -325,7 +325,10 @@ class BasePath(torch.nn.Module):
         PathOutput
             ``time`` and ``positions`` always, and each requested field. The
             potential is evaluated only when an energy or force field is
-            requested.
+            requested. ``time`` need not require gradients: positions that
+            do not (those of the ``linear`` path) are given to the potential
+            as a tensor that does, so forces computed by autograd work on
+            every path.
 
         Raises
         ------
@@ -350,7 +353,16 @@ class BasePath(torch.nn.Module):
             assert self.potential is not None, (
                 "Potential must be set by 'set_potential' before calling 'forward'"
             )
-            potential_output = self.potential(positions)
+            # Positions that depend on nothing requiring gradients (the linear
+            # path, at a t that does not require them) reach the potential as
+            # a leaf that does, so that forces computed by autograd work.
+            # Positions that already require gradients, as those of every
+            # trainable path do, are passed unchanged.
+            potential_output = self.potential(
+                positions
+                if positions.requires_grad
+                else positions.detach().requires_grad_(True)
+            )
             self._check_output(
                 potential_output,
                 return_energies=return_energies,

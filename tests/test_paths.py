@@ -65,6 +65,38 @@ def test_linear(dtype, device):
     )
 
 
+def test_linear_forces_without_requires_grad(dtype, device):
+    """The ``linear`` path's positions depend on nothing that requires
+    gradients, yet a potential that computes forces by autograd works on it
+    with a plain ``t``, and gives the same energies and forces as at a ``t``
+    that requires gradients. The returned positions are unchanged."""
+    images = process_images(
+        str(IMAGES_DIR / "muller_brown.json"), device=device, dtype=dtype
+    )
+    path = get_path("linear", images=images, device=device, dtype=dtype)
+    path.set_potential(
+        get_potential("muller_brown", images=images, device=device, dtype=dtype)
+    )
+    t = torch.linspace(0, 1, 11, device=device, dtype=dtype)
+
+    output = path(t, return_energies=True, return_forces=True)
+    reference = path(
+        t.clone().requires_grad_(True), return_energies=True, return_forces=True
+    )
+    assert not output.positions.requires_grad
+    assert output.energies.shape == (11, 1)
+    assert output.forces.shape == (11, 2)
+    torch.testing.assert_close(
+        output.positions, reference.positions.detach(), rtol=0.0, atol=0.0
+    )
+    torch.testing.assert_close(
+        output.energies, reference.energies.detach(), rtol=0.0, atol=0.0
+    )
+    torch.testing.assert_close(
+        output.forces, reference.forces.detach(), rtol=0.0, atol=0.0
+    )
+
+
 def test_mlp(dtype, device, caplog):
     caplog.set_level(logging.DEBUG, logger="popcornn")
     images = process_images(
