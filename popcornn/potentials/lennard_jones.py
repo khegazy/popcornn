@@ -79,7 +79,7 @@ class LennardJones(BasePotential):
             largest number and the missing terms are zero.
         """
         positions_3d = positions.view(-1, self.n_atoms, 3)
-        _, n_atoms, _ = positions_3d.shape
+        n_data, n_atoms, _ = positions_3d.shape
         graph_dict = radius_graph(
             positions=positions_3d,
             cell=self.cell,
@@ -99,34 +99,41 @@ class LennardJones(BasePotential):
         # Atom indices in edge_index run over all configurations at once
         # (configuration n owns indices n * n_atoms to (n + 1) * n_atoms - 1),
         # so integer division by n_atoms gives each pair's configuration.
+        # batch_size keeps a row for every configuration, also when the last
+        # ones (or all) have no pair inside the cutoff.
         energies_decomposed, _ = to_dense_batch(
-            e, batch=graph_dict["edge_index"][1] // n_atoms
+            e, batch=graph_dict["edge_index"][1] // n_atoms, batch_size=n_data
         )
         energies = torch.sum(energies_decomposed, dim=-1, keepdim=True)
 
         # f is the force on atom j of the pair; v = x_i - x_j, and atom i
-        # receives -f.
+        # receives -f. The two are added rather than assigned, so that a pair
+        # of an atom with its own periodic copy (i == j) gets -f + f = 0:
+        # moving the atom moves its copy too.
         f = (
             -24
             * self.epsilon
             * (2 * (self.sigma / r) ** 12 - (self.sigma / r) ** 6)
             / r**2
         ).unsqueeze(-1) * v
+        pair = torch.arange(len(f), device=self.device)
         forces_decomposed = torch.zeros(
             len(f), n_atoms, 3, device=self.device, dtype=self.dtype
         )
-        forces_decomposed[
-            torch.arange(len(f), device=self.device),
-            graph_dict["edge_index"][0] % n_atoms,
-        ] = -f
-        forces_decomposed[
-            torch.arange(len(f), device=self.device),
-            graph_dict["edge_index"][1] % n_atoms,
-        ] = f
-        forces_decomposed, _ = to_dense_batch(
-            forces_decomposed, batch=graph_dict["edge_index"][1] // n_atoms
+        forces_decomposed = forces_decomposed.index_put(
+            (pair, graph_dict["edge_index"][0] % n_atoms), -f, accumulate=True
         )
-        forces_decomposed = forces_decomposed.view(*forces_decomposed.shape[:-2], -1)
+        forces_decomposed = forces_decomposed.index_put(
+            (pair, graph_dict["edge_index"][1] % n_atoms), f, accumulate=True
+        )
+        forces_decomposed, _ = to_dense_batch(
+            forces_decomposed,
+            batch=graph_dict["edge_index"][1] // n_atoms,
+            batch_size=n_data,
+        )
+        forces_decomposed = forces_decomposed.view(
+            *forces_decomposed.shape[:-2], 3 * n_atoms
+        )
         forces = torch.sum(forces_decomposed, dim=-2, keepdim=False)
 
         return PotentialOutput(
