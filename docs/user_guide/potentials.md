@@ -92,10 +92,10 @@ eV, except `repel`, whose energy is unitless.
 | `schwefel` | The Schwefel function ({class}`~popcornn.potentials.schwefel.Schwefel`), a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. It is the standard form, $E = 418.9829\,D - \sum_i x_i \sin\sqrt{|x_i|}$ (Schwefel 26 in A. Gavana's [global optimization benchmarks](http://infinity77.net/global_optimization/test_functions_nd_S.html)), whose global minimum, at $x_i \approx 420.9687$, has an energy near 0. |
 | `sphere` | A quadratic bowl ({class}`~popcornn.potentials.sphere.Sphere`), $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
 | `constant` | A flat surface ({class}`~popcornn.potentials.constant.Constant`): the energy `scale` (default 1.0) and zero force everywhere, in any number of dimensions. Every path has the same energy on it; it checks the machinery, not a reaction. |
-| `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potentials.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell each pair is counted once, which is exact only with a small enough `cutoff` (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
+| `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potentials.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell it sums over every periodic copy within `cutoff`, which it then needs (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
 | `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potentials.morse.MorsePotential`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
 | `harmonic` | A test surface, like `morse` ({class}`~popcornn.potentials.harmonic.HarmonicPotential`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
-| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.RepelPotential`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
+| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.RepelPotential`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
 
 The analytic surfaces take no keys besides `name`, except `scale` for
 `constant`. For the pair potentials, distances are in Å and energies in eV
@@ -112,7 +112,11 @@ paper attributes to Zhu et al., 2019. The paper also counts only pairs
 within 3 Å (Sec. 4.1.3, the sentence after Eq. 6), whereas popcornn's
 default `cutoff` (none) counts every pair. Set `cutoff: 3.0` to count the
 same pairs as the paper; popcornn then also shifts each pair's term so that
-it is zero at the cutoff, which Eq. 6 does not state.
+it is zero at the cutoff, which Eq. 6 does not state. For periodic images
+the default is not "none", since a sum over every periodic copy has no
+finite value: it is $(1 + \ln(100)/\alpha)$ times the largest sum of
+covalent radii in the system (5.6 Å for H, C, N and O; see
+{ref}`potentials-and-the-cell`).
 
 (machine-learned-interatomic-potentials)=
 ## Machine-learned interatomic potentials

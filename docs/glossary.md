@@ -160,12 +160,13 @@ Minimum-image convention
   In a periodic cell, the rule that the displacement between two atoms is
   taken to the nearest periodic copy of the second atom. Popcornn uses it,
   through `ase.geometry.find_mic`, to {term}`unwrap <unwrapping>` periodic
-  images. The `lennard_jones` and `repel` potentials and the fit through
-  intermediate images use a simpler rule, which shifts the displacement
-  into the range from −0.5 to 0.5 cell vectors along each periodic
-  direction; that finds the nearest copy for pairs closer than half the
-  cell's smallest face-to-face width, but not always for pairs farther
-  apart in a skewed cell (see {ref}`potentials-and-the-cell`).
+  images. The fit through intermediate images uses a simpler rule, which
+  shifts the displacement into the range from −0.5 to 0.5 cell vectors
+  along each periodic direction; that finds the nearest copy for pairs
+  closer than half the cell's smallest face-to-face width, but not always
+  for pairs farther apart in a skewed cell (see {ref}`intermediate-images`).
+  The `lennard_jones` and `repel` potentials sum over every periodic copy
+  within their cutoff instead (see {ref}`potentials-and-the-cell`).
 
 MLIP
   A machine-learned interatomic potential: a {term}`neural network`

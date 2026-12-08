@@ -122,8 +122,10 @@ through all of them, with {func}`~popcornn.optimization.initialize_path`:
    so a path point that matches a periodic copy of image *k* counts as a
    match. (This is the shortest displacement whenever that is shorter than
    half the cell's smallest face-to-face width, but not always otherwise in
-   a skewed cell; see {ref}`potentials-and-the-cell`. For the fit it does
-   not matter, since any periodic copy is an equally good match.)
+   a skewed cell: on the 60° cell of the 2 × 2 Pt(111) slab of
+   `ase.build.fcc111`, a displacement of 2.77 Å between two atoms comes out
+   as 4.80 Å. For the fit it does not matter, since any periodic copy is an
+   equally good match.)
 3. **Stop.** The fit stops when that mean squared displacement is below
    $10^{-8}$ Å² (per coordinate), or after 10,000 steps, in which case a
    warning is logged and the path is used as it is.
@@ -199,7 +201,7 @@ whether it is safe for your system:
 | Potential | Neighbors across a cell face | Safe for |
 | --- | --- | --- |
 | `uma` | Built by fairchem, with periodic copies. | Molecules (`pbc` False on all three cell vectors) and periodic systems with `pbc` True on all three. Mixed `pbc`, such as `[True, True, False]`, needs fairchem-core 2.21.0 or later (see below). |
-| `lennard_jones`, `repel` | One periodic copy per atom pair (see below). | Exact for any cell if `cutoff` is set to at most half the smallest distance between opposite faces of the cell, along the periodic directions. |
+| `lennard_jones`, `repel` | Every periodic copy within `cutoff`, including an atom's copies of itself (see below). | Any cell and `pbc`. `lennard_jones` needs a `cutoff`; `repel` has a default one. |
 | `morse`, `harmonic` | None: plain distances between the wrapped positions. | `pbc` False, or a periodic system in which no atom crosses a cell face anywhere along the path. |
 | `mace`, `orb`, `newtonnet`, `ani`, `leftnet` | None: the neighbor list has no periodic copies. | `pbc` False. |
 
@@ -210,19 +212,19 @@ whether it is safe for your system:
   potential. With them, set `atoms.pbc = True` on every image of a slab
   with vacuum above it; the vacuum then separates the slab from its
   periodic copy above.
-- **`lennard_jones` and `repel`.** For each atom pair, the displacement is
-  shifted by whole cell vectors into the range from −0.5 to 0.5 cell
-  vectors along each periodic direction, and only that one copy of the
-  pair is counted; an atom never interacts with its own periodic copies.
-  This gives the same energy as a full periodic sum (for example ASE's
-  `LennardJones` calculator) when `cutoff` is at most half the smallest
-  face-to-face width of the cell, since then no pair has more than one copy
-  within the cutoff and that copy is the one found. Otherwise the energy is
-  wrong, and on a skewed cell even the nearest copy can be missed: on the
-  2 × 2 Pt(111) slab of `ase.build.fcc111` (a 60° cell, face-to-face width
-  4.80 Å), atoms 0 and 3 are 2.77 Å apart, but popcornn puts them at
-  4.80 Å. With the default `cutoff` (none) the energy of a periodic system
-  is therefore not a periodic sum.
+- **`lennard_jones` and `repel`.** The energy is a sum over every pair of
+  an atom and a periodic copy of another atom, or of itself, closer than
+  `cutoff`, each pair counted once, for any cutoff and any cell shape; it
+  equals ASE's `LennardJones` calculator with `smooth=False` at the same
+  cutoff. A pair of an atom with its own copy adds energy but no force,
+  since the copy moves with the atom. In a periodic cell a sum over all
+  pairs has no finite value, so a cutoff is needed: `lennard_jones` raises
+  `ValueError` without one, and `repel`, the first stage of the default
+  recipe, uses a default of $(1 + \ln(100)/\alpha)$ times the largest sum
+  of covalent radii $r_0$ in the system (3.7 $r_0$ with the default
+  $\alpha$: 5.6 Å for H, C, N and O, 10.1 Å with Pt), where each pair's
+  exponential term has fallen to 1% of its value at $r_0$. Without
+  periodic boundary conditions the default (none) still counts every pair.
 - **`morse` and `harmonic`.** These use plain distances between the wrapped
   positions. When an atom crosses a cell face along the path, it reappears
   on the other side of the cell, far from its neighbors, and the energy
