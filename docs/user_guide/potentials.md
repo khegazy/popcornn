@@ -64,7 +64,7 @@ ts = mep.get_ts()  # ts.calc is calc
 
 A calculator is a Python object, so it cannot be given in a YAML file; there, use the potential's `name` and keys as before. The two ways can be mixed: a stage by name, such as `repel`, followed by a stage on a calculator.
 
-**Which calculators.** popcornn's losses need the derivative of the forces with respect to the positions, which an ASE calculator does not return. So popcornn takes only the calculators of PyTorch models it can run and differentiate itself: fairchem's `FAIRChemCalculator` (UMA), MACE's `MACECalculator` (including `mace_mp()` and `mace_off()`, but not `mace_mp(dispersion=True)`, which returns a `SumCalculator`) and NewtonNet's `MLAseCalculator`. It calls the calculator's own model on whole batches of configurations and differentiates it exactly by {term}`autograd`, as fast as the potential by `name`. Each configuration is converted as the calculator converts it, so the results are the calculator's: for MACE this includes periodic copies and no neighbor cap, unlike `name: mace`. Any other calculator raises `TypeError` before any stage runs; for another potential, use it by `name`, or write your own ({ref}`adding-your-own-potential`). popcornn does not take these derivatives by finite differences of a calculator's forces. Their error depends on the step and on the precision of the forces: on a 13-atom molecule with UMA, MACE-OFF23 and NewtonNet in single precision, a central difference at a step of 1e-3 Å was 100 to 1000 times less accurate than autograd (relative errors of 1e-4 to 7e-3, the larger ones with the molecule 20 Å from the origin, where single-precision positions are coarser), and about 1e-4 to 5e-4 at 1e-2 Å, where a smaller step is better in double precision; no one step suits every precision, system size and stiffness. They would also cost about three calculator calls per point of the path integral, one after the other.
+**Which calculators.** popcornn's losses need the derivative of the forces with respect to the positions, which an ASE calculator does not return. So popcornn takes only the calculators of PyTorch models it can run and differentiate itself: fairchem's `FAIRChemCalculator` (UMA), MACE's `MACECalculator` (including `mace_mp()` and `mace_off()`, but not `mace_mp(dispersion=True)`, which returns a `SumCalculator`) and NewtonNet's `MLAseCalculator`. It calls the calculator's own model on whole batches of configurations and differentiates it exactly by {term}`autograd`, as fast as the potential by `name`. Each configuration is converted as the calculator converts it, so the results are the calculator's: for MACE this includes periodic copies, unlike `name: mace`. Any other calculator raises `TypeError` before any stage runs; for another potential, use it by `name`, or write your own ({ref}`adding-your-own-potential`). popcornn does not take these derivatives by finite differences of a calculator's forces. Their error depends on the step and on the precision of the forces: on a 13-atom molecule with UMA, MACE-OFF23 and NewtonNet in single precision, a central difference at a step of 1e-3 Å was 100 to 1000 times less accurate than autograd (relative errors of 1e-4 to 7e-3, the larger ones with the molecule 20 Å from the origin, where single-precision positions are coarser), and about 1e-4 to 5e-4 at 1e-2 Å, where a smaller step is better in double precision; no one step suits every precision, system size and stiffness. They would also cost about three calculator calls per point of the path integral, one after the other.
 
 When a stage is built, popcornn calls the calculator on the reactant through ASE, and checks that its own run of the model gives the same energy and forces, and roughly (to 10%) the same derivative of the forces along one direction as a finite difference of the calculator's forces, which serves only this check. If they differ, or if the calculator's package has changed in a way popcornn does not know, the stage raises an error rather than run on a model popcornn may not reproduce. A subclass of these calculators that overrides how the energy or forces are computed (for example to add a restraint) raises `TypeError`, since running its model natively would bypass the override.
 
@@ -130,8 +130,8 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | `name` | Model | Install | Systems |
 | --- | --- | --- | --- |
 | `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems; mixed `pbc`, as for a slab, needs `fairchem-core` ≥ 2.21.0. |
-| `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `torch-cluster` (see the note below). | Molecules only; periodic systems with your `MACECalculator` (Python). |
-| `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `torch-cluster`. | Molecules only. |
+| `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `pyg-lib` (see the note below). | Molecules only; periodic systems with your `MACECalculator` (Python). |
+| `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `pyg-lib` (see the note below). | Molecules only. |
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only; periodic systems with your `MLAseCalculator` (Python). |
 | `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
 | `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
@@ -151,11 +151,19 @@ periodic neighbors (see {ref}`your-own-ase-calculator`). See
 {ref}`potentials-and-the-cell`.
 
 The `mace` and `orb` wrappers build their neighbor lists with
-`torch_geometric`'s `radius_graph`, which needs the `torch-cluster`
-package. It is not installed with popcornn, and without it these potentials
-fail on their first evaluation. Install the `torch-cluster` wheel that
-matches your PyTorch and CUDA versions, as described on the
-[PyTorch Geometric installation page](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html).
+`torch_geometric`'s `radius_graph`, which needs a compiled package that is
+not installed with popcornn: `pyg-lib` (0.6.0 or later) for
+`torch_geometric` 2.8 or later, which no longer uses `torch-cluster`, and
+`torch-cluster` for `torch_geometric` 2.7 or earlier. Without it, these
+potentials fail on their first evaluation with `ImportError:
+'radius_graph' requires 'pyg-lib>=0.6.0'` (or, before 2.8, an error about
+`torch_cluster`). Install the wheel that matches your PyTorch and CUDA
+versions, as described on the
+[PyTorch Geometric installation page](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html),
+for example
+`pip install pyg-lib -f https://data.pyg.org/whl/torch-${TORCH}+${CUDA}.html`
+with `${TORCH}` your PyTorch version (such as `2.10.0`) and `${CUDA}` its
+CUDA tag (such as `cu128`, or `cpu`).
 
 UMA returns energies in eV and forces in eV/Å; `ani` converts TorchANI's
 Hartree to eV. The `mace`, `orb`, `newtonnet` and `leftnet` wrappers return
@@ -206,7 +214,7 @@ version, popcornn raises `ValueError` when it builds the potential, and
 Key: `model_path`, a MACE model saved whole with `torch.save` (not a state
 dictionary); see {class}`~popcornn.potentials.mace.MacePotential`.
 
-In Python, passing your `MACECalculator` (for example from `mace_off()` or `mace_mp()`) as `{"calculator": calc}` avoids the limits below: popcornn then builds each configuration's input as the calculator does, with periodic copies, no neighbor cap, and the calculator's precision, head and units (see {ref}`your-own-ase-calculator`). The rest of this section is about `name: mace`.
+In Python, passing your `MACECalculator` (for example from `mace_off()` or `mace_mp()`) as `{"calculator": calc}` avoids the limits below: popcornn then builds each configuration's input as the calculator does, with periodic copies and the calculator's precision, head and units (see {ref}`your-own-ase-calculator`). The rest of this section is about `name: mace`.
 
 The `.model` files that MACE distributes are of this kind: MACE's own ASE
 calculator loads them with `torch.load` in the same way. They include the
@@ -229,18 +237,12 @@ so use a model trained for the charge and spin state of your system;
 MACE-OFF, for example, covers neutral organic molecules. Forces are the
 negative gradient of the energy, computed by {term}`autograd`.
 
-:::{warning} At most 32 neighbors per atom
-The neighbor list joins atoms closer than the model's cutoff, `r_max`, but
-the wrapper calls `torch_geometric`'s `radius_graph` without
-`max_num_neighbors`, whose default is 32. An atom with more than 32 other
-atoms within `r_max` therefore loses some of its neighbors, and the energy
-and forces are then not the model's. Which neighbors are dropped is up to
-`radius_graph`, whose documentation warns that its CPU version "is biased
-towards certain quadrants". Small molecules are safe: no atom of the
-13-atom `gg3.xyz`, or of C₆₀, has more than 32 others within 5 Å. Larger or
-more compact molecules can exceed the cap (see
-{ref}`checking-the-neighbor-caps`).
-:::
+The neighbor list joins every pair of atoms closer than the model's cutoff,
+`r_max`, with no cap on the number of neighbors per atom, so the graph is
+the one MACE's own calculator builds for a molecule. (Earlier versions of
+the wrapper kept at most 32 neighbors per atom, `radius_graph`'s default;
+on a 192-atom water cluster with MACE-OFF23 that changed the energy by
+0.39 eV.)
 
 (orb)=
 ### `orb`
@@ -288,10 +290,9 @@ tested by the developers.
 (checking-the-neighbor-caps)=
 ### Checking the neighbor caps
 
-This prints, for each image, the largest number of other atoms within a
-distance `r` of any one atom. Compare it with 32 for `mace`, with `r` set
-to the model's `r_max` (the attribute `r_max` of the loaded model), and
-with 20 for `orb`, with `r = 10.0`:
+`mace` has no neighbor cap. For `orb`, this prints, for each image, the
+largest number of other atoms within a distance `r` of any one atom;
+compare it with 20, with `r = 10.0`:
 
 ```python
 from ase.io import read

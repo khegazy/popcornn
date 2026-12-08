@@ -119,8 +119,9 @@ entry is a short diagnosis; follow its link for the details and the fix.
   three axes. See {ref}`potentials-and-the-cell`.
 - **`ImportError` or `ModuleNotFoundError` for a potential.** Its package is
   not installed. See {ref}`machine-learned-interatomic-potentials`.
-- **`mace` or `orb` fail on their first evaluation.** `torch-cluster` is
-  missing. Same section.
+- **`mace` or `orb` fail on their first evaluation** with `ImportError:
+  'radius_graph' requires 'pyg-lib>=0.6.0'`. `pyg-lib` is missing
+  (`torch-cluster` with `torch_geometric` 2.7 or earlier). Same section.
 - **`Unknown integrand 'name'` or another error about your own
   integrand.** See the error table in {ref}`custom-integrands`.
 - **`ValueError` when images are read.** The images differ in atoms, cell,

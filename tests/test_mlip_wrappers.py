@@ -132,3 +132,64 @@ def test_mace_calculator_route_takes_periodic_images():
     # A rigid translation in a box larger than twice the cutoff leaves the
     # energy unchanged.
     np.testing.assert_allclose(reference, reference[0], rtol=0, atol=1e-8)
+
+
+# ---------------------------------------------------------------------------
+# mace: no neighbor cap.
+# ---------------------------------------------------------------------------
+
+
+def _water_cluster(n, spacing=3.1, seed=0):
+    """``n**3`` randomly rotated water molecules on a cubic grid, not periodic."""
+    from ase import Atoms  # noqa: PLC0415
+
+    rng = np.random.default_rng(seed)
+    cluster = Atoms()
+    for index in np.ndindex(n, n, n):
+        water = molecule("H2O")
+        water.rotate(rng.uniform(0, 360), rng.normal(size=3))
+        water.translate(np.array(index) * spacing)
+        cluster += water
+    return cluster
+
+
+def test_mace_by_name_keeps_every_neighbor(tmp_path):
+    """``name: mace`` matches MACECalculator on a cluster whose atoms have more than 32 neighbors within ``r_max``.
+
+    ``radius_graph`` keeps at most 32 neighbors per atom by default; with
+    that cap the energy here is off by 2e-2 eV and the forces by up to
+    7e-2 eV/Å.
+    """
+    pytest.importorskip("mace")
+    from ase.neighborlist import neighbor_list  # noqa: PLC0415
+    from mace.calculators import MACECalculator  # noqa: PLC0415
+    from torch_geometric.nn import radius_graph  # noqa: PLC0415
+
+    try:
+        radius_graph(torch.zeros(2, 3), r=1.0)
+    except ImportError as error:  # neither pyg-lib nor torch-cluster
+        pytest.skip(str(error))
+    model = _random_mace_model()
+    path = tmp_path / "random.model"
+    torch.save(model, path)
+    cluster = _water_cluster(3)
+    neighbors = np.bincount(neighbor_list("i", cluster, model.r_max.item()))
+    assert neighbors.max() > 32
+
+    images = process_images([cluster, cluster], device=CPU, dtype=torch.float64)
+    potential = get_potential(
+        "mace", model_path=str(path), images=images, device=CPU, dtype=torch.float64
+    )
+    positions = images.positions.clone().requires_grad_(True)
+    output = potential(positions)
+    cluster.calc = MACECalculator(models=model, device="cpu", default_dtype="float64")
+    for i in range(len(positions)):
+        assert output.energies[i].item() == pytest.approx(
+            cluster.get_potential_energy(), rel=0, abs=1e-9
+        )
+        np.testing.assert_allclose(
+            output.forces[i].detach().numpy(),
+            cluster.get_forces().reshape(-1),
+            rtol=0,
+            atol=1e-9,
+        )

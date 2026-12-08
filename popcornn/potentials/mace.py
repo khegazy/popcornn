@@ -22,11 +22,9 @@ class MacePotential(BasePotential):
     neighborhood (higher-order equivariant message passing). This wrapper
     loads a whole MACE model saved with ``torch.save``, builds the neighbor
     graph within the model's cutoff ``r_max`` for every configuration, and
-    computes the forces by autograd through the energy. The graph keeps at
-    most 32 neighbors per atom (the default ``max_num_neighbors`` of
-    ``torch_geometric``'s ``radius_graph``), so for an atom with more than
-    32 others within ``r_max`` the energy and forces are not the model's;
-    see :ref:`checking the neighbor caps <checking-the-neighbor-caps>`. The neighbor
+    computes the forces by autograd through the energy. The graph joins
+    every pair of atoms closer than ``r_max``, with no cap on the number of
+    neighbors, as MACE's own calculator builds it. The neighbor
     graph, built here, has no periodic copies, so a model loaded by name
     applies to molecules and clusters only, even a MACE-MP model trained on
     periodic materials: it raises ``ValueError`` for images that are
@@ -34,9 +32,10 @@ class MacePotential(BasePotential):
     ``MACECalculator`` as ``calculator`` instead (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`). It is
     selected with ``name: mace`` and needs the ``mace-torch`` package (to
-    unpickle the model), the ``torch-cluster`` package (which
-    ``torch_geometric`` uses to build the graph), and images given as
-    ``ase.Atoms``. The ``.model`` files that MACE distributes, such as the
+    unpickle the model), the package that ``torch_geometric``'s
+    ``radius_graph`` uses to build the graph (``pyg-lib`` for
+    ``torch_geometric`` 2.8 or later, ``torch-cluster`` before), and images
+    given as ``ase.Atoms``. The ``.model`` files that MACE distributes, such as the
     MACE-OFF and MACE-MP foundation models, are saved this way. The model
     runs in the run's ``dtype`` (float32 by default), and no total charge
     or spin is passed to it. Energies and forces are in the units of the
@@ -61,7 +60,7 @@ class MacePotential(BasePotential):
             code stored in the file, so load only files you trust. The model
             is converted to ``dtype``. Required without ``calculator``.
         calculator : mace.calculators.MACECalculator, optional
-            Your own calculator, in place of ``model_path``, for example from ``mace_mp()`` or ``mace_off()``. Each configuration is converted to MACE's input as the calculator converts it, with its cutoff, element table, head, precision, device, unit conversions and the ``atoms.info`` keys it reads (such as total charge and spin), and with its neighbor list, which includes periodic copies; so, unlike a model loaded by name, it applies to periodic systems and has no neighbor cap. A committee of models is averaged, as the calculator averages it. The models are called with ``training=True``, a call argument that keeps the force graph and changes no state. Passed by :func:`~popcornn.potentials.get_potential` for ``potential_params: {calculator: calc}``.
+            Your own calculator, in place of ``model_path``, for example from ``mace_mp()`` or ``mace_off()``. Each configuration is converted to MACE's input as the calculator converts it, with its cutoff, element table, head, precision, device, unit conversions and the ``atoms.info`` keys it reads (such as total charge and spin), and with its neighbor list, which includes periodic copies; so, unlike a model loaded by name, it applies to periodic systems. A committee of models is averaged, as the calculator averages it. The models are called with ``training=True``, a call argument that keeps the force graph and changes no state. Passed by :func:`~popcornn.potentials.get_potential` for ``potential_params: {calculator: calc}``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.potentials.base_potential.BasePotential`.
@@ -206,9 +205,9 @@ class MacePotential(BasePotential):
     def _data_formatter(self, pos):
         """Turn ``[N, D]`` positions into one batched graph of ``N`` structures in MACE's input format.
 
-        Edges join atoms closer than the model's ``r_max``, at most 32 per
-        atom (``radius_graph``'s default ``max_num_neighbors``); the periodic
-        shifts are all zero, so periodic images are not considered.
+        Edges join every pair of atoms of a structure closer than the model's
+        ``r_max``, with no cap on the number of neighbors; the periodic shifts
+        are all zero, so periodic images are not considered.
         """
         n_atoms = self.n_atoms
         n_data = pos.numel() // (n_atoms * 3)
@@ -218,7 +217,11 @@ class MacePotential(BasePotential):
         node_attrs = self.node_attrs.repeat(n_data, 1)
         batch = torch.arange(n_data, device=self.device).repeat_interleave(n_atoms)
         ptr = torch.arange(0, n_data + 1, device=self.device) * n_atoms
-        edge_index = radius_graph(positions, r=self.model.r_max, batch=batch)
+        # No neighbor cap: an atom can have at most n_atoms - 1 neighbors, so the
+        # graph is MACE's own (radius_graph's default cap is 32).
+        edge_index = radius_graph(
+            positions, r=self.model.r_max, batch=batch, max_num_neighbors=n_atoms
+        )
         shifts = torch.zeros(
             edge_index.shape[1], 3, device=self.device, dtype=self.dtype
         )

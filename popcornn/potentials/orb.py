@@ -27,8 +27,9 @@ class OrbPotential(BasePotential):
     face is cut in two; use it with ``pbc`` False (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`). It is
     selected with ``name: orb`` and needs the
-    ``orb-models`` package, the ``torch-cluster`` package (which
-    ``torch_geometric`` uses to build the graph), and images given as
+    ``orb-models`` package, the package that ``torch_geometric``'s
+    ``radius_graph`` uses to build the graph (``pyg-lib`` for
+    ``torch_geometric`` 2.8 or later, ``torch-cluster`` before), and images given as
     ``ase.Atoms``. Energies and forces are in the units of the model's
     training data. The forces are predicted directly, not computed as the
     negative gradient of the energy, but the force-based losses and the TS

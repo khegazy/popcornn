@@ -176,10 +176,10 @@ on an A100 GPU and 105 to 366 s on 8 CPU threads (see
   `{name: mace, model_path: path/to/model.model}`, a MACE model saved
   whole with `torch.save`, such as the MACE-OFF `.model` files; the other
   keys of the stage stay as they are. See {ref}`mace`. In Python, `{"calculator": calc}` with your `MACECalculator` (for example `mace_off()`) works too, and also handles periodic boxes; see {ref}`your-own-ase-calculator`.
-- **The install.** `pip install mace-torch`, plus the `torch-cluster`
-  wheel that matches your PyTorch and CUDA versions; without
-  `torch-cluster` the stage fails at its first evaluation. See
-  {ref}`machine-learned-interatomic-potentials`.
+- **The install.** `pip install mace-torch`, plus the `pyg-lib` wheel
+  that matches your PyTorch and CUDA versions (`torch-cluster` with
+  `torch_geometric` 2.7 or earlier); without it the stage fails at its
+  first evaluation. See {ref}`machine-learned-interatomic-potentials`.
 - **Periodic boxes.** `name: mace` builds no periodic neighbors, so it
   raises `ValueError` unless `pbc` is False on every image (molecules and
   clusters); for a slab or a bulk system, use your `MACECalculator` in
