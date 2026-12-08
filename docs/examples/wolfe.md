@@ -1,10 +1,10 @@
 (example-wolfe)=
 # Wolfe–Quapp surface
 
-A two-dimensional quartic surface of the Wolfe–Quapp type
-(`wolfe_schlegel`), with three minima and three saddle points, so a path
-can cross different saddles. {ref}`built-in-analytic-potentials` gives its
-formula and how it differs from the published surface.
+The two-dimensional Wolfe–Quapp surface (`wolfe_schlegel`, ten times Eq. 11
+of Quapp, 2005), with three minima and three saddle points, so a path can
+cross different saddles. The reactant and product are two of its minima.
+{ref}`built-in-analytic-potentials` gives its formula.
 
 ```{literalinclude} ../../examples/configs/wolfe.yaml
 :language: yaml
@@ -24,5 +24,7 @@ python run.py --config configs/wolfe.yaml
 
 **What to expect.** The run writes `popcornn_path.pdf`, the path drawn on
 the contours of the potential with the TS marked. On an A100 it took 21 s,
-108 iterations of which took 3.5 s (see the {doc}`index` table); the number
-of iterations depends on the seed and the machine.
+108 iterations of which took 3.5 s (see the {doc}`index` table), timed on
+the surface with $0.2x$ that earlier releases used; on a CPU, the surface
+with $0.3x$ takes 72 iterations where that one took 54. The number of
+iterations depends on the seed and the machine.
