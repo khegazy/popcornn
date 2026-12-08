@@ -215,8 +215,7 @@ To change a setting of the recipe, run its stages through `Popcornn` yourself; t
 from popcornn import Popcornn, default_stages
 
 mep = Popcornn(
-    # Copies: periodic images are unwrapped in place.
-    images=[reactant.copy(), product.copy()],
+    images=[reactant, product],
     path_params={"name": "mlp"},
     track_loss=True,  # also show the loss in the progress table
 )

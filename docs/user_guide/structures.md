@@ -161,8 +161,8 @@ This assumes that no atom moves more than half a cell between consecutive
 images. If one does, unwrap the images yourself and turn
 {confval}`initialization_params.unwrap_positions` off.
 
-The unwrapping changes the positions of the `ase.Atoms` objects you pass
-**in place**. An atom of the product may end up outside the cell:
+The unwrapping is done on copies, so the `ase.Atoms` objects you pass are
+not changed. An atom of the unwrapped product may lie outside the cell:
 
 ```python
 from ase import Atoms
@@ -176,12 +176,9 @@ product.positions[2] = [0.5, 5, 5]  # atom 2 crosses the cell boundary
 images = [reactant, product]
 
 mep = Popcornn(images=images, path_params={"name": "mlp"}, device="cpu")
-print(product.positions[2])  # [10.5  5.   5. ]: changed in place
+print(mep.images.positions[1, 6:])  # tensor([10.5000,  5.0000,  5.0000]): unwrapped
+print(product.positions[2])  # [0.5 5.  5. ]: your product is unchanged
 ```
-
-Pass copies (`[atoms.copy() for atoms in images]`) if you need the
-originals unchanged. When `images` is a file name, the structures are read
-from the file and the file is not changed.
 
 The path itself is computed from the unwrapped positions, and every
 configuration it returns is wrapped back into the cell. A movie of the
