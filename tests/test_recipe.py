@@ -47,9 +47,9 @@ def _native(native_lennard_jones):
     """Run every test of this module with the test calculator registered as native."""
 
 
-def _lj_calculator():
+def _lj_calculator(cutoff=None):
     """A calculator of popcornn's ``lennard_jones``, which popcornn runs natively here."""
-    return PopcornnLennardJonesCalculator()
+    return PopcornnLennardJonesCalculator(cutoff=cutoff)
 
 
 def _lj13_endpoints(calc=None):
@@ -242,8 +242,10 @@ def test_find_ts_leaves_periodic_inputs_unchanged():
     unwraps a copy, not the product. The TS is a copy of the reactant, with
     its info, cell, periodic boundary conditions and fixed atom (atom 12, at
     the same place in both minima). The run is in float32, the default.
+    ``lennard_jones`` needs a cutoff in a periodic box; at 3 (sigma = 1, as
+    ASE's default of 3 sigma) it holds every pair of the 13-atom cluster.
     """
-    reactant, product = _lj13_endpoints(_lj_calculator())
+    reactant, product = _lj13_endpoints(_lj_calculator(cutoff=3.0))
     for atoms in (reactant, product):
         atoms.cell = [20.0, 20.0, 20.0]
         atoms.pbc = [True, True, False]

@@ -419,10 +419,15 @@ class PopcornnLennardJonesCalculator(Calculator):
     :class:`NativeLennardJones` as its potential, so that tests of calculator
     stages, ``get_ts`` and ``find_ts`` run anywhere. Both compute the same
     function, so popcornn's check of a native calculator passes, as it does
-    for a real one.
+    for a real one. ``cutoff`` is ``lennard_jones``'s, which a periodic
+    structure needs.
     """
 
     implemented_properties = ("energy", "forces")
+
+    def __init__(self, cutoff=None, **kwargs):
+        super().__init__(**kwargs)
+        self.cutoff = cutoff
 
     def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
         super().calculate(atoms, properties, system_changes)
@@ -440,7 +445,9 @@ class PopcornnLennardJonesCalculator(Calculator):
             charge=torch.tensor(0),
             spin=torch.tensor(0),
         )
-        potential = LennardJones(images=images, device=CPU, dtype=torch.float64)
+        potential = LennardJones(
+            cutoff=self.cutoff, images=images, device=CPU, dtype=torch.float64
+        )
         with torch.enable_grad():
             output = potential(images.positions.clone().requires_grad_())
         self.results = {
@@ -453,5 +460,5 @@ class NativeLennardJones(LennardJones):
     """popcornn's ``lennard_jones`` built from a :class:`PopcornnLennardJonesCalculator`, as a native potential is."""
 
     def __init__(self, calculator, **kwargs):
-        super().__init__(**kwargs)
+        super().__init__(cutoff=calculator.cutoff, **kwargs)
         object.__setattr__(self, "calculator", calculator)

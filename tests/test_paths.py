@@ -603,8 +603,9 @@ def test_set_potential(path_name, dtype, device):
     torch.manual_seed(0)  # For reproducibility
     images = process_images(str(IMAGES_DIR / "LJ35.xyz"), device=device, dtype=dtype)
     path = get_path(path_name, images=images, device=device, dtype=dtype)
+    # LJ35 is periodic, so lennard_jones needs a cutoff (3 sigma, ASE's default).
     potential = get_potential(
-        "lennard_jones", images=images, device=device, dtype=dtype
+        "lennard_jones", cutoff=3.0, images=images, device=device, dtype=dtype
     )
     path.set_potential(potential)
     assert path.potential is not None

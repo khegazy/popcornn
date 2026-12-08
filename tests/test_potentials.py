@@ -283,7 +283,10 @@ def test_lennard_jones(dtype, device):
     )
     assert potential_output.forces_decomposed.grad_fn is not None
 
-    pytest.skip("Switching the full radius graph to minimal image convention")
+    # Periodic: LJ35 is a 35-atom cell (120 degrees between a and b) whose
+    # smallest face-to-face width (2.92) is below the cutoff (3.0), so the
+    # sum needs more than one periodic copy of some pairs (2176 terms; ASE's
+    # neighbor list holds each of them twice, once in each direction).
     raw_images = [read(str(IMAGES_DIR / "LJ35.xyz"), index=i) for i in (0, 1, 1)]
     interpolate(raw_images, mic=True)
     for image in raw_images:
@@ -313,7 +316,7 @@ def test_lennard_jones(dtype, device):
         atol=1e-5,
     )
     assert potential_output.energies.grad_fn is not None
-    assert potential_output.energies_decomposed.shape == (3, 4352)
+    assert potential_output.energies_decomposed.shape == (3, 2176)
     assert potential_output.energies_decomposed.device.type == device.type
     assert potential_output.energies_decomposed.dtype == dtype
     assert torch.allclose(
@@ -335,7 +338,7 @@ def test_lennard_jones(dtype, device):
         atol=1e-3,
     )
     assert potential_output.forces.grad_fn is not None
-    assert potential_output.forces_decomposed.shape == (3, 4352, 105)
+    assert potential_output.forces_decomposed.shape == (3, 2176, 105)
     assert potential_output.forces_decomposed.device.type == device.type
     assert potential_output.forces_decomposed.dtype == dtype
     assert torch.allclose(
@@ -464,7 +467,10 @@ def test_repel(dtype, device):
     )
     assert potential_output.forces_decomposed.grad_fn is not None
 
-    pytest.skip("Switching the full radius graph to minimal image convention")
+    # Periodic: LJ35 is a 35-atom cell (120 degrees between a and b) whose
+    # smallest face-to-face width (2.92) is below the cutoff (3.0), so the
+    # sum needs more than one periodic copy of some pairs (2176 terms; ASE's
+    # neighbor list holds each of them twice, once in each direction).
     raw_images = [read(str(IMAGES_DIR / "LJ35.xyz"), index=i) for i in (0, 1, 1)]
     interpolate(raw_images, mic=True)
     for image in raw_images:
@@ -494,7 +500,7 @@ def test_repel(dtype, device):
         atol=1e-5,
     )
     assert potential_output.energies.grad_fn is not None
-    assert potential_output.energies_decomposed.shape == (3, 4352)
+    assert potential_output.energies_decomposed.shape == (3, 2176)
     assert potential_output.energies_decomposed.device.type == device.type
     assert potential_output.energies_decomposed.dtype == dtype
     assert torch.allclose(
@@ -516,7 +522,7 @@ def test_repel(dtype, device):
         atol=1e-3,
     )
     assert potential_output.forces.grad_fn is not None
-    assert potential_output.forces_decomposed.shape == (3, 4352, 105)
+    assert potential_output.forces_decomposed.shape == (3, 2176, 105)
     assert potential_output.forces_decomposed.device.type == device.type
     assert potential_output.forces_decomposed.dtype == dtype
     assert torch.allclose(
