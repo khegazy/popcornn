@@ -186,9 +186,10 @@ class _StageLogger:
         wall-clock time and time per iteration, and, from ``ts_metrics``
         (the dict of ``BasePath.ts_metrics``), the barrier
         ``E_TS - E_reactant`` (eV for most atomistic potentials) and the
-        Euclidean norm of the force at the TS over all coordinates,
-        ``ts_force_norm`` (eV/Å; not fmax). The caller
-        (``Popcornn._optimize``) runs one last ``integrate_path`` and
+        Euclidean norm of the force at the TS over the coordinates of the
+        free atoms (atoms fixed by ``FixAtoms`` left out, as in
+        ``get_ts().get_forces()``), ``ts_force_norm`` (eV/Å; not fmax). The
+        caller (``Popcornn._optimize``) runs one last ``integrate_path`` and
         ``ts_search`` just before this call when the stage's ``track_ts`` is
         on. Both values are None, and print as "—", when the path has no TS
         or ``track_ts`` is off.

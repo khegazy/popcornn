@@ -267,8 +267,8 @@ class PathOptimizer:
             other value that is not a finite number above 0 raises
             ``ValueError``. The example configurations use 0.1: for
             ``pvre`` with ``rtol=1.0`` this corresponds to about 0.05 eV/Å
-            for the Euclidean norm of the force over all coordinates at the
-            TS, which is stricter than an fmax (the largest force on one
+            for the Euclidean norm of the force over the coordinates of the
+            free atoms at the TS, which is stricter than an fmax (the largest force on one
             atom) of 0.05 eV/Å; in a geodesic stage on ``repel`` the same
             0.1 is an empirical value, since that recipe holds for ``pvre``
             only. See :ref:`Convergence <convergence>` for where these

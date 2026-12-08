@@ -164,8 +164,9 @@ class BasePath(torch.nn.Module):
         dict
             ``barrier`` (in the potential's energy units, eV for most
             atomistic potentials), ``ts_force_norm`` (the Euclidean norm of
-            ``ts_force`` over all coordinates, fixed atoms included, not
-            fmax; see
+            ``ts_force`` over the coordinates of the free atoms, since
+            atoms fixed by ``FixAtoms`` are left out as ASE's
+            ``get_forces()`` leaves them out; not fmax; see
             :ref:`force norm and fmax <force-norm>`) and
             ``ts_time`` as Python floats, and ``n_peaks`` as an int. Each is
             None when its field is None.
@@ -173,7 +174,9 @@ class BasePath(torch.nn.Module):
         return {
             "barrier": None if self.barrier is None else self.barrier.item(),
             "ts_force_norm": (
-                None if self.ts_force is None else self.ts_force.norm().item()
+                None
+                if self.ts_force is None
+                else self._free_force(self.ts_force).norm().item()
             ),
             "ts_time": None if self.ts_time is None else self.ts_time.item(),
             "n_peaks": self.n_peaks,
@@ -506,11 +509,13 @@ class BasePath(torch.nn.Module):
           on the path's device;
         - ``self.ts_energy`` and ``self.ts_force`` (``[D]``), in the
           potential's units (eV and eV/Å for most atomistic potentials);
+          ``ts_force`` is the potential's force on every coordinate, fixed
+          atoms included;
         - ``self.ts_force_mag``: for atomistic systems the largest force on
-          any one atom, :math:`\max_i \lVert F_i \rVert` (often called fmax),
-          fixed atoms included, unlike ASE's fmax; for
-          the analytic potentials, which have no atoms, the Euclidean norm of
-          the whole force;
+          any one free atom, :math:`\max_i \lVert F_i \rVert` (often called
+          fmax), with the atoms fixed by ``FixAtoms`` left out, as in ASE's
+          fmax; for the analytic potentials, which have no atoms, the
+          Euclidean norm of the whole force;
         - ``self.barrier``: :math:`E_\text{TS} - E_\text{reactant}`, positive;
         - ``self.endpoint_energies``: the energies at ``t = 0`` and
           ``t = 1`` that the TS was compared with, shape ``[2, 1]``,
@@ -601,16 +606,30 @@ class BasePath(torch.nn.Module):
         self.barrier = self.ts_energy - energies[0]
         self.endpoint_energies = energies[:2]
 
+    def _free_force(self, force: torch.Tensor) -> torch.Tensor:
+        """Return ``force`` (``[D]``) with the coordinates of fixed atoms set to zero.
+
+        This is the force that ASE's ``get_forces()`` returns for a structure
+        with ``FixAtoms``, and the one ASE, NEB and Sella compare with their
+        targets. The path cannot move fixed atoms, so the force on them can
+        stay large however well the path is converged.
+        """
+        if self.fix_positions is None:
+            return force
+        fixed = self.fix_positions.to(force.device).reshape(force.shape)
+        return torch.where(fixed, torch.zeros_like(force), force)
+
     def _ts_fmax(self, force: torch.Tensor) -> torch.Tensor:
         """Return the largest per-atom force norm for atomistic systems, or the force's Euclidean norm otherwise.
 
-        An atomistic force of ``3 * n_atoms`` coordinates is reshaped to
-        ``[n_atoms, 3]``, and the largest of the atoms' force norms is
-        returned. When the potential has no ``n_atoms`` (the analytic
-        surfaces, such as Müller-Brown), the norm of the whole force vector is
-        returned.
+        Fixed atoms are left out (their force is set to zero by
+        ``_free_force``). An atomistic force of ``3 * n_atoms`` coordinates
+        is reshaped to ``[n_atoms, 3]``, and the largest of the atoms' force
+        norms is returned. When the potential has no ``n_atoms`` (the
+        analytic surfaces, such as Müller-Brown), the norm of the whole
+        force vector is returned.
         """
-        f = force.reshape(-1)
+        f = self._free_force(force).reshape(-1)
         n_atoms = (
             getattr(self.potential, "n_atoms", None)
             if self.potential is not None
