@@ -130,22 +130,25 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | `name` | Model | Install | Systems |
 | --- | --- | --- | --- |
 | `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems; mixed `pbc`, as for a slab, needs `fairchem-core` ≥ 2.21.0. |
-| `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `torch-cluster` (see the note below). | Molecules only. |
+| `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `torch-cluster` (see the note below). | Molecules only; periodic systems with your `MACECalculator` (Python). |
 | `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `torch-cluster`. | Molecules only. |
-| `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only. |
+| `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only; periodic systems with your `MLAseCalculator` (Python). |
 | `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
 | `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
 
 "Molecules only" means that the wrapper builds the list of neighboring
-atoms without periodic copies, so atoms near a cell face do not see the
-atoms across it. Only `uma` builds periodic neighbors. The `mace` and `orb`
-wrappers pass the cell to the model, but build their neighbor lists without
-periodic copies; `newtonnet` passes a zero cell, and `ani` and `leftnet`
-pass none. Use these wrappers with `pbc` False on every image: with
-periodic images, every configuration is wrapped into the cell before the
-potential is called, so a molecule that straddles a cell face is cut in
-two, and its energy jumps when an atom crosses the face. For a periodic
-system, use `uma`. See {ref}`potentials-and-the-cell`.
+atoms without periodic copies, so atoms near a cell face would not see the
+atoms across it: `mace` builds its neighbor list without periodic copies,
+`newtonnet` passes a zero cell, and `ani` and `leftnet` pass no cell. These
+wrappers therefore raise `ValueError` when the images are periodic along
+any cell vector; set `pbc` False on every image for a molecule or cluster.
+With periodic images, every configuration is wrapped into the cell before
+the potential is called, so a molecule that straddles a cell face would be
+cut in two, and its energy would jump when an atom crosses the face. For a
+periodic system, use `uma`, or in Python pass your `MACECalculator` or
+NewtonNet `MLAseCalculator` as `{"calculator": calc}`, which build
+periodic neighbors (see {ref}`your-own-ase-calculator`). See
+{ref}`potentials-and-the-cell`.
 
 The `mace` and `orb` wrappers build their neighbor lists with
 `torch_geometric`'s `radius_graph`, which needs the `torch-cluster`
@@ -208,8 +211,10 @@ In Python, passing your `MACECalculator` (for example from `mace_off()` or `mace
 The `.model` files that MACE distributes are of this kind: MACE's own ASE
 calculator loads them with `torch.load` in the same way. They include the
 MACE-OFF foundation models for organic molecules and the MACE-MP models for
-materials (which this wrapper can run only on molecules and clusters, since
-it builds no periodic neighbors; use `uma` for slabs and bulk),
+materials (which `name: mace` can run only on molecules and clusters, since
+it builds no periodic neighbors and raises `ValueError` for periodic
+images; for slabs and bulk, use `mace_mp()` as `{"calculator": calc}` in
+Python, or `uma`),
 downloadable from the [mace-off](https://github.com/ACEsuit/mace-off) and
 [mace-foundations](https://github.com/ACEsuit/mace-foundations) GitHub
 releases; `mace.calculators.mace_off()` and `mace_mp()` also download them

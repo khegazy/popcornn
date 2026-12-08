@@ -19,9 +19,8 @@ class LeftNetPotential(BasePotential):
     element is encoded as a one-hot vector over H, C, N and O only, so atoms
     of any other element get an all-zero encoding; use it only for molecules
     made of these elements. No cell or periodic boundary conditions are
-    passed to the model. With periodic images the positions it
-    receives are wrapped into the cell, so a molecule that straddles a cell
-    face is cut in two; use it with ``pbc`` False (see
+    passed to the model, so it raises ``ValueError`` for images that are
+    periodic along any cell vector (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
     It is selected with ``name: leftnet`` (or
     ``name: left``) and needs the LEFTNet code to be importable for
@@ -54,8 +53,20 @@ class LeftNetPotential(BasePotential):
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.potentials.base_potential.BasePotential`.
+
+        Raises
+        ------
+        ValueError
+            If the images are periodic along any cell vector.
         """
         super().__init__(**kwargs)
+        if self.pbc is not None and self.pbc.any():
+            raise ValueError(
+                "The leftnet potential passes no cell to the model, so it cannot "
+                f"evaluate periodic images (pbc is {self.pbc.tolist()}). Set pbc False "
+                "on every image (atoms.pbc = False) for a molecule; for a periodic "
+                "system, use a potential that builds periodic neighbors, such as uma."
+            )
         self.model = self._load_model(model_path)
         self.use_autograd = use_autograd
         # Keep the one-hot columns of H, C, N, O and atomic number 0, in this

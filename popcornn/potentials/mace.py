@@ -26,12 +26,12 @@ class MacePotential(BasePotential):
     most 32 neighbors per atom (the default ``max_num_neighbors`` of
     ``torch_geometric``'s ``radius_graph``), so for an atom with more than
     32 others within ``r_max`` the energy and forces are not the model's;
-    see :ref:`checking the neighbor caps <checking-the-neighbor-caps>`. The cell is passed
-    to the model, but the neighbor graph, built here, has no periodic
-    copies, so the wrapper applies to molecules and clusters only, even with
-    a MACE-MP model trained on periodic materials. With periodic images the positions it
-    receives are wrapped into the cell, so a molecule that straddles a cell
-    face is cut in two; use it with ``pbc`` False (see
+    see :ref:`checking the neighbor caps <checking-the-neighbor-caps>`. The neighbor
+    graph, built here, has no periodic copies, so a model loaded by name
+    applies to molecules and clusters only, even a MACE-MP model trained on
+    periodic materials: it raises ``ValueError`` for images that are
+    periodic along any cell vector. For a periodic system, pass your
+    ``MACECalculator`` as ``calculator`` instead (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`). It is
     selected with ``name: mace`` and needs the ``mace-torch`` package (to
     unpickle the model), the ``torch-cluster`` package (which
@@ -69,7 +69,9 @@ class MacePotential(BasePotential):
         Raises
         ------
         ValueError
-            If both or neither of ``model_path`` and ``calculator`` are given.
+            If both or neither of ``model_path`` and ``calculator`` are given, or
+            if ``model_path`` is given with images that are periodic along any
+            cell vector.
         """
         super().__init__(**kwargs)
         if (model_path is None) == (calculator is None):
@@ -83,6 +85,16 @@ class MacePotential(BasePotential):
             object.__setattr__(self, "calculator", calculator)
             self._template = _calculator_template(kwargs["images"])
             return
+        if self.pbc is not None and self.pbc.any():
+            raise ValueError(
+                "The mace potential loaded from model_path builds its neighbor graph "
+                "without periodic copies, so it cannot evaluate periodic images (pbc "
+                f"is {self.pbc.tolist()}). For a molecule or cluster, set pbc False "
+                "on every image (atoms.pbc = False); for a periodic system, pass a "
+                "MACECalculator as 'calculator' instead of model_path (Python only; "
+                "see 'Your own ASE calculator' in the user guide), which builds the "
+                "neighbor list with periodic copies."
+            )
         self.model = self._load_model(model_path)
         # One-hot element encoding over the elements the model was trained on,
         # in the model's order.

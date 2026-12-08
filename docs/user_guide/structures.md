@@ -200,7 +200,9 @@ whether it is safe for your system:
 | `uma` | Built by fairchem, with periodic copies. | Molecules (`pbc` False on all three cell vectors) and periodic systems with `pbc` True on all three. Mixed `pbc`, such as `[True, True, False]`, needs fairchem-core 2.21.0 or later (see below). |
 | `lennard_jones`, `repel` | Every periodic copy within `cutoff`, including an atom's copies of itself (see below). | Any cell and `pbc`. `lennard_jones` needs a `cutoff`; `repel` has a default one. |
 | `morse`, `harmonic` | None: plain distances between the wrapped positions. | `pbc` False, or a periodic system in which no atom crosses a cell face anywhere along the path. |
-| `mace`, `orb`, `newtonnet`, `ani`, `leftnet` | None: the neighbor list has no periodic copies. | `pbc` False. |
+| `mace`, `newtonnet` with your calculator (`{"calculator": calc}`, Python) | Built by the calculator's package, with periodic copies. | Molecules and periodic systems. |
+| `mace`, `newtonnet` by `name`, `ani`, `leftnet` | None: the neighbor list has no periodic copies. | `pbc` False; periodic images raise `ValueError`. |
+| `orb` | None: the neighbor list has no periodic copies. | `pbc` False. |
 
 - **`uma` and mixed `pbc`.** `ase.build.fcc111` and other slab builders set
   `pbc = [True, True, False]`. fairchem-core 2.21.0 and later run UMA with

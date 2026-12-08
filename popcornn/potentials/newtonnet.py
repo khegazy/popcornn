@@ -20,11 +20,11 @@ class NewtonNetPotential(BasePotential):
     neighbors). This wrapper loads the model with NewtonNet's ASE
     calculator, then calls the network directly on batched positions,
     building the neighbor graph with the model's own cutoff. The forces are
-    the model's ``gradient_force`` output. The cell passed to the model is
-    zero, so periodic boundary conditions are not used; the wrapper applies
-    to molecules. With periodic images the positions it
-    receives are wrapped into the cell, so a molecule that straddles a cell
-    face is cut in two; use it with ``pbc`` False (see
+    the model's ``gradient_force`` output. Loaded by name, the model gets a
+    zero cell, so periodic boundary conditions are not used; it applies to
+    molecules and raises ``ValueError`` for images that are periodic along
+    any cell vector. For a periodic system, pass your ``MLAseCalculator`` as
+    ``calculator`` instead (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
     It is selected with ``name: newtonnet`` and needs the
     ``newtonnet`` package and images given as ``ase.Atoms``. Energies and
@@ -55,7 +55,9 @@ class NewtonNetPotential(BasePotential):
         Raises
         ------
         ValueError
-            If both or neither of ``model_path`` and ``calculator`` are given.
+            If both or neither of ``model_path`` and ``calculator`` are given, or
+            if ``model_path`` is given with images that are periodic along any
+            cell vector.
         """
         super().__init__(**kwargs)
         if (model_path is None) == (calculator is None):
@@ -64,6 +66,16 @@ class NewtonNetPotential(BasePotential):
                 "MLAseCalculator as 'calculator', not both or neither."
             )
         if calculator is None:
+            if self.pbc is not None and self.pbc.any():
+                raise ValueError(
+                    "The newtonnet potential loaded from model_path passes a zero cell "
+                    "to the model, so it cannot evaluate periodic images (pbc is "
+                    f"{self.pbc.tolist()}). For a molecule, set pbc False on every "
+                    "image (atoms.pbc = False); for a periodic system, pass a NewtonNet "
+                    "MLAseCalculator as 'calculator' instead of model_path (Python only; "
+                    "see 'Your own ASE calculator' in the user guide), which passes "
+                    "the cell of the images to the model."
+                )
             self.model = self._load_model(model_path)
             # Neighbor-graph builder with the cutoff radius the model was built
             # with.
