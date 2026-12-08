@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 from ase import Atoms
+from ase.build import add_adsorbate, fcc111
 from ase.constraints import FixAtoms
 from ase.io import read
 
@@ -1880,6 +1881,34 @@ def test_unwrap(caplog):
             dtype=torch.float32,
         ),
     )
+
+
+def test_unwrap_leaves_the_callers_atoms_unchanged():
+    """2.10: unwrapping works on copies, so the caller's ``Atoms`` keep their positions.
+
+    An H atom on a Pt(111) slab moves 0.6 Å across the cell face, and the
+    product is wrapped back into the cell. Before, ``process_images`` moved
+    the caller's product atoms by a cell vector (5.544 Å); the unwrapped
+    positions it returns are the same as before.
+    """
+    reactant = fcc111("Pt", size=(2, 2, 3), vacuum=6.0)
+    add_adsorbate(reactant, "H", 1.5, position=(5.4, 0.2))
+    product = reactant.copy()
+    product.positions[-1] += [0.6, 0.0, 0.0]
+    product.wrap()
+    raw_images = [reactant, product]
+    stored = [atoms.positions.copy() for atoms in raw_images]
+
+    images = process_images(raw_images, device="cpu", dtype=torch.float64)
+
+    for atoms, positions in zip(raw_images, stored, strict=True):
+        np.testing.assert_array_equal(atoms.positions, positions)
+    # The returned product is unwrapped against the reactant: every atom,
+    # the H that crossed the face included, is within 0.6 Å of its reactant
+    # position, while the product as given has atoms a cell vector away.
+    unwrapped = images.positions.numpy().reshape(2, -1, 3)
+    assert np.abs(unwrapped[1] - unwrapped[0]).max() == pytest.approx(0.6, abs=1e-9)
+    assert np.abs(stored[1] - stored[0]).max() > 5.0
 
 
 def _set_numbers(atoms):

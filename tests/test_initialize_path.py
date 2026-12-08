@@ -84,7 +84,6 @@ def test_initialize_path_periodic(device, dtype):
     frames = [
         Atoms("H", positions=[p], cell=10.0 * np.eye(3), pbc=True) for p in stored
     ]
-    # process_images unwraps the frames in place, so the reference below uses `stored`.
     images = process_images(frames, device=device, dtype=dtype)
     assert images.positions[1, 0] < 0  # only the middle image is outside the cell
     path = get_path("mlp", images=images, device=device, dtype=dtype)
