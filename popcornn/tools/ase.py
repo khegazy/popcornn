@@ -163,7 +163,9 @@ def unwrap_atoms(
     Parameters
     ----------
     images : list of ase.Atoms
-        The images, in path order. They are modified in place.
+        The images, in path order. They are modified in place;
+        :func:`~popcornn.tools.process_images` passes copies, so that your
+        own structures are not changed.
 
     Returns
     -------

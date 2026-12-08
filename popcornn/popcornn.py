@@ -370,8 +370,8 @@ class Popcornn:
             For periodic ``ase.Atoms`` images, shift each atom of each image
             by whole cell vectors to the periodic copy nearest to the same
             atom in the previous image (the minimum-image convention), so
-            that no atom appears to jump across the cell. The positions of
-            the given ``Atoms`` objects are changed in place. Turn it off if
+            that no atom appears to jump across the cell. This is done on
+            copies: the given ``Atoms`` objects are not changed. Turn it off if
             an atom really moves more than half a cell between images, and
             pass images you have unwrapped yourself. Not used for other
             images.

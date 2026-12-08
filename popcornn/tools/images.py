@@ -145,8 +145,8 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         the previous image (the minimum-image convention), so that no atom
         jumps across the cell between images. This assumes no atom moves more
         than half a cell between consecutive images; if one does, unwrap the
-        images yourself and set this to False. The given ``ase.Atoms`` are
-        modified in place.
+        images yourself and set this to False. The unwrapping is done on
+        copies, so the given ``ase.Atoms`` are not changed.
 
     Returns
     -------
@@ -206,7 +206,9 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
                 logger.warning(
                     "Unwrapping atom positions. Assuming no atoms move more than half the box length."
                 )
-                raw_images = unwrap_atoms(raw_images)
+                # On copies, since unwrap_atoms changes its images in place and
+                # the caller's Atoms must keep their positions.
+                raw_images = unwrap_atoms([image.copy() for image in raw_images])
             else:
                 logger.warning(
                     "Not unwrapping atom positions. Assuming atoms are already unwrapped or do not travel across period boundaries."
