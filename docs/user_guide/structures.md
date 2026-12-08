@@ -202,7 +202,7 @@ whether it is safe for your system:
 | `morse`, `harmonic` | None: plain distances between the wrapped positions. | `pbc` False, or a periodic system in which no atom crosses a cell face anywhere along the path. |
 | `mace`, `newtonnet` with your calculator (`{"calculator": calc}`, Python) | Built by the calculator's package, with periodic copies. | Molecules and periodic systems. |
 | `mace`, `newtonnet` by `name`, `ani`, `leftnet` | None: the neighbor list has no periodic copies. | `pbc` False; periodic images raise `ValueError`. |
-| `orb` | None: the neighbor list has no periodic copies. | `pbc` False. |
+| `orb` | Built by `orb-models`, with periodic copies, as `ORBCalculator` builds them. | Molecules (`pbc` False on all three cell vectors) and periodic systems with `pbc` True on all three; mixed `pbc` raises `ValueError`. |
 
 - **`uma` and mixed `pbc`.** `ase.build.fcc111` and other slab builders set
   `pbc = [True, True, False]`. fairchem-core 2.21.0 and later run UMA with
@@ -334,7 +334,7 @@ for atoms in images:
 
 For atoms, popcornn uses ASE's units: positions and cell in Å, energies in
 eV, forces in eV/Å. The analytic potentials and the `repel` pair potential
-are unitless. The `mace`, `orb`, `newtonnet` and `leftnet` wrappers return
+are unitless. The `mace`, `newtonnet` and `leftnet` wrappers return
 the energy and forces in whatever units the loaded model was trained in
 (see {ref}`machine-learned-interatomic-potentials`); this matters when you
 choose a {term}`convergence threshold`.

@@ -131,7 +131,7 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | --- | --- | --- | --- |
 | `uma` | [UMA](https://arxiv.org/abs/2506.23971) (Meta), through fairchem | Installed with popcornn (`fairchem-core` ≥ 2.4.0). The weights download from Hugging Face, which needs an account with access to the UMA models and a login token; see [Rowan's setup guide](https://rowansci.com/blog/how-to-run-open-molecules-2025). | Molecules and periodic systems; mixed `pbc`, as for a slab, needs `fairchem-core` ≥ 2.21.0. |
 | `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `pyg-lib` (see the note below). | Molecules only; periodic systems with your `MACECalculator` (Python). |
-| `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install orb-models`, plus `pyg-lib` (see the note below). | Molecules only. |
+| `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install "orb-models>=0.6"` (tested with 0.6.2 and 0.7.0). The weights download from Orbital Materials at first use. | Molecules and periodic systems, with `pbc` all True or all False. |
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only; periodic systems with your `MLAseCalculator` (Python). |
 | `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
 | `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
@@ -145,17 +145,17 @@ any cell vector; set `pbc` False on every image for a molecule or cluster.
 With periodic images, every configuration is wrapped into the cell before
 the potential is called, so a molecule that straddles a cell face would be
 cut in two, and its energy would jump when an atom crosses the face. For a
-periodic system, use `uma`, or in Python pass your `MACECalculator` or
+periodic system, use `uma` or `orb`, or in Python pass your `MACECalculator` or
 NewtonNet `MLAseCalculator` as `{"calculator": calc}`, which build
 periodic neighbors (see {ref}`your-own-ase-calculator`). See
 {ref}`potentials-and-the-cell`.
 
-The `mace` and `orb` wrappers build their neighbor lists with
+The `mace` wrapper builds its neighbor list with
 `torch_geometric`'s `radius_graph`, which needs a compiled package that is
 not installed with popcornn: `pyg-lib` (0.6.0 or later) for
 `torch_geometric` 2.8 or later, which no longer uses `torch-cluster`, and
-`torch-cluster` for `torch_geometric` 2.7 or earlier. Without it, these
-potentials fail on their first evaluation with `ImportError:
+`torch-cluster` for `torch_geometric` 2.7 or earlier. Without it, `mace`
+fails on its first evaluation with `ImportError:
 'radius_graph' requires 'pyg-lib>=0.6.0'` (or, before 2.8, an error about
 `torch_cluster`). Install the wheel that matches your PyTorch and CUDA
 versions, as described on the
@@ -165,13 +165,13 @@ for example
 with `${TORCH}` your PyTorch version (such as `2.10.0`) and `${CUDA}` its
 CUDA tag (such as `cu128`, or `cpu`).
 
-UMA returns energies in eV and forces in eV/Å; `ani` converts TorchANI's
-Hartree to eV. The `mace`, `orb`, `newtonnet` and `leftnet` wrappers return
+UMA and Orb return energies in eV and forces in eV/Å; `ani` converts
+TorchANI's Hartree to eV. The `mace`, `newtonnet` and `leftnet` wrappers return
 the energy and forces in the units of the model's training data, which you
 need to know to choose a {ref}`convergence threshold <convergence>`.
 
 :::{warning}
-`mace`, `orb`, `leftnet` and `ani` load their model with
+`mace`, `leftnet` and `ani` load their model with
 `torch.load(..., weights_only=False)`, which runs code stored in the file.
 Load only model files you trust.
 :::
@@ -247,57 +247,75 @@ on a 192-atom water cluster with MACE-OFF23 that changed the energy by
 (orb)=
 ### `orb`
 
-Keys: `model_path`, an Orb model saved whole with `torch.save`, and
-`use_autograd`; see {class}`~popcornn.potentials.orb.OrbPotential`. Leave
-`use_autograd` false: with true, the wrapper returns no forces, and every
-force-based loss fails with `ValueError`.
+Keys: `model_name`, the name of an Orb model in `orb-models`' table of
+pretrained models (`orb_models.forcefield.pretrained.ORB_PRETRAINED_MODELS`),
+such as `orb-v3-conservative-inf-omat` (materials),
+`orb-v3-conservative-omol` (molecules) or `orb-v2`; `model_path`, your
+own weights for that model's architecture, such as fine-tuned ones (a
+checkpoint of the model's `state_dict`, local path or URL), by default the
+published weights; and `use_autograd`; see
+{class}`~popcornn.potentials.orb.OrbPotential`. `orb-models` 0.6 or later
+is needed; the wrapper was tested with 0.6.2 and 0.7.0.
 
-:::{warning} At most 20 neighbors per atom
-The wrapper joins each atom to at most 20 other atoms within 10 Å
-(`radius_graph` with `max_num_neighbors=20`). An atom with more than 20
-others within 10 Å loses some of its neighbors, and the energy and forces
-are then not the model's. Any molecule of more than 21 atoms whose atoms
-all lie within 10 Å of one another exceeds the cap; in C₆₀, for example,
-every atom has 59 others within 10 Å. Check your molecule as described in
-{ref}`checking-the-neighbor-caps`.
-:::
+```yaml
+    potential_params:
+      name: orb
+      model_name: orb-v3-conservative-omol
+```
 
-The wrapper calls the model's `predict` method and reads its `graph_pred`
-(energies) and `node_pred` (forces) outputs. The current orb-models README
-shows `predict` returning `energy` and `forces` instead, so recent Orb
-models may fail in this wrapper; the developers have not tested it with
-them.
+The model and its graph settings come from `orb-models`' own loader: the
+cutoff radius (6 Å) and the neighbor limit (20 for the `-20-` models and
+`orb-v2`, 120 for the others), which are the model's own. Each
+configuration's graph is built by `orb-models`' featurization as its ASE
+calculator, `ORBCalculator`, builds it: each atom is joined to its nearest
+neighbors within the cutoff, up to the model's limit, with periodic copies
+when the images are periodic. So the energies and forces are those of
+`ORBCalculator`, for molecules and for periodic systems alike (they agree to
+1e-13 eV in double precision on a molecule, an 81-atom water cluster in
+which atoms have more than 20 neighbors, and a molecule crossing the face
+of a periodic box). As in `orb-models`, `pbc` must be all True or all
+False: mixed `pbc`, such as the `[True, True, False]` of `ase.build.fcc111`,
+raises `ValueError`; for a slab with vacuum above it, set `atoms.pbc =
+True`. The model runs in the run's
+{confval}`initialization_params.dtype`. The models trained on OMol25
+(`orb-v3-*-omol`, `orbmol-*`) take the total charge and the spin
+multiplicity: set `atoms.info["charge"]` and `atoms.info["spin"]` on the
+images, or the potential raises `ValueError`, as `ORBCalculator` does.
 
-With `use_autograd: false`, the forces are the model's direct prediction,
-not the negative gradient of its energy, so they need not be exactly
-consistent with the energy. The force-based losses, such as `pvre`, and the
-TS search, which finds energy peaks from the slope
+The forces of a conservative model (`orb-v3-conservative-*`, `orbmol-*`)
+are the negative gradient of its energy, computed by {term}`autograd`, as
+Orb computes them; `use_autograd` does not change them. A direct model
+(`orb-v2`, `orb-v3-direct-*`) predicts the forces with a separate output
+head. With `use_autograd: false` (the default) the wrapper returns these
+direct forces, which are not the negative gradient of the predicted energy
+and so need not be exactly consistent with it. The force-based losses,
+such as `pvre`, and the TS search, which finds energy peaks from the slope
 $\mathrm{d}E/\mathrm{d}t = -\mathbf{F} \cdot \mathbf{v}$ computed from these
-forces, use them as if they were; the peak they locate can therefore differ
-slightly from the maximum of the predicted energy along the path. The
-force-based losses also differentiate these forces with respect to the
-positions (see {ref}`adding-your-own-potential`); the developers have not
-checked that Orb's predicted forces support this.
+forces, use them as if they were; the peak they locate can therefore
+differ slightly from the maximum of the predicted energy along the path.
+With `use_autograd: true`, a direct model's forces are the negative
+gradient of its energy instead.
 
-**Getting a model file.** Orb's pretrained models are built by functions of
-`orb_models.forcefield.pretrained`, for example
-`pretrained.orb_v3_conservative_inf_omat(...)`, which return the model and
-an ASE adapter (per the orb-models README). Popcornn needs the model saved
-whole with `torch.save(model, path)`; it loads that file with `torch.load`
-and calls its `predict` method as described above. This route has not been
-tested by the developers.
+Earlier versions of this wrapper took a model saved whole with
+`torch.save` as `model_path`, read outputs that `orb-models` 0.6 renamed,
+returned no forces with `use_autograd: true`, and kept an arbitrary 20 of
+the neighbors within 10 Å instead of the nearest ones. A model file saved
+whole with an older `orb-models` cannot be loaded by the current one;
+save its `state_dict` and pass the matching `model_name`.
 
 (checking-the-neighbor-caps)=
 ### Checking the neighbor caps
 
-`mace` has no neighbor cap. For `orb`, this prints, for each image, the
-largest number of other atoms within a distance `r` of any one atom;
-compare it with 20, with `r = 10.0`:
+`mace` has no neighbor cap. `orb` keeps each atom's nearest neighbors
+within 6 Å up to the model's own limit (20 or 120), as Orb itself does.
+To see whether the limit applies to your system, this prints, for each
+image, the largest number of other atoms within a distance `r` of any one
+atom; compare it with the model's limit, with `r = 6.0`:
 
 ```python
 from ase.io import read
 
-r = 10.0
+r = 6.0
 for atoms in read("my_reaction.xyz", index=":"):
     d = atoms.get_all_distances()
     print((d < r).sum(axis=1).max() - 1)  # most atoms within r of one atom

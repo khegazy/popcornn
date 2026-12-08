@@ -108,7 +108,7 @@ potentials are unitless.
 | `positions` | `[N, D]` | The coordinates $x(t)$ (Å), including fixed atoms. For a periodic cell they are wrapped into the cell. | Everywhere |
 | `velocities` | `[N, D]` | $\mathrm{d}x/\mathrm{d}t$ (Å per unit $t$), of the path before wrapping | Everywhere |
 | `energies` | `[N, 1]` | The potential energy $E\big(x(t)\big)$ (eV) | Everywhere |
-| `forces` | `[N, D]` | The potential's forces (eV/Å): $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (`orb` predicts forces directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
+| `forces` | `[N, D]` | The potential's forces (eV/Å): $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (a direct `orb` model predicts them directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
 | `energies_decomposed` | `[N, K]` | The energy split into the potential's terms | Everywhere, with the `repel`, `morse`, `harmonic`, `lennard_jones` and `schwefel` potentials only |
 | `forces_decomposed` | `[N, K, D]` | The forces split into the same terms | As `energies_decomposed` |
 | `reactant_energy` | `[1, 1]` | $E$ at $t = 0$, from this iteration's TS search | The TS loss only |

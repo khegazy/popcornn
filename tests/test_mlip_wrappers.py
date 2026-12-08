@@ -228,3 +228,313 @@ def test_leftnet_takes_h_c_n_o(tmp_path):
             device=CPU,
             dtype=torch.float64,
         )
+
+
+# ---------------------------------------------------------------------------
+# orb: the graph orb-models builds, compared with ORBCalculator.
+# ---------------------------------------------------------------------------
+
+# Orb models by name, with the architecture that orb-models' loader builds
+# for each, so that random weights for it can be saved without a download.
+_ORB_ARCHITECTURES = {
+    "orb-v3-direct-20-omat": ("orb_v3_direct_architecture", {}),
+    "orb-v3-conservative-20-omat": ("orb_v3_conservative_architecture", {}),
+    "orb-v3-conservative-omol": (
+        "orb_v3_conservative_architecture",
+        {"has_charge_spin_cond": True, "has_stress": True},
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def orb_weights(tmp_path_factory):
+    """Random weights for the architectures of ``_ORB_ARCHITECTURES``, by model name."""
+    pretrained = pytest.importorskip("orb_models.forcefield.pretrained")
+    directory = tmp_path_factory.mktemp("orb")
+    paths = {}
+    for name, (architecture, kwargs) in _ORB_ARCHITECTURES.items():
+        torch.manual_seed(0)
+        paths[name] = directory / f"{name}.ckpt"
+        torch.save(
+            getattr(pretrained, architecture)(**kwargs).state_dict(), paths[name]
+        )
+    return paths
+
+
+class _OrbReference:
+    """``ORBCalculator`` on the model and adapter that orb-models' loader returns, in ``dtype``."""
+
+    def __init__(self, name, path, dtype):
+        from orb_models.forcefield import pretrained  # noqa: PLC0415
+        from orb_models.forcefield.inference.calculator import (  # noqa: PLC0415
+            ORBCalculator,
+        )
+
+        self.dtype = dtype
+        precision = "float64" if dtype == torch.float64 else "float32-highest"
+        with self._default_dtype():
+            model, adapter = pretrained.ORB_PRETRAINED_MODELS[name](
+                weights_path=str(path), device="cpu", precision=precision, compile=False
+            )
+        self.calc = ORBCalculator(model, adapter, device="cpu")
+
+    def _default_dtype(self):
+        """The default dtype orb-models' loader leaves set, as its users run the calculator."""
+        return _DefaultDtype(self.dtype)
+
+    def __call__(self, atoms, positions=None):
+        """The calculator's energy and forces on ``atoms``, at ``positions`` if given."""
+        atoms = atoms.copy()
+        if positions is not None:
+            atoms.positions = positions.reshape(-1, 3)
+        atoms.calc = self.calc
+        with self._default_dtype():
+            return atoms.get_potential_energy(), atoms.get_forces().reshape(-1)
+
+
+class _DefaultDtype:
+    """Context manager: torch's default dtype inside the block."""
+
+    def __init__(self, dtype):
+        self.dtype = dtype
+
+    def __enter__(self):
+        self.previous = torch.get_default_dtype()
+        torch.set_default_dtype(self.dtype)
+
+    def __exit__(self, *args):
+        torch.set_default_dtype(self.previous)
+
+
+def _orb_frames(system, charge_and_spin):
+    """Three configurations of a molecule, a dense cluster or a periodic box, as ``ase.Atoms``."""
+    if system == "molecule":
+        atoms = molecule("CH3CH2OH")
+    elif system == "cluster":
+        atoms = _water_cluster(3)
+    else:
+        atoms = _periodic_ethanol()
+    if charge_and_spin:
+        atoms.info.update(charge=0, spin=1)
+    rng = np.random.default_rng(1)
+    frames = [atoms.copy() for _ in range(3)]
+    for frame in frames[1:]:
+        frame.positions += rng.normal(scale=0.05, size=frame.positions.shape)
+    if system == "periodic":
+        frames[2].positions += [3.0, 0.0, 0.0]  # across the face at x = 12 Å
+    return frames
+
+
+@pytest.mark.parametrize(
+    "system",
+    ["molecule", pytest.param("cluster", marks=pytest.mark.slow), "periodic"],
+)
+@pytest.mark.parametrize("use_autograd", [False, True])
+@pytest.mark.parametrize("name", list(_ORB_ARCHITECTURES))
+def test_orb_matches_orb_calculator(name, use_autograd, system, orb_weights):
+    """``name: orb`` gives ORBCalculator's energy and forces, with forces that can be differentiated.
+
+    The cluster has atoms with more than 20 neighbors within the 6 Å cutoff,
+    so the model's nearest-20 neighbor selection applies; the periodic box
+    has a configuration that crosses a cell face. Direct forces
+    (``use_autograd=False`` on a direct model) are compared with the
+    calculator's; the negative gradient of the energy (``use_autograd=True``
+    or a conservative model) with a central difference of the calculator's
+    energy along a fixed direction, and its derivative with a central
+    difference of the calculator's forces.
+    """
+    from ase.neighborlist import neighbor_list  # noqa: PLC0415
+
+    dtype = torch.float64
+    reference = _OrbReference(name, orb_weights[name], dtype)
+    frames = _orb_frames(system, charge_and_spin=name.endswith("omol"))
+    if system == "cluster":
+        assert np.bincount(neighbor_list("i", frames[0], 6.0)).max() > 20
+    images = process_images(frames[:1] * 2, device=CPU, dtype=dtype)
+    potential = get_potential(
+        "orb",
+        model_name=name,
+        model_path=str(orb_weights[name]),
+        use_autograd=use_autograd,
+        images=images,
+        device=CPU,
+        dtype=dtype,
+    )
+    assert torch.get_default_dtype() == torch.float32  # put back after loading
+    x = torch.tensor(
+        np.array([frame.positions.reshape(-1) for frame in frames]),
+        dtype=dtype,
+        requires_grad=True,
+    )
+    output = potential(x)
+    assert torch.get_default_dtype() == torch.float32
+    assert output.energies.shape == (3, 1)
+    assert output.energies.dtype == output.forces.dtype == dtype
+    assert output.forces.grad_fn is not None
+    direct = name.startswith("orb-v3-direct") and not use_autograd
+    for i, frame in enumerate(frames):
+        energy, forces = reference(frame)
+        assert output.energies[i].item() == pytest.approx(energy, rel=0, abs=1e-9)
+        if direct or "conservative" in name:
+            np.testing.assert_allclose(
+                output.forces[i].detach().numpy(), forces, rtol=0, atol=1e-8
+            )
+
+    x0 = x[0].detach().numpy()
+    direction = np.cos(np.arange(len(x0)))
+    direction /= np.linalg.norm(direction)
+    step = 1e-4
+    plus, minus = (reference(frames[0], x0 + s * step * direction) for s in (1, -1))
+    if name.startswith("orb-v3-direct"):
+        # The calculator's forces are the direct ones, so the derivative of
+        # the wrapper's forces is checked against its own forces; their
+        # Jacobian need not be symmetric, so as u . J v with another u.
+        other = np.sin(np.arange(len(x0)))
+        (vjp,) = torch.autograd.grad(
+            output.forces[0] @ torch.as_tensor(other, dtype=dtype), x
+        )
+        shifted = [
+            potential(
+                torch.tensor(
+                    (x0 + s * step * direction)[None], dtype=dtype, requires_grad=True
+                )
+            ).forces[0]
+            for s in (1, -1)
+        ]
+        finite_difference = (
+            (shifted[0] - shifted[1]).detach().numpy() @ other / (2 * step)
+        )
+        assert vjp[0].numpy() @ direction == pytest.approx(
+            finite_difference, rel=1e-5, abs=1e-8
+        )
+    else:
+        (hvp,) = torch.autograd.grad(
+            output.forces[0] @ torch.as_tensor(direction, dtype=dtype), x
+        )
+        finite_difference = (plus[1] - minus[1]) / (2 * step)
+        np.testing.assert_allclose(
+            hvp[0].numpy(),
+            finite_difference,
+            rtol=0,
+            atol=1e-5 * np.abs(finite_difference).max(),
+        )
+    if not direct:
+        slope = -(plus[0] - minus[0]) / (2 * step)
+        assert output.forces[0].detach().numpy() @ direction == pytest.approx(
+            slope, rel=1e-6, abs=1e-8
+        )
+
+
+def test_orb_in_float32(orb_weights):
+    """In float32 the model runs in float32, and matches ORBCalculator to single precision."""
+    name = "orb-v3-conservative-20-omat"
+    reference = _OrbReference(name, orb_weights[name], torch.float32)
+    frames = _orb_frames("molecule", charge_and_spin=False)
+    images = process_images(frames[:1] * 2, device=CPU, dtype=torch.float32)
+    potential = get_potential(
+        "orb",
+        model_name=name,
+        model_path=str(orb_weights[name]),
+        images=images,
+        device=CPU,
+        dtype=torch.float32,
+    )
+    assert next(potential.model.parameters()).dtype == torch.float32
+    x = torch.tensor(
+        np.array([frame.positions.reshape(-1) for frame in frames]),
+        dtype=torch.float32,
+        requires_grad=True,
+    )
+    output = potential(x)
+    assert output.energies.dtype == output.forces.dtype == torch.float32
+    for i, frame in enumerate(frames):
+        energy, forces = reference(frame)
+        assert output.energies[i].item() == pytest.approx(energy, rel=0, abs=1e-4)
+        np.testing.assert_allclose(
+            output.forces[i].detach().numpy(), forces, rtol=0, atol=1e-4
+        )
+
+
+def test_orb_on_a_path(orb_weights):
+    """On an MLP path, a loss of the energies and forces backpropagates to the path's weights only."""
+    from popcornn.paths import get_path  # noqa: PLC0415
+
+    name = "orb-v3-conservative-20-omat"
+    reactant = molecule("CH3CH2OH")
+    product = reactant.copy()
+    product.positions[3] += [0.3, 0.0, 0.0]
+    images = process_images([reactant, product], device=CPU, dtype=torch.float64)
+    path = get_path("mlp", images=images, device=CPU, dtype=torch.float64)
+    potential = get_potential(
+        "orb",
+        model_name=name,
+        model_path=str(orb_weights[name]),
+        images=images,
+        device=CPU,
+        dtype=torch.float64,
+    )
+    path.set_potential(potential)
+    t = torch.linspace(0, 1, 5, dtype=torch.float64).requires_grad_(True)
+    output = path(t, return_energies=True, return_forces=True)
+    (output.energies.sum() + output.forces.square().sum()).backward()
+    gradients = [p.grad for p in path.parameters() if p.requires_grad]
+    assert gradients
+    assert all(g is not None and torch.isfinite(g).all() for g in gradients)
+    assert all(w.grad is None for w in potential.model.parameters())
+
+
+def test_orb_needs_charge_and_spin_for_omol(orb_weights):
+    """A model conditioned on charge and spin raises when the images do not set them, as ORBCalculator does."""
+    name = "orb-v3-conservative-omol"
+    images = process_images([molecule("CH3CH2OH")] * 2, device=CPU, dtype=torch.float64)
+    with pytest.raises(ValueError, match=r"atoms\.info\['charge'\]"):
+        get_potential(
+            "orb",
+            model_name=name,
+            model_path=str(orb_weights[name]),
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+
+
+def test_orb_rejects_unknown_model_name():
+    """An unknown model name raises ``ValueError`` listing orb-models' names."""
+    pytest.importorskip("orb_models.forcefield.pretrained")
+    images = process_images([molecule("H2O")] * 2, device=CPU, dtype=torch.float64)
+    with pytest.raises(ValueError, match="orb-v3-conservative-inf-omat"):
+        get_potential(
+            "orb",
+            model_name="orb-v0",
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+
+
+def test_orb_needs_model_name():
+    """A model file alone, as the wrapper took before orb-models 0.6, raises ``ValueError``; no orb-models needed."""
+    images = process_images([molecule("H2O")] * 2, device=CPU, dtype=torch.float64)
+    with pytest.raises(ValueError, match="needs model_name"):
+        get_potential(
+            "orb",
+            model_path="orb_model.pt",
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
+
+
+def test_orb_rejects_mixed_pbc():
+    """Images periodic along some cell vectors but not all raise ``ValueError`` before the model is loaded."""
+    atoms = _periodic_ethanol()
+    atoms.pbc = [True, True, False]
+    images = process_images([atoms, atoms], device=CPU, dtype=torch.float64)
+    with pytest.raises(ValueError, match="all True or all False"):
+        get_potential(
+            "orb",
+            model_name="orb-v3-conservative-inf-omat",
+            images=images,
+            device=CPU,
+            dtype=torch.float64,
+        )
