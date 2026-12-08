@@ -85,20 +85,16 @@ def wrap_positions(
 
     Along each periodic cell vector, the fractional coordinate (the position
     in units of that cell vector) is shifted by a whole number into the range
-    ``[0.5 - center, 1.5 - center)``. With the default ``center=0.5`` this is
-    ``[0, 1)``, which puts the atoms inside the cell, as
-    ``ase.geometry.wrap_positions`` does by default. With ``center=1.0`` it
+    ``[center - 0.5, center + 0.5)``, as ``ase.geometry.wrap_positions`` does
+    (with its ``eps`` set to 0). The result is therefore always a periodic
+    copy of the input. With the default ``center=0.5`` the range is
+    ``[0, 1)``, which puts the atoms inside the cell. With ``center=0.0`` it
     is ``[-0.5, 0.5)``; applied to a displacement between two atoms, this
     gives the displacement to the nearest periodic copy whenever that copy
     is closer than half the cell's smallest face-to-face width (the
-    distance between opposite faces), in a cell of any shape. For a
-    farther pair in a skewed cell it can give a farther copy: on the
-    60-degree cell of a 2 x 2 Pt(111) slab, a pair 2.77 Å apart comes out
-    4.80 Å apart. Coordinates along non-periodic directions are unchanged.
-
-    Note that ``center`` has the opposite sense to ASE's argument of the same
-    name: ASE wraps into ``[center - 0.5, center + 0.5)``, so the two agree
-    only at 0.5.
+    distance between opposite faces), in a cell of any shape, but not
+    always for a farther pair in a skewed cell. Coordinates along
+    non-periodic directions are unchanged.
 
     Parameters
     ----------
@@ -111,8 +107,8 @@ def wrap_positions(
         Periodic boundary conditions along the three cell vectors, shape
         ``[3]``; a single bool applies to all three.
     center : float or torch.Tensor, default 0.5
-        Sets the wrapping range as described above; a tensor of shape ``[3]``
-        gives one value per cell vector.
+        The middle of the wrapping range, in fractional coordinates, as in
+        ASE; a tensor of shape ``[3]`` gives one value per cell vector.
 
     Returns
     -------
@@ -132,6 +128,9 @@ def wrap_positions(
 
     if not isinstance(pbc, torch.Tensor):
         pbc = torch.ones(cell.shape[0], dtype=torch.bool, device=cell.device) * pbc
+    # The range starts at center - 0.5: shift that start to 0, wrap into
+    # [0, 1) and shift back, so the result differs from the input only by
+    # whole cell vectors.
     shift = center - 0.5
 
     # Don't change coordinates when pbc is False
@@ -144,7 +143,7 @@ def wrap_positions(
         torch.linalg.solve(cell.T, positions.view(-1, cell.shape[-1]).T).T - shift
     )
 
-    fractional[:, pbc] = fractional[:, pbc] % 1.0 - shift[pbc]
+    fractional[:, pbc] = fractional[:, pbc] % 1.0 + shift[pbc]
 
     return torch.matmul(fractional, cell).view(*positions.shape)
 
@@ -208,7 +207,7 @@ def radius_graph(
         ``method="fairchem"``; -1 means no limit.
     method : str, default "mic"
         ``"mic"`` lists each pair ``i < j`` of every configuration once,
-        with its displacement wrapped by ``wrap_positions(center=1.0)``:
+        with its displacement wrapped by ``wrap_positions(center=0.0)``:
         one periodic copy per pair and none of an atom with itself, which
         is a full periodic neighbor list only when ``cutoff`` is at most
         half the cell's smallest face-to-face width.
@@ -267,11 +266,11 @@ def _radius_graph_mic(
     disp = positions_flat[edge_index[0]] - positions_flat[edge_index[1]]
 
     # For periodic systems, wrapping the displacement into [-0.5, 0.5) of the
-    # cell (center=1.0) gives the nearest periodic copy for every pair closer
+    # cell (center=0.0) gives the nearest periodic copy for every pair closer
     # than half the cell's smallest face-to-face width, which is all a cutoff
     # no larger than that half-width needs.
     if pbc.any():
-        disp = wrap_positions(disp, cell, pbc, center=1.0)
+        disp = wrap_positions(disp, cell, pbc, center=0.0)
 
     # Create graph based on cutoff distance
     dist = torch.norm(disp, dim=-1)

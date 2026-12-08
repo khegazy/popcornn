@@ -101,8 +101,11 @@ def _loss_init(
     """Return the mean squared displacement between the path at ``times`` and ``positions``.
 
     This is the loss ``initialize_path`` minimizes. For a periodic system,
-    each displacement is first taken to its nearest periodic copy (the
-    minimum-image convention).
+    each displacement is first shifted by whole cell vectors into the range
+    from -0.5 to 0.5 cell vectors along each periodic direction
+    (``wrap_positions`` with ``center=0.0``), which is its nearest periodic
+    copy whenever that copy is closer than half the cell's smallest
+    face-to-face width.
 
     Parameters
     ----------
@@ -131,7 +134,7 @@ def _loss_init(
         raise ValueError(msg)
     disp = positions - preds
     if path.transform is not None:
-        disp = path.transform(disp, center=1.0)
+        disp = path.transform(disp, center=0.0)
     return torch.mean(disp**2)
 
 
