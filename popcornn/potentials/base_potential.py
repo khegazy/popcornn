@@ -29,7 +29,7 @@ def _calculator_template(images, from_first_image=True):
             cell=images.cell.detach().cpu().numpy(),
             pbc=images.pbc.detach().cpu().numpy(),
             tags=images.tags.detach().cpu().numpy(),
-            info={"charge": images.charge.item(), "spin": images.spin.item()},
+            info=images.charge_spin_info(),
         )
     template.calc = None
     return template

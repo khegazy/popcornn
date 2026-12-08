@@ -57,7 +57,7 @@ def output_to_atoms(output, ref_images):
                 .numpy()
             ),
             tags=ref_images.tags.detach().cpu().numpy(),
-            info={"charge": ref_images.charge.item(), "spin": ref_images.spin.item()},
+            info=ref_images.charge_spin_info(),
         )
         calc = SinglePointCalculator(
             atoms,

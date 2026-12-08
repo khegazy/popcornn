@@ -96,6 +96,20 @@ class Images:
             self.spin = self.spin.to(device)
         return self
 
+    def charge_spin_info(self):
+        """Return the charge and the spin as ``atoms.info`` entries, with only those the images set.
+
+        Returns
+        -------
+        dict
+            ``"charge"`` and ``"spin"`` as Python ints, each only when it is not None; empty for bare coordinates or images that set neither.
+        """
+        return {
+            key: value.item()
+            for key, value in (("charge", self.charge), ("spin", self.spin))
+            if value is not None
+        }
+
 
 def process_images(raw_images, device, dtype, unwrap_positions=True):
     """Read the input structures into an :class:`~popcornn.tools.Images` container.
