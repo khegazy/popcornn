@@ -65,6 +65,54 @@ def test_linear(dtype, device):
     )
 
 
+def test_linear_forces_without_requires_grad(dtype, device):
+    """The ``linear`` path's positions depend on nothing that requires
+    gradients, yet a potential that computes forces by autograd works on it
+    with a plain ``t``, and gives the same energies and forces as at a ``t``
+    that requires gradients. The returned positions are unchanged."""
+    images = process_images(
+        str(IMAGES_DIR / "muller_brown.json"), device=device, dtype=dtype
+    )
+    path = get_path("linear", images=images, device=device, dtype=dtype)
+    path.set_potential(
+        get_potential("muller_brown", images=images, device=device, dtype=dtype)
+    )
+    t = torch.linspace(0, 1, 11, device=device, dtype=dtype)
+
+    output = path(t, return_energies=True, return_forces=True)
+    reference = path(
+        t.clone().requires_grad_(True), return_energies=True, return_forces=True
+    )
+    assert not output.positions.requires_grad
+    assert output.energies.shape == (11, 1)
+    assert output.forces.shape == (11, 2)
+    torch.testing.assert_close(
+        output.positions, reference.positions.detach(), rtol=0.0, atol=0.0
+    )
+    torch.testing.assert_close(
+        output.energies, reference.energies.detach(), rtol=0.0, atol=0.0
+    )
+    torch.testing.assert_close(
+        output.forces, reference.forces.detach(), rtol=0.0, atol=0.0
+    )
+
+
+@pytest.mark.parametrize("n", [1, 0, -1])
+def test_soft_one_hot_needs_two_bumps(n):
+    """``n < 2`` raises a ``ValueError`` naming ``n`` (``n = 1`` used to divide by
+    zero, and ``n = 0`` to give a degenerate path silently)."""
+    cpu, dtype = torch.device("cpu"), torch.float64
+    images = process_images(
+        str(IMAGES_DIR / "muller_brown.json"), device=cpu, dtype=dtype
+    )
+    with pytest.raises(ValueError, match=rf"n >= 2 .* got n={n}\."):
+        get_path("soft_one_hot", n=n, images=images, device=cpu, dtype=dtype)
+    # The smallest valid n gives a path through both endpoints.
+    path = get_path("soft_one_hot", n=2, images=images, device=cpu, dtype=dtype)
+    positions = path(torch.tensor([0.0, 1.0], dtype=dtype)).positions
+    torch.testing.assert_close(positions, images.positions, rtol=0.0, atol=1e-12)
+
+
 def test_mlp(dtype, device, caplog):
     caplog.set_level(logging.DEBUG, logger="popcornn")
     images = process_images(
@@ -555,8 +603,9 @@ def test_set_potential(path_name, dtype, device):
     torch.manual_seed(0)  # For reproducibility
     images = process_images(str(IMAGES_DIR / "LJ35.xyz"), device=device, dtype=dtype)
     path = get_path(path_name, images=images, device=device, dtype=dtype)
+    # LJ35 is periodic, so lennard_jones needs a cutoff (3 sigma, ASE's default).
     potential = get_potential(
-        "lennard_jones", images=images, device=device, dtype=dtype
+        "lennard_jones", cutoff=3.0, images=images, device=device, dtype=dtype
     )
     path.set_potential(potential)
     assert path.potential is not None

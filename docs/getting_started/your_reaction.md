@@ -84,14 +84,18 @@ details; in short:
 - For **periodic** systems, popcornn unwraps each structure against the
   previous one, assuming that no atom moves more than half a cell between
   them; if one does, unwrap them yourself and set
-  `unwrap_positions: false`. Of the MLIPs, only `uma` builds periodic
-  neighbors, and it needs `pbc` True along all three cell vectors (or all
-  False); for a molecule, set `pbc` False. See
-  {ref}`potentials-and-the-cell`.
+  `unwrap_positions: false`. Of the MLIPs by `name`, `uma` and `orb` build
+  periodic neighbors (for `uma`, mixed `pbc`, such as a slab's
+  `[True, True, False]`, needs fairchem-core 2.21.0 or later);
+  `mace`, `newtonnet`, `ani` and `leftnet` raise
+  `ValueError` for periodic images (in Python, your own `MACECalculator`
+  or NewtonNet `MLAseCalculator` handles them). For a molecule, set `pbc`
+  False. See {ref}`potentials-and-the-cell`.
 - For UMA's molecular task (`omol`), set the **charge and the spin
   multiplicity** on every structure (`charge=0 spin=1` on each frame's
   comment line of an extended XYZ file, or `atoms.info` in Python). A
-  missing spin silently becomes 0; see {ref}`tags-charge-and-spin`.
+  missing one gets fairchem's default, charge 0 and spin 1, with a
+  warning; see {ref}`tags-charge-and-spin`.
 
 ## 3. Run two stages
 
@@ -172,13 +176,14 @@ on an A100 GPU and 105 to 366 s on 8 CPU threads (see
   `{name: mace, model_path: path/to/model.model}`, a MACE model saved
   whole with `torch.save`, such as the MACE-OFF `.model` files; the other
   keys of the stage stay as they are. See {ref}`mace`. In Python, `{"calculator": calc}` with your `MACECalculator` (for example `mace_off()`) works too, and also handles periodic boxes; see {ref}`your-own-ase-calculator`.
-- **The install.** `pip install mace-torch`, plus the `torch-cluster`
-  wheel that matches your PyTorch and CUDA versions; without
-  `torch-cluster` the stage fails at its first evaluation. See
-  {ref}`machine-learned-interatomic-potentials`.
-- **Periodic boxes.** The `mace` wrapper builds no periodic neighbors, so
-  use it only with `pbc` False on every image (molecules and clusters);
-  for a slab or a bulk system, use `uma`. See {ref}`potentials-and-the-cell`.
+- **The install.** `pip install mace-torch`, plus the `pyg-lib` wheel
+  that matches your PyTorch and CUDA versions (`torch-cluster` with
+  `torch_geometric` 2.7 or earlier); without it the stage fails at its
+  first evaluation. See {ref}`machine-learned-interatomic-potentials`.
+- **Periodic boxes.** `name: mace` builds no periodic neighbors, so it
+  raises `ValueError` unless `pbc` is False on every image (molecules and
+  clusters); for a slab or a bulk system, use your `MACECalculator` in
+  Python, or `uma`. See {ref}`potentials-and-the-cell`.
 - **Charge, spin and units.** The wrapper passes no charge or spin to the
   model, so choose a model trained for your system's charge and spin
   state. Energies and forces are in the units of the model's training
@@ -214,8 +219,7 @@ To change a setting of the recipe, run its stages through `Popcornn` yourself; t
 from popcornn import Popcornn, default_stages
 
 mep = Popcornn(
-    # Copies: periodic images are unwrapped in place.
-    images=[reactant.copy(), product.copy()],
+    images=[reactant, product],
     path_params={"name": "mlp"},
     track_loss=True,  # also show the loss in the progress table
 )

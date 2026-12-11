@@ -154,7 +154,7 @@ def get_potential(name=None, calculator=None, **kwargs):
         ``"sphere"`` and ``"constant"``. Pair potentials for atoms:
         ``"lennard_jones"``, ``"morse"``, ``"harmonic"`` and ``"repel"``.
         MLIPs: ``"uma"``, ``"mace"``, ``"newtonnet"``, ``"leftnet"`` (or
-        ``"left"``), ``"orb"``, ``"escaip"`` and ``"ani"``. Any other name
+        ``"left"``), ``"orb"`` and ``"ani"``. Any other name
         raises ``ValueError``. See
         :ref:`built-in analytic and pair potentials <built-in-analytic-potentials>` and
         :ref:`machine-learned interatomic potentials <machine-learned-interatomic-potentials>`.
@@ -198,7 +198,7 @@ def get_potential(name=None, calculator=None, **kwargs):
     --------
     Evaluate the Müller-Brown surface at two configurations. The analytic
     potentials compute forces by autograd, so the positions must require
-    gradients (the positions of a path always do).
+    gradients (a path passes the potential positions that do).
 
     >>> import torch
     >>> from popcornn.potentials import get_potential
@@ -310,10 +310,6 @@ def _potential_class(name):
         from .orb import OrbPotential
 
         return OrbPotential
-    elif name == "escaip":
-        from .escaip import EScAIPPotential
-
-        return EScAIPPotential
     elif name == "uma":
         from .uma import UMAPotential
 

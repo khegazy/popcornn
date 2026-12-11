@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from popcornn.optimization.optimizer import _check_trainable
+
 if TYPE_CHECKING:
     from popcornn.paths.base_path import BasePath
 
@@ -99,8 +101,11 @@ def _loss_init(
     """Return the mean squared displacement between the path at ``times`` and ``positions``.
 
     This is the loss ``initialize_path`` minimizes. For a periodic system,
-    each displacement is first taken to its nearest periodic copy (the
-    minimum-image convention).
+    each displacement is first shifted by whole cell vectors into the range
+    from -0.5 to 0.5 cell vectors along each periodic direction
+    (``wrap_positions`` with ``center=0.0``), which is its nearest periodic
+    copy whenever that copy is closer than half the cell's smallest
+    face-to-face width.
 
     Parameters
     ----------
@@ -129,7 +134,7 @@ def _loss_init(
         raise ValueError(msg)
     disp = positions - preds
     if path.transform is not None:
-        disp = path.transform(disp, center=1.0)
+        disp = path.transform(disp, center=0.0)
     return torch.mean(disp**2)
 
 
@@ -153,7 +158,8 @@ def initialize_path(
     Parameters
     ----------
     path : BasePath
-        The path to fit. It must have trainable parameters.
+        The path to fit. It must have trainable parameters, which the
+        ``linear`` path does not.
     times : torch.Tensor
         The values of ``t`` of the target points, in [0, 1]; shape ``[N]`` or
         ``[N, 1]``.
@@ -177,13 +183,15 @@ def initialize_path(
     Raises
     ------
     ValueError
-        If ``max_steps`` is negative, if ``init_points`` does not match the
+        If the path has no trainable parameters (the ``linear`` path), if
+        ``max_steps`` is negative, if ``init_points`` does not match the
         shape of the path's positions at ``times``, or if the loss is NaN or
         infinite (a NaN or infinite target or path output).
     """
     if max_steps < 0:
         msg = f"max_steps must be >= 0, got {max_steps}"
         raise ValueError(msg)
+    _check_trainable(path, "fitted to intermediate images")
     logger.info("Beginning path initialization")
     optimizer = torch.optim.Adam(path.parameters(), lr=lr)
     for n_steps in range(max_steps + 1):

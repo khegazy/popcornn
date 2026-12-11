@@ -108,7 +108,7 @@ potentials are unitless.
 | `positions` | `[N, D]` | The coordinates $x(t)$ (Å), including fixed atoms. For a periodic cell they are wrapped into the cell. | Everywhere |
 | `velocities` | `[N, D]` | $\mathrm{d}x/\mathrm{d}t$ (Å per unit $t$), of the path before wrapping | Everywhere |
 | `energies` | `[N, 1]` | The potential energy $E\big(x(t)\big)$ (eV) | Everywhere |
-| `forces` | `[N, D]` | The potential's forces (eV/Å): $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (`orb` predicts forces directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
+| `forces` | `[N, D]` | The potential's forces (eV/Å): $-\partial E/\partial x$ for the analytic potentials, and the model's force output for the machine-learned ones (a direct `orb` model predicts them directly unless `use_autograd: true`). Not zeroed on fixed atoms. | Everywhere |
 | `energies_decomposed` | `[N, K]` | The energy split into the potential's terms | Everywhere, with the `repel`, `morse`, `harmonic`, `lennard_jones` and `schwefel` potentials only |
 | `forces_decomposed` | `[N, K, D]` | The forces split into the same terms | As `energies_decomposed` |
 | `reactant_energy` | `[1, 1]` | $E$ at $t = 0$, from this iteration's TS search | The TS loss only |
@@ -425,7 +425,8 @@ atoms), and returns a
 `energies` of shape `[N, 1]` and `forces` of shape `[N, D]`. The base class
 stores the system's data from the images as attributes you can use:
 `atomic_numbers`, `n_atoms`, `cell`, `pbc`, `tags`, `charge` and `spin`
-(each None for bare-coordinate images), and `device` and `dtype`.
+(each None for bare-coordinate images, and `charge` and `spin` also when
+the images do not set them), and `device` and `dtype`.
 
 This example is a two-dimensional double well with minima at $(\pm 1, 0)$
 and a saddle point at the origin:

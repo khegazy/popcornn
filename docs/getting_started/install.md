@@ -43,7 +43,8 @@ package installed into the same environment.
 | --- | --- |
 | Analytic surfaces (`muller_brown`, `wolfe_schlegel`, `schwefel`, `sphere`) and pair potentials (`lennard_jones`, `morse`, `harmonic`, `repel`) | nothing |
 | `uma` | nothing to install (`fairchem-core` comes with popcornn), but its weights download from Hugging Face, which needs an account with access to the UMA models and a login token |
-| `mace`, `orb` | their own package and `torch-cluster` |
+| `mace` | its own package and `pyg-lib` (`torch-cluster` with `torch_geometric` 2.7 or earlier) |
+| `orb` | its own package, `orb-models` 0.6 or later; the weights download at first use |
 | `newtonnet`, `leftnet`, `ani` | their own package or code |
 
 {ref}`machine-learned-interatomic-potentials` gives the exact install

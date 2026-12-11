@@ -1,8 +1,8 @@
 (example-loss)=
 # Combining integrands
 
-The Wolfe–Quapp-type surface of {doc}`wolfe`, with a loss that is a
-weighted sum of two integrands.
+The Wolfe–Quapp surface of {doc}`wolfe`, with a loss that is a weighted sum
+of two integrands.
 
 ```{literalinclude} ../../examples/configs/loss_example.yaml
 :language: yaml
@@ -30,4 +30,6 @@ python run.py --config configs/loss_example.yaml
 **What to expect.** The run writes `popcornn_path.pdf`, the path drawn on
 the contours of the potential with the TS marked when one was found. On an
 A100 it took 26 s, 186 iterations of which took 9.9 s (see the
-{doc}`index` table).
+{doc}`index` table), timed on the surface with $0.2x$ that earlier releases
+used; on a CPU, the surface with $0.3x$ takes 187 iterations where that one
+took 186.

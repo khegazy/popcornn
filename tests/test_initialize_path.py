@@ -84,7 +84,6 @@ def test_initialize_path_periodic(device, dtype):
     frames = [
         Atoms("H", positions=[p], cell=10.0 * np.eye(3), pbc=True) for p in stored
     ]
-    # process_images unwraps the frames in place, so the reference below uses `stored`.
     images = process_images(frames, device=device, dtype=dtype)
     assert images.positions[1, 0] < 0  # only the middle image is outside the cell
     path = get_path("mlp", images=images, device=device, dtype=dtype)
@@ -155,6 +154,25 @@ def test_initialize_path_warns_at_max_steps(caplog, max_steps):
     assert f"did not converge after {max_steps} iterations" in warnings[0].getMessage()
     finished = [r.getMessage() for r in caplog.records if "Finished" in r.getMessage()]
     assert finished == [f"Finished path initialization after {max_steps} iterations"]
+
+
+def test_linear_path_cannot_be_fitted():
+    """The ``linear`` path has no parameters to fit: ``initialize_path``, and
+    ``Popcornn`` with intermediate images, name it in a ``ValueError`` instead
+    of torch.optim's "optimizer got an empty parameter list"."""
+    match = (
+        r"The 'linear' path \(LinearPath\) has no trainable parameters, so it "
+        "cannot be fitted to intermediate images"
+    )
+    images = process_images(MB_ALL, device=torch.device("cpu"), dtype=torch.float64)
+    path = get_path(
+        "linear", images=images, device=torch.device("cpu"), dtype=torch.float64
+    )
+    times = torch.linspace(0, 1, len(images), dtype=torch.float64)
+    with pytest.raises(ValueError, match=match):
+        initialize_path(path, times, images.positions)
+    with pytest.raises(ValueError, match=match):
+        Popcornn(images=MB_ALL, path_params={"name": "linear"}, device="cpu")
 
 
 def test_initialize_path_rejects_negative_max_steps():

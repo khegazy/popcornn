@@ -91,8 +91,8 @@ all atoms:
 
 - The *force norm*, $\lVert \mathbf{F} \rVert_2 =
   \big(\sum_{j=1}^{D} F_j^2\big)^{1/2}$, the Euclidean norm over all `D`
-  coordinates, that is, over all atoms together ({term}`fixed atoms`
-  included).
+  coordinates, that is, over all atoms together. Popcornn, like ASE,
+  leaves out the {term}`fixed atoms` (see below).
 - *fmax*, the largest force on any one atom,
   $\max_i \lVert \mathbf{F}_i \rVert$, where $\mathbf{F}_i$ is the
   three-component force on atom $i$. ASE's optimizers, NEB codes, the
@@ -117,25 +117,26 @@ Which popcornn output is which:
   norm`, a gradient with respect to the path network's parameters, not a
   force.
 
-**With fixed atoms** these numbers disagree. The `force` column,
-`ts_force_norm` and `ts_force_mag` include the forces on the fixed atoms.
-The `threshold`, however, bounds the force on the free atoms only, because
-the path never moves the fixed atoms and the gradient therefore does not
-depend on their forces (see {ref}`sigma-min-calibration`). The structure
-that `get_ts()` returns carries the `FixAtoms` constraint, so its
-`get_forces()` returns zero for the fixed atoms, as ASE optimizers, NEB and
-Sella do. Compare your target with the number computed from `get_ts()`:
+**With fixed atoms** the `force` column, `ts_force_norm` and
+`ts_force_mag` leave out the forces on the fixed atoms, as ASE optimizers,
+NEB and Sella do: the path never moves the fixed atoms, so the force on
+them can stay large however well the path is converged. The `threshold`
+likewise bounds the force on the free atoms only, because the gradient
+does not depend on the forces on atoms the path never moves (see
+{ref}`sigma-min-calibration`). The structure that `get_ts()` returns
+carries the `FixAtoms` constraint, so its `get_forces()` returns zero for
+the fixed atoms, and the two numbers can be computed from it as well:
 
 ```python
 import numpy as np
 
 forces = mep.get_ts().get_forces()  # fixed atoms zeroed
-force_norm_free = np.linalg.norm(forces)  # compare with F2_target
-fmax = np.linalg.norm(forces, axis=1).max()  # compare with an NEB or Sella fmax
+force_norm = np.linalg.norm(forces)  # ts_force_norm; compare with F2_target
+fmax = np.linalg.norm(forces, axis=1).max()  # ts_force_mag; NEB or Sella fmax
 ```
 
-Without fixed atoms, `force_norm_free` equals `ts_force_norm` and `fmax`
-equals `ts_force_mag`.
+Only `path.ts_force`, the raw force of the potential at the TS, still
+includes the fixed atoms.
 
 (choosing-threshold)=
 ### 1. `threshold`

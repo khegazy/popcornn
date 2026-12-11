@@ -10,11 +10,12 @@ class LinearPath(BasePath):
 
     Here :math:`x_0` is the reactant, :math:`x_1` the product and ``t`` the path
     parameter. The path has no trainable parameters, so it cannot be
-    optimized: giving it intermediate images, or optimizing it, fails
-    because the optimizer gets an empty parameter list. It serves as the
-    base that the neural-network paths add their learned correction to, and
-    as a reference for evaluating the straight-line path on a potential. It is selected with ``name: linear``.
-    See :ref:`linear <linear>`.
+    optimized: optimizing it, or giving it intermediate images to fit,
+    raises ``ValueError``. It serves as the base that the neural-network
+    paths add their learned correction to, and as a reference for
+    evaluating the straight-line path on a potential; its energies and
+    forces need no ``t`` that requires gradients. It is selected with
+    ``name: linear``. See :ref:`linear <linear>`.
     """
 
     def __init__(self, **kwargs):

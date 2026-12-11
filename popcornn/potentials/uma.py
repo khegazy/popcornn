@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.metadata
+import re
 
 import torch
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
@@ -11,13 +13,46 @@ from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
 
 from .base_potential import BasePotential, PotentialOutput, _calculator_template
 
+# The first fairchem-core release whose UMA model runs mixed periodic boundary
+# conditions, such as [True, True, False] for a slab: 2.21.0 ("Allow mixed
+# PBC", facebookresearch/fairchem#2013). Up to 2.20.0, the model asserts at
+# its first evaluation that pbc is all True or all False, and fairchem's
+# calculator raises MixedPBCError.
+_FAIRCHEM_MIXED_PBC = (2, 21)
+
+
+def _check_mixed_pbc(pbc):
+    """Raise ``ValueError`` for mixed periodic boundary conditions if the installed fairchem-core cannot run them.
+
+    Nothing is checked when ``pbc`` is None or the version cannot be read, so that fairchem itself decides.
+    """
+    if pbc is None or pbc.all() or not pbc.any():
+        return
+    try:
+        version = importlib.metadata.version("fairchem-core")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    match = re.match(r"(\d+)\.(\d+)", version)
+    if (
+        match is None
+        or tuple(int(part) for part in match.groups()) >= _FAIRCHEM_MIXED_PBC
+    ):
+        return
+    raise ValueError(
+        f"The images have periodic boundary conditions {pbc.tolist()}, some True and "
+        f"some False, which UMA runs only with fairchem-core 2.21.0 or later; "
+        f"fairchem-core {version} is installed. Upgrade fairchem-core, or set pbc "
+        "True along all three cell vectors (atoms.pbc = True, with enough vacuum "
+        "along the non-periodic one) on every image."
+    )
+
 
 class UMAPotential(BasePotential):
     """A UMA (Universal Model for Atoms) potential from Meta, run through fairchem: loaded by name, or taken from your own ``FAIRChemCalculator``.
 
     UMA is a family of machine-learned interatomic potentials trained on molecules, materials, catalysts and other systems. One model serves several chemical domains, chosen by ``task_name``. Selected with ``name: uma`` and ``model_name``, this wrapper downloads the named checkpoint through ``fairchem-core`` (a popcornn dependency) from Hugging Face, which needs a Hugging Face account with access to the UMA models and a login token; see :ref:`machine-learned interatomic potentials <machine-learned-interatomic-potentials>` and :ref:`the uma keys <uma>`. Given a ``FAIRChemCalculator`` as ``potential_params: {calculator: calc}``, it runs that calculator's model instead, with the calculator's task, precision, device and inference settings, and without changing the calculator (see :ref:`your-own-ase-calculator`); this covers every fairchem model with conservative forces, not only UMA.
 
-    Unlike the other MLIP wrappers here, it passes the cell and periodic boundary conditions to the model, which builds periodic neighbors, so it applies to periodic systems as well as molecules. fairchem's model accepts only periodic boundary conditions that are all True or all False: images with mixed ones, such as the ``[True, True, False]`` of ``ase.build.fcc111``, fail at the first evaluation with ``AssertionError``, so set ``pbc`` True on all three cell vectors for a slab. The wrapper also passes the tags, the total charge ``atoms.info["charge"]`` and the spin ``atoms.info["spin"]``. The UMA model code in fairchem-core 2.20.0 does not read the tags, and fairchem documents charge and spin as used only by the ``omol`` task. For ``task_name="omol"`` the spin is the multiplicity :math:`2S + 1` and must be set, 1 for a closed-shell singlet. Loaded by name, popcornn passes 0 when the spin is missing; with your calculator, the images' ``info`` goes to fairchem as given, so a missing charge or spin gets fairchem's own defaults, as on your own structures. See :ref:`tags, charge and spin <tags-charge-and-spin>`. It needs images given as ``ase.Atoms``. Energies are in eV and forces in eV/Å, and the forces can be differentiated with respect to the positions, which popcornn's force-based losses need.
+    Unlike the other MLIP wrappers here, it passes the cell and periodic boundary conditions to the model, which builds periodic neighbors, so it applies to periodic systems as well as molecules. Mixed periodic boundary conditions, such as the ``[True, True, False]`` of ``ase.build.fcc111``, need fairchem-core 2.21.0 or later; with an older fairchem-core, whose model accepts only ``pbc`` all True or all False, building the potential raises ``ValueError``, and ``pbc`` must then be set True on all three cell vectors for a slab. The wrapper also passes the tags, the total charge ``atoms.info["charge"]`` and the spin ``atoms.info["spin"]``. The UMA model code in fairchem-core 2.20.0 does not read the tags, and fairchem documents charge and spin as used only by the ``omol`` task. For ``task_name="omol"`` the spin is the multiplicity :math:`2S + 1`, 1 for a closed-shell singlet. popcornn passes the charge and spin the images set, and fills in no default of its own: a missing one gets fairchem's default, as on your own structures (for ``omol``, charge 0 and spin 1, each with a warning from fairchem; for the other tasks, 0). See :ref:`tags, charge and spin <tags-charge-and-spin>`. It needs images given as ``ase.Atoms``. Energies are in eV and forces in eV/Å, and the forces can be differentiated with respect to the positions, which popcornn's force-based losses need.
 
     References
     ----------
@@ -42,10 +77,11 @@ class UMAPotential(BasePotential):
         Raises
         ------
         ValueError
-            If ``calculator`` is given together with ``model_name`` or ``task_name``, or if neither ``calculator`` nor both of them are given.
+            If ``calculator`` is given together with ``model_name`` or ``task_name``, or if neither ``calculator`` nor both of them are given; or if the images' periodic boundary conditions are mixed (some True, some False) and the installed fairchem-core is older than 2.21.0, which cannot run them.
         """
         super().__init__(**kwargs)
         images = kwargs["images"]
+        _check_mixed_pbc(images.pbc)
         if calculator is None:
             if model_name is None or task_name is None:
                 raise ValueError(
@@ -54,7 +90,8 @@ class UMAPotential(BasePotential):
                 )
             fairchem_calculator = self._load_model(model_name, task_name)
             # popcornn's own calculator: nothing to attach to the TS. The
-            # images' charge and spin are passed as before (0 when missing).
+            # template has the charge and spin only if the images set them,
+            # so that fairchem fills in its own defaults below.
             template = _calculator_template(images, from_first_image=False)
         else:
             if model_name is not None or task_name is not None:

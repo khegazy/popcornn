@@ -8,16 +8,11 @@ from .base_potential import BasePotential, PotentialOutput
 
 
 class Constant(BasePotential):
-    """A flat potential, meant to return the energy ``scale`` and zero force everywhere.
+    """A flat potential: the energy ``scale`` and zero force everywhere.
 
-    It is selected with ``name: constant``.
-
-    Notes
-    -----
-    ``forward`` currently raises ``AttributeError``: it builds the zero
-    forces from an attribute ``positions`` that the potential does not have,
-    and it returns ``scale`` as a plain number rather than an ``[N, 1]``
-    energy tensor. The potential cannot be used until this is fixed.
+    It is selected with ``name: constant``, takes bare coordinates of any
+    dimension, and is unitless. Every path has the same energy on it, so it
+    checks the machinery, not a reaction.
     """
 
     def __init__(self, scale=1.0, **kwargs):
@@ -34,24 +29,26 @@ class Constant(BasePotential):
         super().__init__(**kwargs)
         self.scale = scale
 
-    def forward(self, _positions):
-        """Return the constant energy and zero forces (currently raises; see the class).
+    def forward(self, positions):
+        """Return the constant energy and zero forces.
 
         Parameters
         ----------
-        _positions : torch.Tensor
-            Configurations of shape ``[N, D]``; not used.
+        positions : torch.Tensor
+            Configurations of shape ``[N, D]``; only their number, dtype and
+            device are used.
 
         Returns
         -------
         PotentialOutput
-            ``energies`` equal to ``scale`` and zero ``forces``.
-
-        Raises
-        ------
-        AttributeError
-            Always, because the potential has no ``positions`` attribute.
+            ``energies`` of shape ``[N, 1]``, each equal to ``scale``, and
+            ``forces`` of shape ``[N, D]``, all zero, with the dtype and
+            device of ``positions``.
         """
-        return PotentialOutput(
-            energies=self.scale, forces=torch.zeros_like(self.positions)
+        energies = torch.full(
+            (positions.shape[0], 1),
+            self.scale,
+            dtype=positions.dtype,
+            device=positions.device,
         )
+        return PotentialOutput(energies=energies, forces=torch.zeros_like(positions))

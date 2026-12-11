@@ -14,7 +14,11 @@ import torch
 from popcornn import Popcornn
 from popcornn.paths import get_path
 from popcornn.tools import PathIntegrator, process_images
-from tests import MB_IMAGES, ts_integrator, ts_optimizer
+from tests import MB_IMAGES, make_path, ts_integrator, ts_optimizer
+
+# The error for a path without parameters, which names the path, in place of
+# torch.optim's "optimizer got an empty parameter list".
+NO_PARAMETERS = r"The 'linear' path \(LinearPath\) has no trainable parameters"
 
 
 def _stage(cheap_integrator_params: dict) -> dict:
@@ -155,6 +159,24 @@ def test_unknown_optimizer_raises(mb_path_cpu, name):
     optimizers."""
     with pytest.raises(ValueError, match="Unknown optimizer"):
         ts_optimizer(mb_path_cpu, optimizer={"name": name})
+
+
+def test_linear_path_cannot_be_optimized(cheap_integrator_params):
+    """``optimize_path`` on the ``linear`` path names the path before any stage
+    is built."""
+    mep = Popcornn(
+        images=MB_IMAGES, path_params={"name": "linear"}, device="cpu", dtype="float64"
+    )
+    with pytest.raises(ValueError, match=f"{NO_PARAMETERS}, so it cannot be optimized"):
+        mep.optimize_path(_stage(cheap_integrator_params))
+
+
+def test_path_optimizer_rejects_the_linear_path():
+    path = make_path(
+        MB_IMAGES, "muller_brown", torch.device("cpu"), torch.float64, name="linear"
+    )
+    with pytest.raises(ValueError, match=f"{NO_PARAMETERS}, so it cannot be optimized"):
+        ts_optimizer(path)
 
 
 @pytest.mark.parametrize(

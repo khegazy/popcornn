@@ -48,8 +48,6 @@ usual first stage uses to remove atom clashes.
 
 Wrappers of MLIPs, which need their own package installed (see
 {ref}`machine-learned-interatomic-potentials`).
-{class}`~popcornn.potentials.chgnet.CHGNetPotential` is an unfinished
-placeholder that `get_potential` does not offer.
 
 ```{eval-rst}
 .. autosummary::
@@ -60,9 +58,7 @@ placeholder that `get_potential` does not offer.
    ~popcornn.potentials.orb.OrbPotential
    ~popcornn.potentials.newtonnet.NewtonNetPotential
    ~popcornn.potentials.leftnet.LeftNetPotential
-   ~popcornn.potentials.escaip.EScAIPPotential
    ~popcornn.potentials.ani.AniPotential
-   ~popcornn.potentials.chgnet.CHGNetPotential
 ```
 
 ## Base class

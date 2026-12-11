@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import importlib.metadata
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import pytest
 import torch
+from ase.build import fcc111
 from ase.calculators.calculator import Calculator
 from ase.calculators.lj import LennardJones
 from ase.calculators.morse import MorsePotential
@@ -57,6 +59,67 @@ def test_sphere(dtype, device):
     )
     assert potential_output.forces.grad_fn is not None
     assert potential_output.forces_decomposed is None
+
+
+def test_constant(dtype, device):
+    """``constant`` returns ``[N, 1]`` energies equal to ``scale`` and zero forces,
+    with the dtype and device of the positions (it used to raise ``AttributeError``)."""
+    images = process_images(str(IMAGES_DIR / "sphere.json"), device=device, dtype=dtype)
+    potential = get_potential(
+        "constant", scale=2.5, images=images, device=device, dtype=dtype
+    )
+    positions = torch.tensor(
+        [[0.0, 1.0], [0.5, -2.0], [3.0, 4.0]], device=device, dtype=dtype
+    )
+
+    potential_output = potential(positions)
+    assert potential_output.energies.shape == (3, 1)
+    assert potential_output.energies.device.type == device.type
+    assert potential_output.energies.dtype == dtype
+    torch.testing.assert_close(
+        potential_output.energies,
+        torch.full((3, 1), 2.5, device=device, dtype=dtype),
+        rtol=0.0,
+        atol=0.0,
+    )
+    assert potential_output.forces.shape == (3, 2)
+    assert potential_output.forces.device.type == device.type
+    assert potential_output.forces.dtype == dtype
+    assert not potential_output.forces.any()
+    assert potential_output.energies_decomposed is None
+    assert potential_output.forces_decomposed is None
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_schwefel_standard_offset(dim):
+    """``schwefel`` is the standard Schwefel 26: each of the D terms carries
+    418.9829, so E(0) = 418.9829 D (837.9658 in 2D; it used to be 418.9829 D^2)
+    and the global minimum, every x_i = 420.9687, has an energy near 0."""
+    cpu, dtype = torch.device("cpu"), torch.float64
+    images = process_images([[0.0] * dim, [1.0] * dim], device=cpu, dtype=dtype)
+    potential = get_potential("schwefel", images=images, device=cpu, dtype=dtype)
+
+    origin = potential(torch.zeros(1, dim, dtype=dtype, requires_grad=True))
+    torch.testing.assert_close(
+        origin.energies,
+        torch.tensor([[418.9829 * dim]], dtype=dtype),
+        rtol=0.0,
+        atol=1e-12,
+    )
+    torch.testing.assert_close(
+        origin.energies_decomposed,
+        torch.full((1, dim), 418.9829, dtype=dtype),
+        rtol=0.0,
+        atol=1e-12,
+    )
+    if dim == 2:
+        assert origin.energies.item() == pytest.approx(837.9658, rel=0.0, abs=1e-12)
+
+    # 420.9687 is the minimizer to 4 decimals: each term is 1.27e-5 above 0 there,
+    # with a force of 1.17e-5.
+    minimum = potential(torch.full((1, dim), 420.9687, dtype=dtype, requires_grad=True))
+    assert abs(minimum.energies.item()) <= 2e-5 * dim
+    assert minimum.forces.abs().max().item() <= 2e-5
 
 
 def test_muller_brown(dtype, device):
@@ -127,7 +190,7 @@ def test_wolfe(dtype, device):
     assert torch.allclose(
         potential_output.energies,
         torch.tensor(
-            [[-64.81812976863], [-0.04301175469875001], [-66.45448705023]],
+            [[-63.689565065826244], [-0.09114545207229055], [-67.62452573703426]],
             device=device,
             dtype=dtype,
         ),
@@ -142,15 +205,18 @@ def test_wolfe(dtype, device):
         potential_output.forces,
         torch.tensor(
             [
-                [0.0032145200000005536, 0.04517024000000619],
-                [-2.614820315, -1.194996355],
-                [-0.0003081600000115481, -0.06473332000001358],
+                [-3.008557396832e-05, -5.382263396704e-05],
+                [-3.9575217234134867, -1.077707256251024],
+                [-6.58347329536e-06, 1.017568409988e-05],
             ],
             device=device,
             dtype=dtype,
         ),
         atol=1e-3,
     )
+    # The endpoints are the minima of the 0.3x surface (Quapp 2005, Eq. 11) to
+    # 6 decimals: the force there is below 1e-3 (6e-5 and 1e-5 in exact arithmetic).
+    assert potential_output.forces[[0, 2]].norm(dim=-1).max().item() <= 1e-3
     assert potential_output.forces.grad_fn is not None
     assert potential_output.forces_decomposed is None
 
@@ -217,7 +283,10 @@ def test_lennard_jones(dtype, device):
     )
     assert potential_output.forces_decomposed.grad_fn is not None
 
-    pytest.skip("Switching the full radius graph to minimal image convention")
+    # Periodic: LJ35 is a 35-atom cell (120 degrees between a and b) whose
+    # smallest face-to-face width (2.92) is below the cutoff (3.0), so the
+    # sum needs more than one periodic copy of some pairs (2176 terms; ASE's
+    # neighbor list holds each of them twice, once in each direction).
     raw_images = [read(str(IMAGES_DIR / "LJ35.xyz"), index=i) for i in (0, 1, 1)]
     interpolate(raw_images, mic=True)
     for image in raw_images:
@@ -247,7 +316,7 @@ def test_lennard_jones(dtype, device):
         atol=1e-5,
     )
     assert potential_output.energies.grad_fn is not None
-    assert potential_output.energies_decomposed.shape == (3, 4352)
+    assert potential_output.energies_decomposed.shape == (3, 2176)
     assert potential_output.energies_decomposed.device.type == device.type
     assert potential_output.energies_decomposed.dtype == dtype
     assert torch.allclose(
@@ -269,7 +338,7 @@ def test_lennard_jones(dtype, device):
         atol=1e-3,
     )
     assert potential_output.forces.grad_fn is not None
-    assert potential_output.forces_decomposed.shape == (3, 4352, 105)
+    assert potential_output.forces_decomposed.shape == (3, 2176, 105)
     assert potential_output.forces_decomposed.device.type == device.type
     assert potential_output.forces_decomposed.dtype == dtype
     assert torch.allclose(
@@ -398,7 +467,10 @@ def test_repel(dtype, device):
     )
     assert potential_output.forces_decomposed.grad_fn is not None
 
-    pytest.skip("Switching the full radius graph to minimal image convention")
+    # Periodic: LJ35 is a 35-atom cell (120 degrees between a and b) whose
+    # smallest face-to-face width (2.92) is below the cutoff (3.0), so the
+    # sum needs more than one periodic copy of some pairs (2176 terms; ASE's
+    # neighbor list holds each of them twice, once in each direction).
     raw_images = [read(str(IMAGES_DIR / "LJ35.xyz"), index=i) for i in (0, 1, 1)]
     interpolate(raw_images, mic=True)
     for image in raw_images:
@@ -428,7 +500,7 @@ def test_repel(dtype, device):
         atol=1e-5,
     )
     assert potential_output.energies.grad_fn is not None
-    assert potential_output.energies_decomposed.shape == (3, 4352)
+    assert potential_output.energies_decomposed.shape == (3, 2176)
     assert potential_output.energies_decomposed.device.type == device.type
     assert potential_output.energies_decomposed.dtype == dtype
     assert torch.allclose(
@@ -450,7 +522,7 @@ def test_repel(dtype, device):
         atol=1e-3,
     )
     assert potential_output.forces.grad_fn is not None
-    assert potential_output.forces_decomposed.shape == (3, 4352, 105)
+    assert potential_output.forces_decomposed.shape == (3, 2176, 105)
     assert potential_output.forces_decomposed.device.type == device.type
     assert potential_output.forces_decomposed.dtype == dtype
     assert torch.allclose(
@@ -759,6 +831,132 @@ def test_uma(dtype, device):
     assert potential_output.forces_decomposed is None
 
 
+def _uma_calculator(model_name, task_name):
+    """Return a FAIRChemCalculator on the CPU for a UMA checkpoint, or skip without its weights."""
+    try:
+        predictor = pretrained_mlip.get_predict_unit(model_name, device="cpu")
+    except Exception as error:  # no Hugging Face access to the UMA weights
+        pytest.skip(f"UMA weights are not available: {error}")
+    return FAIRChemCalculator(predictor, task_name=task_name)
+
+
+def _pt111_slab():
+    """A 2 x 2 x 3 Pt(111) slab from ase.build.fcc111, with pbc [True, True, False]."""
+    slab = fcc111("Pt", size=(2, 2, 3), vacuum=6.0)
+    # fairchem-core 2.26's calculator fails on the array in fcc111's info
+    # (adsorbate_info), which popcornn does not read.
+    slab.info.clear()
+    return slab
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "info", [{}, {"charge": 0, "spin": 0}], ids=["unset", "explicit_spin_0"]
+)
+def test_uma_by_name_leaves_missing_charge_and_spin_to_fairchem(info):
+    """By name, UMA gets the charge and spin the images set, and fairchem's defaults for those missing, as fairchem's own calculator does.
+
+    With neither set, fairchem uses charge 0 and spin multiplicity 1 for
+    ``omol``. popcornn used to pass spin 0, UMA's null spin, which on the
+    reactant of gg3 moves the energy of uma-s-1p2 by 3.25 eV. An explicit
+    spin 0 is passed through unchanged.
+    """
+    calc = _uma_calculator("uma-s-1p2", "omol")
+    frames = read(str(IMAGES_DIR / "T1x.xyz"), index=":")[:2]
+    for atoms in frames:
+        del atoms.info["charge"], atoms.info["spin"]
+        atoms.info.update(info)
+    cpu = torch.device("cpu")
+    images = process_images(frames, device=cpu, dtype=torch.float32)
+    potential = get_potential(
+        "uma",
+        model_name="uma-s-1p2",
+        task_name="omol",
+        images=images,
+        device=cpu,
+        dtype=torch.float32,
+    )
+    output = potential(images.positions.clone().requires_grad_())
+    expected = []
+    for atoms in frames:
+        reference = atoms.copy()  # fairchem writes its defaults into its info
+        reference.calc = calc
+        expected.append([reference.get_potential_energy()])
+    torch.testing.assert_close(
+        output.energies.double(),
+        torch.tensor(expected, dtype=torch.float64),
+        rtol=0,
+        atol=1e-3,
+    )
+
+
+@pytest.mark.slow
+def test_uma_by_name_runs_a_slab_with_mixed_pbc():
+    """fairchem-core 2.21.0 and later run mixed pbc, such as a slab's [True, True, False]; by name, UMA matches fairchem's calculator."""
+    from popcornn.potentials.uma import _FAIRCHEM_MIXED_PBC  # noqa: PLC0415
+
+    version = importlib.metadata.version("fairchem-core")
+    if tuple(int(part) for part in version.split(".")[:2]) < _FAIRCHEM_MIXED_PBC:
+        pytest.skip(f"fairchem-core {version} cannot run mixed pbc")
+    calc = _uma_calculator("uma-s-1p1", "omat")
+    slab = _pt111_slab()
+    moved = slab.copy()
+    moved.positions[0, 0] += 0.1
+    cpu = torch.device("cpu")
+    images = process_images([slab, moved], device=cpu, dtype=torch.float32)
+    assert images.pbc.tolist() == [True, True, False]
+    potential = get_potential(
+        "uma",
+        model_name="uma-s-1p1",
+        task_name="omat",
+        images=images,
+        device=cpu,
+        dtype=torch.float32,
+    )
+    output = potential(images.positions.clone().requires_grad_())
+    for i, positions in enumerate(images.positions):
+        atoms = slab.copy()
+        atoms.positions = positions.double().numpy().reshape(-1, 3)
+        atoms.calc = calc
+        assert output.energies[i].item() == pytest.approx(
+            atoms.get_potential_energy(), rel=0, abs=1e-3
+        )
+        np.testing.assert_allclose(
+            output.forces[i].detach().double().numpy(),
+            atoms.get_forces().reshape(-1),
+            rtol=0,
+            atol=1e-3,
+        )
+
+
+def test_uma_mixed_pbc_raises_on_fairchem_that_cannot_run_it(monkeypatch):
+    """Before 2.21.0, fairchem's UMA asserts at its first evaluation that pbc is all True or all False; popcornn raises ValueError when the potential is built, before any model is loaded."""
+    from popcornn.potentials import uma  # noqa: PLC0415
+
+    version = importlib.metadata.version
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda name: "2.20.0" if name == "fairchem-core" else version(name),
+    )
+    cpu = torch.device("cpu")
+    slab = _pt111_slab()
+    images = process_images([slab, slab.copy()], device=cpu, dtype=torch.float32)
+    with pytest.raises(ValueError, match=r"2\.21\.0 or later; fairchem-core 2\.20\.0"):
+        get_potential(
+            "uma",
+            model_name="never-loaded",
+            task_name="omat",
+            images=images,
+            device=cpu,
+            dtype=torch.float32,
+        )
+    uma._check_mixed_pbc(torch.tensor([True, True, True]))
+    uma._check_mixed_pbc(torch.tensor([False, False, False]))
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "2.21.0")
+    uma._check_mixed_pbc(images.pbc)
+
+
 @pytest.mark.parametrize(
     "key", ["add_azimuthal_dof", "add_translation_dof", "not_an_option"]
 )
@@ -772,4 +970,17 @@ def test_potential_rejects_unknown_keyword(key, dtype, device):
     with pytest.raises(TypeError, match=key):
         get_potential(
             "sphere", images=images, device=device, dtype=dtype, **{key: True}
+        )
+
+
+@pytest.mark.parametrize("name", ["escaip", "chgnet", "not_a_potential"])
+def test_unknown_potential_name_raises(name):
+    """A name popcornn does not provide raises a clear ``ValueError``; ``escaip`` and
+    ``chgnet`` were removed (one could not be imported, the other was a stub)."""
+    images = process_images(
+        str(IMAGES_DIR / "sphere.json"), device=torch.device("cpu"), dtype=torch.float64
+    )
+    with pytest.raises(ValueError, match=f"Cannot handle potential type {name}"):
+        get_potential(
+            name, images=images, device=torch.device("cpu"), dtype=torch.float64
         )

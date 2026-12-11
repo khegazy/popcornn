@@ -103,7 +103,8 @@ errors. Also the starting point for AI agents.
 
 - **Set the charge and spin multiplicity** in each structure's `atoms.info`
   when the energy model needs them, as UMA's `omol` task does; a missing
-  value is read as 0 ({ref}`tags-charge-and-spin`).
+  value gets fairchem's default, charge 0 and spin 1 for `omol`
+  ({ref}`tags-charge-and-spin`).
 - **Relax the reactant and product first**, on the same energy model and
   settings popcornn will use. popcornn does not relax them, and a run can
   converge without finding a transition state if they are not minima

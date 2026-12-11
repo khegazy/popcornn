@@ -37,7 +37,7 @@ The columns are
 | `ts_loss`, `ts_grad` | The TS loss's value and the norm of its gradient (see {ref}`transition-state-losses`). |
 | `tsr_loss`, `tsr_grad`, `tsr_t_i`, `tsr_t_f` | The TS region loss's value, the norm of its gradient, and its window (see {ref}`ts-region-loss`). |
 | `barrier` | $E_\text{TS} - E_\text{reactant}$ on the stage's potential, in its energy unit (eV for most atomistic potentials, see {ref}`units`; unitless for the two-dimensional surfaces). An energy difference on that potential, not a free energy (see {ref}`what-the-barrier-is`). |
-| `force` | The Euclidean norm of the force at the TS over all coordinates, in eV/Å for most atomistic potentials; not fmax (see {ref}`force-norm`). |
+| `force` | The Euclidean norm of the force at the TS over all coordinates, in eV/Å for most atomistic potentials, with the coordinates of {term}`fixed atoms` left out, as ASE leaves them out; not fmax (see {ref}`force-norm`). |
 | `ts_time` | The {term}`path parameter` `t` of the TS. |
 | `peaks` | The number of energy maxima the TS search found along the path. |
 
@@ -51,8 +51,9 @@ The `grad` column jumps up and down instead of falling smoothly, which
 {ref}`Convergence <integrator-tolerances>` explains.
 
 The stage-end line reports the barrier (eV) and the Euclidean norm of the
-force at the TS (eV/Å) of the final path, from the extra TS search at the
-end of the stage (see {ref}`how-the-ts-is-found`):
+force at the TS (eV/Å; fixed atoms left out, see {ref}`force-norm`) of the
+final path, from the extra TS search at the end of the stage (see
+{ref}`how-the-ts-is-found`):
 
 ```
 stage 0 done  iters=5  time=0.4s  time/iter=0.0878s  barrier=119.2379  ts_force_norm=86.1377
@@ -247,12 +248,13 @@ than both, the last stage ran with `track_ts` off, or `optimize_path` has
 not run.
 
 Every returned `ase.Atoms` carries the images' atomic numbers, cell,
-periodic boundary conditions, `FixAtoms` constraint, tags, and charge and
-spin in `atoms.info`. When your images had no charge or spin, the returned
-structures carry the defaults, `charge=0` and `spin=0`, and an XYZ file
-written from them says so; before reading such a file into UMA's `omol`
-task, set the spin to the real multiplicity. Positions are wrapped into the
-cell for periodic systems.
+periodic boundary conditions, `FixAtoms` constraint and tags, and the
+charge and spin in `atoms.info` if your images set them. popcornn writes no
+charge or spin that your images did not set, so a calculator you use on
+the returned structures, such as UMA's for a saddle-point refinement,
+fills in its own defaults as it did during the run
+({ref}`tags-charge-and-spin`). Positions are wrapped into the cell for
+periodic systems.
 
 To write them yourself:
 

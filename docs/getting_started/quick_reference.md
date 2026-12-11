@@ -148,7 +148,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | `mep.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
 | `mep.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
 | `mep.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.paths.base_path.BasePath.ts_metrics`). |
-| `mep.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; {ref}`force-norm`). |
+| `mep.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
 | Progress table (stdout) | One row per iteration; `grad` is the gradient norm, not a force. |
 | `<log_path>/stage_<i>_metrics.jsonl` | One JSON line per iteration with every logged value. |
 | `popcornn_path.xyz`, `popcornn_ts.xyz`, `popcornn_path.pdf` | The files `examples/run.py` writes. |
@@ -165,13 +165,13 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `ValueError` when images are read | The images differ in atoms, cell, `pbc`, constraints, tags, charge or spin, or use an unsupported constraint or file ending. | {doc}`../user_guide/structures` |
 | `ValueError` about schedules with no end step | A schedule never stops changing; set `start_threshold_after`. | {ref}`convergence-waits-for-the-schedules` |
 | `ValueError` for a TS loss | The stage runs with `track_ts` off. | {ref}`transition-state-losses` |
-| `ValueError: optimizer got an empty parameter list` | The `linear` path cannot be optimized. | {ref}`linear` |
-| `ImportError` or `ModuleNotFoundError` for a potential | Its package is not installed, or (`escaip`) it cannot work. | {ref}`machine-learned-interatomic-potentials` |
-| `AssertionError: We can only accept pbc that is all true or all false` | UMA with slab `pbc` such as `[True, True, False]`. | {ref}`potentials-and-the-cell` |
+| `ValueError: The 'linear' path (LinearPath) has no trainable parameters` | The `linear` path cannot be optimized or fitted to intermediate images. | {ref}`linear` |
+| `ImportError` or `ModuleNotFoundError` for a potential | Its package is not installed. | {ref}`machine-learned-interatomic-potentials` |
+| `ValueError` about `pbc` "some True and some False" | UMA with slab `pbc` such as `[True, True, False]` on fairchem-core older than 2.21.0. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
 | `ValueError: Unknown integrand '<name>'; choose from [...]` | A misspelled integrand name, or a custom integrand registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-integrands` |
-| `ValueError: Cannot handle potential type <name>` | A misspelled potential name, or one that popcornn does not provide (such as `chgnet`). | {doc}`../user_guide/potentials` |
+| `ValueError: Cannot handle potential type <name>` | A misspelled potential name, or one that popcornn does not provide. | {doc}`../user_guide/potentials` |
 
 Warnings that do not mean failure: {ref}`normal-run-warnings`. All
 symptoms: {doc}`../user_guide/troubleshooting`.

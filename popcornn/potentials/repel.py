@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import math
+
 import torch
 from ase.data import covalent_radii
 from torch_geometric.utils import to_dense_batch
@@ -9,6 +12,8 @@ from torch_geometric.utils import to_dense_batch
 from popcornn.tools import radius_graph
 
 from .base_potential import BasePotential, PotentialOutput
+
+logger = logging.getLogger(__name__)
 
 
 class RepelPotential(BasePotential):
@@ -22,11 +27,10 @@ class RepelPotential(BasePotential):
        + \beta\,\frac{r_{0,ij}}{r_{ij}},
 
     where :math:`r_{ij}` is the distance between atoms :math:`i` and :math:`j` in Å and
-    :math:`r_{0,ij}` is the sum of their covalent radii from ``ase.data``. Periodic
-    cells are handled as in
-    :class:`~popcornn.potentials.lennard_jones.LennardJones`: one
-    periodic copy per pair, exact only with a ``cutoff`` of at most half the
-    cell's smallest face-to-face width. These terms are the scaled
+    :math:`r_{0,ij}` is the sum of their covalent radii from ``ase.data``. In
+    periodic cells the sum runs over every periodic copy within ``cutoff``,
+    as in :class:`~popcornn.potentials.lennard_jones.LennardJones`, and the
+    cutoff has a default (see ``cutoff`` below). These terms are the scaled
     interatomic coordinates of geodesic interpolation (Zhu et al., 2019).
     Their sum, returned as the energy, is unitless.
 
@@ -74,8 +78,21 @@ class RepelPotential(BasePotential):
             :math:`r = 0`.
         cutoff : float or None, default None
             Pair distance in Å beyond which pairs are ignored. Each pair term
-            is then shifted so that it is zero at the cutoff. If None, every
-            pair is included.
+            is then shifted so that it is zero at the cutoff. If None,
+            every pair is included when the images are not periodic. When
+            they are periodic along any cell vector, a sum over every
+            periodic copy has no finite value (the term
+            :math:`\beta\, r_0 / r` decays too slowly), so None then means
+            :math:`(1 + \ln(100) / \alpha)\, \max_{ij} r_{0,ij}`: the
+            distance at which, for the pair of elements with the largest
+            :math:`r_0` in the system, the exponential term has fallen to 1%
+            of its value at :math:`r = r_0`. Every other pair's exponential
+            term is smaller still there. With the default :math:`\alpha` and
+            :math:`\beta` this is :math:`3.7 \max r_0`, where the
+            inverse-distance term, :math:`\beta / 3.7`, is below 0.3% of the
+            exponential's value at :math:`r_0`: 5.6 Å for a system of H, C,
+            N and O, and 10.1 Å for one with Pt. The value used is
+            stored in ``cutoff`` and logged.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.potentials.base_potential.BasePotential`.
@@ -83,12 +100,21 @@ class RepelPotential(BasePotential):
         super().__init__(**kwargs)
         self.alpha = alpha
         self.beta = beta
-        self.cutoff = cutoff
         self.radii = torch.tensor(
             [covalent_radii[n] for n in self.atomic_numbers],
             device=self.device,
             dtype=self.dtype,
         )
+        if cutoff is None and self.pbc is not None and self.pbc.any():
+            # The exponential term falls to 1% of its value at r = r0 at
+            # r = (1 + ln(100) / alpha) * r0; take the largest r0 in the system.
+            cutoff = (1 + math.log(100) / alpha) * 2 * self.radii.max().item()
+            logger.info(
+                "repel: periodic images and no cutoff given; using cutoff "
+                f"{cutoff:.2f} Å, where the exponential term of every pair has "
+                "fallen to at most 1% of its value at the sum of the covalent radii."
+            )
+        self.cutoff = cutoff
 
     def forward(self, positions):
         """Evaluate the pair terms and their forces, in total and per pair.
@@ -103,12 +129,13 @@ class RepelPotential(BasePotential):
         PotentialOutput
             ``energies`` ``[N, 1]``, ``forces`` ``[N, D]`` (per Å),
             ``energies_decomposed`` ``[N, K]`` and ``forces_decomposed``
-            ``[N, K, D]``, with one term per pair inside the cutoff. When the
+            ``[N, K, D]``, with one term per pair inside the cutoff (for a
+            periodic system, one per periodic copy of a pair). When the
             number of such pairs differs between configurations, ``K`` is the
             largest number and the missing terms are zero.
         """
         positions_3d = positions.view(-1, self.n_atoms, 3)
-        _, n_atoms, _ = positions_3d.shape
+        n_data, n_atoms, _ = positions_3d.shape
         graph_dict = radius_graph(
             positions=positions_3d,
             cell=self.cell,
@@ -130,32 +157,39 @@ class RepelPotential(BasePotential):
         # Atom indices in edge_index run over all configurations at once
         # (configuration n owns indices n * n_atoms to (n + 1) * n_atoms - 1),
         # so integer division by n_atoms gives each pair's configuration.
+        # batch_size keeps a row for every configuration, also when the last
+        # ones (or all) have no pair inside the cutoff.
         energies_decomposed, _ = to_dense_batch(
-            e, batch=graph_dict["edge_index"][1] // n_atoms
+            e, batch=graph_dict["edge_index"][1] // n_atoms, batch_size=n_data
         )
         energies = torch.sum(energies_decomposed, dim=-1, keepdim=True)
 
         # f is the force on atom j of the pair; v = x_i - x_j, and atom i
-        # receives -f.
+        # receives -f. The two are added rather than assigned, so that a pair
+        # of an atom with its own periodic copy (i == j) gets -f + f = 0:
+        # moving the atom moves its copy too.
         f = (
             -torch.exp(-self.alpha * (r - r0) / r0) * self.alpha / r0 / r
             - self.beta * r0 / r**3
         ).unsqueeze(-1) * v
+        pair = torch.arange(len(f), device=self.device)
         forces_decomposed = torch.zeros(
             len(f), n_atoms, 3, device=self.device, dtype=self.dtype
         )
-        forces_decomposed[
-            torch.arange(len(f), device=self.device),
-            graph_dict["edge_index"][0] % n_atoms,
-        ] = -f
-        forces_decomposed[
-            torch.arange(len(f), device=self.device),
-            graph_dict["edge_index"][1] % n_atoms,
-        ] = f
-        forces_decomposed, _ = to_dense_batch(
-            forces_decomposed, batch=graph_dict["edge_index"][1] // n_atoms
+        forces_decomposed = forces_decomposed.index_put(
+            (pair, graph_dict["edge_index"][0] % n_atoms), -f, accumulate=True
         )
-        forces_decomposed = forces_decomposed.view(*forces_decomposed.shape[:-2], -1)
+        forces_decomposed = forces_decomposed.index_put(
+            (pair, graph_dict["edge_index"][1] % n_atoms), f, accumulate=True
+        )
+        forces_decomposed, _ = to_dense_batch(
+            forces_decomposed,
+            batch=graph_dict["edge_index"][1] // n_atoms,
+            batch_size=n_data,
+        )
+        forces_decomposed = forces_decomposed.view(
+            *forces_decomposed.shape[:-2], 3 * n_atoms
+        )
         forces = torch.sum(forces_decomposed, dim=-2, keepdim=False)
 
         return PotentialOutput(

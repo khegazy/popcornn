@@ -302,8 +302,8 @@ def find_ts(
     calculator = _choose_calculator(reactant, product, calculator)
     _native_name(calculator)  # raises TypeError for a calculator popcornn cannot run
 
-    # Copies: Atoms.copy leaves out the calculator, and process_images unwraps
-    # periodic images in place, so the user's structures stay as they are. An
+    # Copies, which leave out the calculator; process_images also unwraps
+    # periodic images on copies, so the user's structures stay as they are. An
     # intermediate is the reactant at its positions, so that its info,
     # constraints and tags match the endpoints' as process_images requires.
     popcornn_kwargs.setdefault("path_params", {"name": "mlp"})
