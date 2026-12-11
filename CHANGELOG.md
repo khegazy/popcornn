@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `pip install popcornn` no longer installs `pytest` and `pytest-cov`. They were listed as requirements of the package, which never imports them; they are now only in the `dev` extra, which already listed them. `matplotlib` moves from the requirements to the `dev` extra too: only `examples/run.py` uses it (to draw the path of a 2-D potential), and the tests run that script. ASE requires `matplotlib`, so it is still installed with popcornn and the examples run as before. `torch_geometric` stays a requirement, since the `lennard_jones` and `repel` potentials and several MLIP wrappers import it.
 A stage can take your own ASE calculator as its potential, and the TS comes back with that calculator attached, so one calculator object relaxes the endpoints, finds the path and refines the TS. For ASE users, `find_ts(reactant, product)` does it in one call: `ase.Atoms` with your calculator attached in, the TS with the calculator attached out.
 
 ### Added
