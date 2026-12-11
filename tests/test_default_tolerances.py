@@ -14,9 +14,8 @@ Morse stands in for UMA, which the examples use but whose weights are gated.
 On T1x, Morse has its energy maximum at an endpoint, so these tests judge the
 gradient and the path, not the transition state.
 
-Thresholds and the reasoning behind them are in
-tests_ongoing/test_plans/00_plan_shared_test_infrastructure.md (Fact 9, Task
-5b); the values in the comments below were measured 2026-11-27 with padaquad
+The thresholds were accepted on 2026-11-17; the values in the comments below
+were measured 2026-11-27 with padaquad
 2.0.0 on CPU in float64, from the fixed starting meshes ``starting_mesh(0..9)``.
 """
 
@@ -32,7 +31,7 @@ from tests import IMAGES_DIR, TEST_SEED, make_path, starting_mesh
 pytestmark = [
     pytest.mark.slow,  # the tight reference takes 10-45 s on a loaded login node
     pytest.mark.skip(
-        reason="Skipped on request until the default tolerances are decided (plan 00, Task 5b)."
+        reason="Skipped on request until the default tolerances are decided."
     ),
 ]
 
@@ -47,7 +46,7 @@ MESH_SEEDS = range(10)
 
 # Settings shared by every integration:
 # - integrate_gradient=False: at width 128 it gave the same gradient errors as
-#   the default True (Fact 9) and is about 8x cheaper (#89).
+#   the default True and is about 8x cheaper (#89).
 # - max_batch=4000: every node of every integration here fits in one batch, and
 #   memory grows linearly in the batch with integrate_gradient=False.
 COMMON = {
@@ -163,7 +162,7 @@ def test_default_gradient_direction(reference_gradient, default_gradients):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="Default tolerances get the gradient size wrong by up to 126% (plan 00, Fact 9).",
+    reason="Default tolerances get the gradient size wrong by up to 126% (measured 2026-11-27).",
 )
 def test_default_gradient_size(reference_gradient, default_gradients):
     """At the default tolerances the gradient has the right size and direction."""
@@ -176,7 +175,7 @@ def test_default_gradient_size(reference_gradient, default_gradients):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="After 20 steps the default-tolerance path is 15% off the tight one (plan 00, Fact 9).",
+    reason="After 20 steps the default-tolerance path is 15% off the tight one (measured 2026-11-27).",
 )
 def test_default_optimization_matches_tight():
     """A short optimization at the default tolerances ends near the tight-tolerance result."""

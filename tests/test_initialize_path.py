@@ -1,7 +1,4 @@
-"""Tests for ``initialize_path``: fitting a path through intermediate images.
-
-Plan: ``tests_ongoing/test_plans/03_initialize_path_implementation_plan.md``.
-"""
+"""Tests for ``initialize_path``: fitting a path through intermediate images."""
 
 from __future__ import annotations
 
