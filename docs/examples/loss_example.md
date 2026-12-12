@@ -1,8 +1,8 @@
 (example-loss)=
-# Combining integrands
+# Combining path losses
 
 The Wolfe–Quapp surface of {doc}`wolfe`, with a loss that is a weighted sum
-of two integrands.
+of two path losses.
 
 ```{literalinclude} ../../examples/configs/loss_example.yaml
 :language: yaml

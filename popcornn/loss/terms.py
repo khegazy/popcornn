@@ -1,0 +1,361 @@
+r"""Weighted sums of path losses: the terms of a loss, and their evaluation.
+
+``build_loss_terms`` turns the names, weights and arguments of a configuration
+into weighted ``LossTerm`` objects, and ``evaluate_loss_sum`` computes the path
+quantities that the path losses read (``LOSS_VARIABLES``) and sums the
+weighted terms. The path integrator and the TS losses call them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+import torch
+
+from popcornn.tools.scheduler import ScheduledValue
+
+from .base_loss import LOSSES, PathLoss
+
+# _resolve_variables returns exactly these keys.
+LOSS_VARIABLES = (
+    "time",
+    "positions",
+    "velocities",
+    "energies",
+    "energies_decomposed",
+    "forces",
+    "forces_decomposed",
+)
+"""The names of the path quantities a loss can list in ``requires``.
+
+For ``N`` values of ``t``, their shapes are: ``time`` ``[N, 1]``;
+``positions``, ``velocities`` (``dx/dt``) and ``forces`` ``[N, D]``;
+``energies`` ``[N, 1]``; ``energies_decomposed`` ``[N, K]``; and
+``forces_decomposed`` ``[N, K, D]``. The TS loss also provides
+``reactant_energy`` and ``product_energy``. Units, and where each variable
+is available, are in the variables table of
+:ref:`Custom losses <custom-losses>`.
+"""
+
+
+@dataclass
+class LossTerm:
+    """One weighted loss of a sum: its name, the loss and its weight.
+
+    Parameters
+    ----------
+    name : str
+        The loss's name in ``LOSSES``.
+    loss : PathLoss
+        The loss, built with its constructor arguments.
+    scale : ScheduledValue
+        The weight; its ``value`` is the weight at the current optimizer
+        step, constant unless the term has a scheduler.
+    """
+
+    name: str
+    loss: PathLoss
+    scale: ScheduledValue
+
+
+def build_loss_terms(
+    names, scales=None, kwargs=None, extra_variables=(), schedulers=None
+) -> list[LossTerm]:
+    """Build the weighted losses of a sum from their names.
+
+    Looks each name up in ``LOSSES``, builds the loss with its
+    constructor arguments, checks the variables it requires, and pairs it
+    with its weight.
+
+    Parameters
+    ----------
+    names : str or list of str
+        The losses' names: built-in names or names added with
+        ``register_loss``. Each name may appear once.
+    scales : float, list of float, torch.Tensor, or None, optional
+        The starting weight of each name; None gives all 1.
+    kwargs : dict or None, optional
+        Constructor arguments per name, for example
+        ``{"pvre_huber": {"delta": 0.5}}``. A name without an entry is built
+        with no arguments.
+    extra_variables : tuple of str, default ()
+        Variables the caller provides beyond ``LOSS_VARIABLES``, such
+        as the TS loss's ``reactant_energy`` and ``product_energy``.
+    schedulers : dict or None, optional
+        A scheduler of the weight per name (see
+        :func:`~popcornn.tools.scheduler.build_scheduler`),
+        which starts from the name's scale. A name without an entry keeps
+        its weight constant.
+
+    Returns
+    -------
+    list of LossTerm
+        One term per name, in the order of ``names``.
+
+    Raises
+    ------
+    ValueError
+        If ``names`` is empty or None, a name is unknown or repeated, the
+        number of scales differs from the number of names, ``kwargs`` or
+        ``schedulers`` has a key that is not in ``names``, a scheduler is
+        rejected, a loss's ``requires`` is a string instead of a tuple,
+        or a loss requires a variable outside ``LOSS_VARIABLES``
+        and ``extra_variables``.
+    TypeError
+        If a loss's constructor does not take an argument given for
+        it in ``kwargs`` (for example ``{"pvre": {"delta": 1.0}}``).
+    """
+    if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
+        raise ValueError("Must supply at least one loss name.")
+    if isinstance(names, str):
+        names = [names]
+
+    if scales is None:
+        scales = [1.0] * len(names)
+    elif isinstance(scales, torch.Tensor):
+        scales = scales.tolist()
+    elif not isinstance(scales, Iterable):
+        scales = [scales]
+
+    if len(names) != len(scales):
+        raise ValueError(
+            f"Number of loss names ({len(names)}) does not match "
+            f"number of scales ({len(scales)})."
+        )
+
+    kwargs = kwargs or {}
+    schedulers = schedulers or {}
+    for label, per_term in (("kwargs", kwargs), ("schedulers", schedulers)):
+        stray = set(per_term) - set(names)
+        if stray:
+            raise ValueError(
+                f"The loss {label} have keys not in names: {sorted(stray)}; "
+                f"names = {names}."
+            )
+
+    available = (*LOSS_VARIABLES, *extra_variables)
+    seen: set[str] = set()
+    terms: list[LossTerm] = []
+    for name, scale in zip(names, scales, strict=True):
+        if name not in LOSSES:
+            raise ValueError(f"Unknown loss {name!r}; choose from {sorted(LOSSES)}.")
+        if name in seen:
+            raise ValueError(f"Cannot use the same loss twice: {name!r}.")
+        seen.add(name)
+        loss = LOSSES[name](**kwargs.get(name, {}))
+        # Check the instance's requires, which its constructor may set: it is
+        # the one evaluate_loss_sum reads. A common slip is
+        # requires = ("positions"), which is a string, not a tuple.
+        if isinstance(loss.requires, str):
+            raise ValueError(
+                f"Loss {name!r}: requires must be a tuple of variable names, "
+                f"such as ({loss.requires!r},); got a string."
+            )
+        for variable in loss.requires:
+            if variable not in available:
+                raise ValueError(
+                    f"Loss {name!r} requires {variable!r}, which is not "
+                    f"available here. The variables available here are "
+                    f"{list(available)}; the docs page 'Custom losses' "
+                    "says where each variable is available."
+                )
+        terms.append(
+            LossTerm(
+                name=name,
+                loss=loss,
+                scale=ScheduledValue(scale, schedulers.get(name)),
+            )
+        )
+    return terms
+
+
+def _resolve_variables(
+    eval_time,
+    path,
+    requires,
+    *,
+    time=None,
+    positions=None,
+    velocities=None,
+    energies=None,
+    energies_decomposed=None,
+    forces=None,
+    forces_decomposed=None,
+):
+    """Return the path quantities that the losses need at ``eval_time``.
+
+    The keyword arguments are values computed earlier, at ``time``. If
+    ``time`` matches ``eval_time`` (to 1e-10), those values are reused and
+    only the missing required ones are computed; otherwise all are dropped
+    and the path is evaluated again at ``eval_time``. Required velocities
+    are recomputed whenever the path is evaluated, even if they were given,
+    since they come from the same ``path(...)`` call as the other missing
+    values. Values that are not required are still returned if they were
+    given for the same times. No caller in popcornn passes earlier values
+    at present (``evaluate_loss_sum``'s ``cache`` is always None).
+
+    Parameters
+    ----------
+    eval_time : torch.Tensor
+        The values of ``t``, shape ``[N, 1]``.
+    path : BasePath
+        The path, with its potential set.
+    requires : iterable of str
+        The names of the variables needed. Names outside
+        ``LOSS_VARIABLES`` (the TS loss's ``reactant_energy`` and
+        ``product_energy``, which ``evaluate_loss_sum`` adds itself)
+        are ignored.
+    time : torch.Tensor or None, optional
+        The values of ``t`` at which the values below were computed.
+    positions, velocities, energies : torch.Tensor or None, optional
+        Values computed earlier at ``time``, as an earlier call returns
+        them.
+    energies_decomposed, forces, forces_decomposed : torch.Tensor or None, optional
+        As above.
+
+    Returns
+    -------
+    dict of str to torch.Tensor or None
+        Every name of ``LOSS_VARIABLES``; a variable that was neither
+        required nor given is None.
+    """
+    requires = set(requires)
+
+    time_match = (
+        time is not None
+        and time.shape == eval_time.shape
+        and torch.allclose(time, eval_time, atol=1e-10)
+    )
+    if not time_match:
+        # Values computed at other times do not apply: every variable comes
+        # from the path at eval_time.
+        positions = velocities = energies = None
+        energies_decomposed = forces = forces_decomposed = None
+
+    needs_positions = "positions" in requires and positions is None
+    needs_velocities = "velocities" in requires
+    needs_energies = "energies" in requires and energies is None
+    needs_energies_dec = (
+        "energies_decomposed" in requires and energies_decomposed is None
+    )
+    needs_forces = "forces" in requires and forces is None
+    needs_forces_dec = "forces_decomposed" in requires and forces_decomposed is None
+
+    missing_any_energy = needs_energies or needs_energies_dec
+    missing_any_force = needs_forces or needs_forces_dec
+
+    if not time_match or needs_positions or missing_any_energy or missing_any_force:
+        path_output = path(
+            eval_time,
+            return_velocities=needs_velocities,
+            return_energies=needs_energies,
+            return_energies_decomposed=needs_energies_dec,
+            return_forces=needs_forces,
+            return_forces_decomposed=needs_forces_dec,
+        )
+        time = eval_time
+        positions = path_output.positions
+        if path_output.velocities is not None:
+            velocities = path_output.velocities
+        if path_output.energies is not None:
+            energies = path_output.energies
+        if path_output.energies_decomposed is not None:
+            energies_decomposed = path_output.energies_decomposed
+        if path_output.forces is not None:
+            forces = path_output.forces
+        if path_output.forces_decomposed is not None:
+            forces_decomposed = path_output.forces_decomposed
+    elif needs_velocities and velocities is None:
+        velocities = path.calculate_velocities(time)
+
+    return {
+        "time": time,
+        "positions": positions,
+        "velocities": velocities,
+        "energies": energies,
+        "energies_decomposed": energies_decomposed,
+        "forces": forces,
+        "forces_decomposed": forces_decomposed,
+    }
+
+
+# TODO: A sum of losses could be a class that holds the terms and does what
+# this function does (resolve the variables once, check each term's shape,
+# apply the weights and the envelope). Its callers are PathIntegrator and the
+# TS losses.
+def evaluate_loss_sum(
+    terms,
+    eval_time,
+    path,
+    *,
+    cache=None,
+    also_resolve=(),
+    extra_variables=None,
+    weight=None,
+):
+    r"""Return the weighted sum of the terms at ``eval_time``, and the path quantities used.
+
+    The sum is :math:`w(t) \sum_i c_i\, \ell_i(t)`, with :math:`c_i` the current weight
+    of term :math:`i` and :math:`w` the optional ``weight``. The path quantities are
+    computed once for all terms, and each term's
+    ``evaluate`` receives only the variables in its ``requires``, so
+    reading an undeclared variable raises ``KeyError``.
+
+    Parameters
+    ----------
+    terms : list of LossTerm
+        The weighted losses.
+    eval_time : torch.Tensor
+        The values of ``t``, shape ``[N, 1]``.
+    path : BasePath
+        The path, with its potential set.
+    cache : dict, optional
+        Path quantities from an earlier call, reused if they were computed
+        at the same ``t``.
+    also_resolve : iterable of str, optional
+        Variables to compute even if no term requires them.
+        ``PathIntegrator`` asks for the energies, forces and velocities for
+        the TS search.
+    extra_variables : dict, optional
+        Variables beyond ``LOSS_VARIABLES``, added to the computed ones
+        (the TS loss's ``reactant_energy`` and ``product_energy``).
+    weight : callable, optional
+        :math:`w(t)`: a function of ``eval_time`` that returns ``[N, 1]`` weights
+        (the path integral's ``IntegrationEnvelope``). None weights every
+        ``t`` by 1.
+
+    Returns
+    -------
+    loss : torch.Tensor
+        The weighted sum, shape ``[N, 1]``, with its autograd graph.
+    variables : dict
+        The path quantities used, which can be passed as ``cache`` to a
+        later call at the same ``t``.
+
+    Raises
+    ------
+    ValueError
+        If a term's output is not of shape ``[N, 1]``.
+    """
+    requires = {r for term in terms for r in term.loss.requires}
+    requires |= set(also_resolve)
+    variables = _resolve_variables(eval_time, path, requires, **(cache or {}))
+    variables.update(extra_variables or {})
+
+    expected = (eval_time.shape[0], 1)
+    total = 0
+    for term in terms:
+        value = term.loss.evaluate(
+            {name: variables[name] for name in term.loss.requires}
+        )
+        if tuple(value.shape) != expected:
+            raise ValueError(
+                f"Loss {term.name!r} returned shape {tuple(value.shape)}; "
+                f"losses must return shape {expected} here, one value per time."
+            )
+        total = total + term.scale.value * value
+    if weight is not None:
+        total = total * weight(eval_time)
+
+    return total, variables

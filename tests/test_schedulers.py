@@ -1,7 +1,7 @@
 """Tests of the schedulers and of the integration envelope of the path integral.
 
 One mechanism (``popcornn.tools.scheduler``) schedules the learning rate, the
-scale of every integrand in the path integral, the TS loss and the TS region
+scale of every path loss in the path integral, the TS loss and the TS region
 loss, and the parameters of the integration envelope (``IntegrationEnvelope``,
 Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D).
 
@@ -65,7 +65,7 @@ from tests import (
     cheap_integrator_settings,
     flat_grad,
     gauss_legendre,
-    integrand_reference,
+    loss_reference,
     make_path,
     mb_popcornn,
     mb_stage,
@@ -680,7 +680,7 @@ def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradien
     w = IntegrationEnvelope(**envelope_settings)(times, torch.zeros(1), torch.ones(1))[
         :, 0
     ]
-    ref_loss, ref_grad = integrand_reference(path, ["E"], [1.0], times, gl * w)
+    ref_loss, ref_grad = loss_reference(path, ["E"], [1.0], times, gl * w)
     grad_limit, loss_limit = ENVELOPE_LIMIT[case][integrate_gradient]
     grad = flat_grad(path)
     assert (grad - ref_grad).abs().max() <= grad_limit * ref_grad.abs().max()
@@ -828,7 +828,7 @@ def test_bad_envelope_registration_raises(
 def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, match):
     """Test 3. A registered envelope that is not 0 at s = 0 and 1 at s = 1,
     does not return a tensor of the shape of ``s`` (one of shape [N] would
-    broadcast the weighted integrand to [N, N]), or whose parameters are
+    broadcast the weighted path loss to [N, N]), or whose parameters are
     wrong, raises when the weight is built."""
     register_envelope("mine")(envelope)
     with pytest.raises(ValueError, match=match):
@@ -874,7 +874,7 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
     for scale, strength in [(1.0, 10.0), (0.75, 5.0), (0.5, 0.0), (0.5, 0.0)]:
         losses = optimizer.optimization_step(update_path=False)
         weights = gl * sine_weight(times[:, 0], strength)
-        reference, _ = integrand_reference(path, ["E"], [scale], times, weights)
+        reference, _ = loss_reference(path, ["E"], [scale], times, weights)
         # The same quadrature of a sine-weighted E as test 3's; measured worst
         # here 1.4e-11 over starting_mesh(0..9) (GPU-node CPU, 2026-12-01).
         limit = ENVELOPE_LIMIT["sine"][False][1]
@@ -909,7 +909,7 @@ def test_ts_loss_off_then_on(mb_path_cpu):
         if weight == 0.0:
             assert losses.ts_time_loss is None
             continue
-        reference, _ = integrand_reference(path, ["F_mag"], [weight])
+        reference, _ = loss_reference(path, ["F_mag"], [weight])
         assert losses.ts_time_loss.value.item() == pytest.approx(
             reference.item(), rel=REFERENCE_TOL[torch.float64]
         )
@@ -975,10 +975,10 @@ POTENTIAL_IMAGES = {
 
 @pytest.mark.parametrize("shape", ["linear", "cosine"])
 @pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
-def test_two_scheduled_terms_reach_the_integrand(potential, shape):
+def test_two_scheduled_terms_reach_the_integrated_function(potential, shape):
     """Test 4 (old). pvre ramped from 1 to 0 and vre
     from 0 to 1 over 3 steps, with ``update_path=False``. At every step, the
-    integrand values the integral recorded at its quadrature points equal
+    values of the integrated function that the integral recorded at its quadrature points equal
     s_pvre(k) |v.F| + s_vre(k) |F||v| computed by hand there, with the
     scales from the closed form; to rounding (measured worst 2.7e-16, both
     potentials, 2026-12-01; limit REFERENCE_TOL)."""

@@ -128,7 +128,7 @@ errors. Also the starting point for AI agents.
 | Set up an MLIP (UMA, MACE, Orb, ...) | {doc}`user_guide/potentials` |
 | Read the progress table or the metrics file | {doc}`user_guide/output` |
 | Diagnose a run that misbehaves | {doc}`user_guide/troubleshooting` |
-| Write my own integrand, potential, path or scheduler | {doc}`user_guide/extending` |
+| Write my own path loss, potential, path or scheduler | {doc}`user_guide/extending` |
 | See the math behind the convergence recipe | {doc}`theory/derivation` |
 
 **For AI agents:** the site's root has

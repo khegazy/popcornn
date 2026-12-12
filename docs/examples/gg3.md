@@ -15,7 +15,7 @@ reaction.
 **What it demonstrates.**
 
 - **Two stages** (see {ref}`multi-stage-optimization`): a `repel` stage
-  with the `geodesic` integrand removes atom clashes, with `track_ts: false`
+  with the `geodesic` path loss removes atom clashes, with `track_ts: false`
   (see {ref}`why-a-separate-repel-pre-step`); a UMA stage with `pvre` then
   finds the TS, with the recipe of {ref}`convergence`. The commented lines
   show where a `newtonnet` model would replace UMA.

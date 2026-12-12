@@ -20,11 +20,12 @@ from ase.io import read
 from scipy.optimize import brentq
 
 from popcornn import Popcornn
+from popcornn.integrator import PathIntegrator, SamplesCache
 from popcornn.paths import get_path
 from popcornn.paths.base_path import BasePath
 from popcornn.potentials import get_potential
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
-from popcornn.tools import PathIntegrator, SamplesCache, process_images
+from popcornn.tools import process_images
 from popcornn.tools.images import Images
 from tests import IMAGES_DIR, TEST_SEED, starting_mesh
 

@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import torch
 
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
-from popcornn.tools import Images, SamplesCache, wrap_positions
+from popcornn.tools import Images, wrap_positions
 from popcornn.tools.registry import _builtin_names, _register_by_decorator
+
+if TYPE_CHECKING:
+    from popcornn.integrator import SamplesCache
 
 logger = logging.getLogger(__name__)
 
@@ -490,7 +494,7 @@ class BasePath(torch.nn.Module):
         samples : SamplesCache
             The path parameter, energies and :math:`dE/dt` at each quadrature
             point, sorted by ``t``, from
-            :meth:`PathIntegrator.integrate_path <popcornn.tools.PathIntegrator.integrate_path>`
+            :meth:`PathIntegrator.integrate_path <popcornn.integrator.PathIntegrator.integrate_path>`
             with ``track_ts=True``.
         max_batch : int, optional
             The most points evaluated in one call of the path and potential.

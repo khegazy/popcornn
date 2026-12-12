@@ -3,7 +3,7 @@
 One mechanism schedules every value popcornn can change during a stage:
 
 - the learning rate of the stage's optimizer (``optimizer_params.lr_scheduler``);
-- the weight (scale) of each integrand in the path integral, the TS loss and
+- the weight (scale) of each path loss in the path integral, the TS loss and
   the TS region loss (the ``schedulers`` of each);
 - the parameters of the integration envelope of the path integral.
 

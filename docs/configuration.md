@@ -98,14 +98,14 @@ keys, such as `model_name` and `task_name` of
 (integrator_params)=
 ### `integrator_params`
 
-The loss of the stage (which integrands are integrated along the path, and
+The loss of the stage (which path losses are integrated along the path, and
 with which weights) and the numerical integration that evaluates it.
 popcornn integrates by *adaptive quadrature* from the
 [padaquad](https://khegazy.github.io/padaquad/) package: it splits the range
 of `t` into panels and keeps splitting a panel until its error estimate is
-small enough. {doc}`user_guide/losses` describes the integrands.
+small enough. {doc}`user_guide/losses` describes the path losses.
 
-```{popcornn-config} popcornn.tools.PathIntegrator
+```{popcornn-config} popcornn.integrator.PathIntegrator
 :prefix: integrator_params
 :exclude: track_loss, track_ts, device, dtype
 ```
@@ -126,7 +126,7 @@ transition-state (TS) losses.
 
 A *scheduler* changes a value once per iteration. Every value popcornn can
 schedule (the learning rate {confval}`optimizer_params.lr_scheduler`, the
-weight of each integrand {confval}`integrator_params.loss_schedulers`,
+weight of each path loss {confval}`integrator_params.loss_schedulers`,
 and the parameters of the {confval}`integrator_params.integration_envelope`)
 takes a dict of the same form:
 

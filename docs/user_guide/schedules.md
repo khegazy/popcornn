@@ -20,7 +20,7 @@ change during a stage:
 | Value | Where its schedulers go |
 | --- | --- |
 | The learning rate | {confval}`optimizer_params.lr_scheduler` |
-| The scale of each path-integral term | {confval}`integrator_params.loss_schedulers`, keyed by integrand name |
+| The scale of each path-integral term | {confval}`integrator_params.loss_schedulers`, keyed by path loss name |
 | The scale of each TS-loss term | `schedulers` inside {confval}`optimizer_params.ts_time_loss`, keyed by name |
 | The scale of each TS-region-loss term | `schedulers` inside {confval}`optimizer_params.ts_region_loss`, keyed by name |
 | The integration envelope's parameters | `schedulers` inside {confval}`integrator_params.integration_envelope`, keyed by parameter |
@@ -229,7 +229,7 @@ s = 1 - \frac{|t - t_m|}{(t_1 - t_0)/2},
 \tag{2}
 $$
 
-where $L(t)$ is the weighted sum of the path integrands, $t_0, t_1$ are the
+where $L(t)$ is the weighted sum of the path losses, $t_0, t_1$ are the
 integration bounds (0 and 1), $t_m = (t_0 + t_1)/2$ their midpoint,
 $\lambda$ the `strength`, and $s$ runs from 0 at the bounds to 1 at $t_m$.
 The envelope function $e$ is 0 at $s = 0$ and 1 at $s = 1$, so $w$ is 1 at

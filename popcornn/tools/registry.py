@@ -12,7 +12,8 @@ defines it. A built-in registers itself with its own decorator when its module
 is imported, and nothing else can take its name: not a user's class, and not
 another built-in, which is defined in another module. Potentials, paths and
 envelopes sit one per file, so ``_builtin_names`` finds their names from the
-files; the losses sit several per file, so ``BUILTIN_LOSSES`` lists them.
+files; the losses sit several per file, so ``BUILTIN_LOSSES`` lists them, and
+the check, which compares modules, cannot tell apart two losses of one file.
 Potentials are imported when first used (``_lookup``), because some need
 optional packages. Users call the registration functions; this module has
 nothing to call directly.

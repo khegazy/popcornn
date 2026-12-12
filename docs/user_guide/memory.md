@@ -9,7 +9,7 @@ An OOM error is raised when a computation needs more GPU (CUDA) memory than
 is free. Popcornn computes the loss and its gradient by
 {term}`adaptive quadrature`: numerical integration that evaluates the path
 at a set of points in the {term}`path parameter` `t`, more of them where
-the integrand changes quickly. The integral is built from *panels*, pieces
+the integrated function changes quickly. The integral is built from *panels*, pieces
 of the range of `t` that are split until their estimated error is small
 enough. The number of points evaluated in one call to the path and the
 potential therefore changes from call to call, and on large systems with a
@@ -53,13 +53,13 @@ The rest of this page explains each step;
 ## What one call costs
 
 With {confval}`integrator_params.integrate_gradient` on (the default),
-each call of the integrand computes the gradient of the loss with respect
+each call of the integrated function computes the gradient of the loss with respect
 to the path's $P$ parameters at each of its $N$ points, in one vectorized
 backward pass (automatic differentiation of all $N$ points at once). The
 working memory of that pass grows with the square of $N$ and in proportion
 to the size of the network. Measured for this page on a CPU (the increase
-of the process's peak memory during one call of popcornn's gradient
-integrand; LJ13, `lennard_jones`, `pvre`, float32; GPU memory was not
+of the process's peak memory during one call of popcornn's integrated
+gradient function; LJ13, `lennard_jones`, `pvre`, float32; GPU memory was not
 measured):
 
 | Points per call $N$ | `width` | $P$ | Peak memory of the call |
@@ -96,7 +96,7 @@ smaller: 4.2 MB for $N = 200$ and `width: 128`. So:
 ## Which out-of-memory errors stop a run
 
 padaquad catches an out-of-memory error raised inside a call of the
-integrand, which includes the backward pass above, logs a warning ("Caught
+integrated function, which includes the backward pass above, logs a warning ("Caught
 OOM in a call of ... points"), and evaluates the same points again in
 smaller calls. These errors do not stop a run. A run stops on one of the
 following, which the end of the traceback tells apart:
@@ -175,7 +175,7 @@ for `gk21`), else padaquad raises an error.
 
 **The automatic batch size.** With `max_batch` unset, padaquad finds the
 batch size during the first `integrate_path` call of a
-{class}`~popcornn.tools.PathIntegrator`. It calls the integrand on 10, 100
+{class}`~popcornn.integrator.PathIntegrator`. It calls the integrated function on 10, 100
 and 1,000 copies of one point (fewer when the first pass is smaller); a
 test call that runs out of memory is retried at 0.5 times its size up to
 10 points and at 0.75 times above, and the batch starts from the largest
@@ -225,10 +225,10 @@ These four padaquad options
 {confval}`integrator_params.evaluation_buffer`,
 {confval}`integrator_params.result_device`,
 {confval}`integrator_params.record_evaluations`; the values above are
-popcornn's defaults) decide where and when the integrand's values are held
+popcornn's defaults) decide where and when the integrated function's values are held
 during an integral. They never change which points are evaluated, the
 panels, or the integral (padaquad user guide, "Devices and memory";
-popcornn's tests check this bit for bit). They matter when the integrand's
+popcornn's tests check this bit for bit). They matter when the integrated function's
 output is large. With `integrate_gradient: true` the output *is* the
 gradient: one entry per parameter of the path at each point, 4 bytes per
 entry in float32. The number of parameters $P$ grows with the number of

@@ -95,7 +95,7 @@ eV, except `repel`, whose energy is unitless.
 | `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potentials.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell it sums over every periodic copy within `cutoff`, which it then needs (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
 | `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potentials.morse.Morse`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
 | `harmonic` | A test surface, like `morse` ({class}`~popcornn.potentials.harmonic.Harmonic`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
-| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.Repel`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
+| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.Repel`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` path loss in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
 
 The analytic surfaces take no keys besides `name`, except `scale` for
 `constant`. For the pair potentials, distances are in Å and energies in eV
@@ -103,7 +103,7 @@ The analytic surfaces take no keys besides `name`, except `scale` for
 radii from `ase.data.covalent_radii`; each class's page gives its formula
 and keys. The pair potentials and `schwefel` also return their energy and
 force split into terms (one per atom pair, or per coordinate), which the
-`geodesic` integrand needs.
+`geodesic` path loss needs.
 
 **`repel` and the paper.** `repel`'s `alpha` and `beta` default to the
 values of Hegazy et al., 2026,

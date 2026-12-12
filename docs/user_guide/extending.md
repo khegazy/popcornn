@@ -1,37 +1,37 @@
 # Extending popcornn
 
-How to add your own integrand, scheduler, integration envelope, potential
+How to add your own loss, scheduler, integration envelope, potential
 or path representation, and select it by name like a built-in one. Read it
 when the built-in choices do not cover what you need, for example a
 restraint on a bond length or a potential popcornn does not wrap.
 
 | To add | Register with | Section |
 | --- | --- | --- |
-| An integrand (a loss term or TS loss) | {func}`~popcornn.tools.register_integrand` | {ref}`custom-integrands` |
+| A path loss (a loss term or TS loss) | {func}`~popcornn.loss.register_loss` (a decorator) | {ref}`custom-losses` |
 | A scheduler | {func}`~popcornn.tools.register_scheduler` | {ref}`custom-schedulers` |
 | An integration envelope | {func}`~popcornn.integrator.envelopes.register_envelope` (a decorator) | {ref}`custom-envelopes` |
 | A potential | {func}`~popcornn.potentials.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
 | A path representation | {func}`~popcornn.paths.register_path` (a decorator) | {ref}`adding-your-own-path-representation` |
 
 Register before {meth}`~popcornn.Popcornn.optimize_path`, in the same
-Python process (or, if you build a {class}`~popcornn.tools.PathIntegrator`
+Python process (or, if you build a {class}`~popcornn.integrator.PathIntegrator`
 or {class}`~popcornn.optimization.PathOptimizer` yourself, before building
 it, since names are looked up then). A built-in name cannot be registered;
 registering one of your own names again (for example by running a
 notebook cell twice) replaces the earlier one and logs a warning.
 
-(custom-integrands)=
-## Custom integrands
+(custom-losses)=
+## Custom losses
 
-An {term}`integrand` is a quantity $\ell\big(x(t)\big)$ evaluated at one
+A {term}`path loss` is a quantity $\ell\big(x(t)\big)$ evaluated at one
 point of the path, for example the energy $E$ or the force magnitude
 $|F|$. Its integral over the {term}`path parameter` $t$ is the loss that
-popcornn minimizes. Popcornn ships the integrands of {ref}`loss-functions`;
+popcornn minimizes. Popcornn ships the path losses of {ref}`loss-functions`;
 this section shows how to write your own, and where you can use it.
 
-### Where an integrand is used
+### Where a path loss is used
 
-The same integrand can be used in three places. Each one is a list of names
+The same path loss can be used in three places. Each one is a list of names
 with weights $w_j$, constant unless {ref}`scheduled <schedulers>`:
 
 | Place | Setting | What it computes |
@@ -44,12 +44,12 @@ Here $t_\text{TS}$ is the path parameter of the transition state (TS) that
 each iteration's TS search finds, and $[t_i, t_f]$ is a window around it.
 The TS loss and the TS region loss are Eqs. B47 and B48 of Hegazy et al.,
 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272), Supplementary
-Note B.5, which write each with a single integrand; see
+Note B.5, which write each with a single path loss; see
 {ref}`transition-state-losses` for their settings.
 
 ### The class you write
 
-An integrand is a subclass of {class}`~popcornn.tools.PathIntegrand` with
+A path loss is a subclass of {class}`~popcornn.loss.PathLoss` with
 two parts:
 
 - `requires`: a tuple of the names of the variables it reads (see
@@ -60,7 +60,7 @@ two parts:
 - `evaluate(self, variables)`: computes the value from `variables`, a dict
   that holds exactly the variables named in `requires`.
 
-Settings of the integrand, such as atom indices or a target value, are
+Settings of the path loss, such as atom indices or a target value, are
 arguments of `__init__`. A complete example, the squared deviation of the
 distance between atoms $i$ and $j$ from a target length $r_0$. Here `i` and
 `j` count from 0 in the order of the atoms in your images (the first atom
@@ -69,10 +69,11 @@ of the `.xyz` file is 0, not 1), `r0` is in Å, and the value is in Å²:
 ```python
 import torch
 
-from popcornn.tools import PathIntegrand, register_integrand
+from popcornn.loss import PathLoss, register_loss
 
 
-class BondLength(PathIntegrand):
+@register_loss("bond_length")
+class BondLength(PathLoss):
     """(|x_i - x_j| - r0)^2 for atoms i and j."""
 
     requires = ("positions",)
@@ -84,9 +85,6 @@ class BondLength(PathIntegrand):
         x = variables["positions"].unflatten(-1, (-1, 3))  # [N, n_atoms, 3]
         r = torch.linalg.norm(x[:, self.i] - x[:, self.j], dim=-1, keepdim=True)
         return (r - self.r0) ** 2  # [N, 1]
-
-
-register_integrand("bond_length", BondLength)
 ```
 
 (the-variables)=
@@ -141,8 +139,8 @@ variables, because each one is already available:
   computation silently remove that part from the gradient, so it no longer
   moves the path. A fully detached output (one with no gradient at all)
   raises a `RuntimeError` ("does not require grad") only when it is the
-  sole integrand of the TS loss, or of an integral with
-  `integrate_gradient: true`. Next to other integrands, or in an integral
+  sole path loss of the TS loss, or of an integral with
+  `integrate_gradient: true`. Next to other path losses, or in an integral
   with `integrate_gradient: false`, it silently adds no gradient.
 - **Use operations that support batched gradients.** With
   `integrate_gradient: true`, the gradients of all rows are computed in one
@@ -184,25 +182,19 @@ optimizer_params:
     kwargs: {bond_length: {i: 0, j: 3, r0: 1.8}}
 ```
 
-`examples/run.py` cannot register anything, so a YAML file that names your
-integrand fails there with `Unknown integrand 'bond_length'`. Use a copy of
-it that registers your class first. With the `BondLength` class saved in
-`my_integrands.py` next to it, this `my_run.py` runs a YAML file as
-`run.py` does (`python my_run.py --config my.yaml`) and writes the path and
-the TS of an atomic system:
+`examples/run.py` imports no file of yours, so a YAML file that names your
+loss fails there with `Unknown loss 'bond_length'`. Use a copy of it that
+imports the file that defines your class first, which registers it. With the
+`BondLength` class saved in `my_losses.py` next to it, this `my_run.py` runs
+a YAML file as `run.py` does (`python my_run.py --config my.yaml`) and writes
+the path and the TS of an atomic system:
 
 ```python
 from ase.io import write
 
-from my_integrands import BondLength
+import my_losses  # noqa: F401  (registers bond_length, before optimize_path)
 from popcornn import Popcornn
-from popcornn.tools import (
-    build_default_arg_parser,
-    import_run_config,
-    register_integrand,
-)
-
-register_integrand("bond_length", BondLength)  # before optimize_path
+from popcornn.tools import build_default_arg_parser, import_run_config
 
 args = build_default_arg_parser().parse_args()
 config = import_run_config(args.config)
@@ -240,16 +232,14 @@ A second example, a TS loss on the forward barrier, which uses a variable
 only the TS loss has:
 
 ```python
-class ForwardBarrier(PathIntegrand):
+@register_loss("forward_barrier")
+class ForwardBarrier(PathLoss):
     """E - E_reactant at the TS."""
 
     requires = ("energies", "reactant_energy")
 
     def evaluate(self, variables):
         return variables["energies"] - variables["reactant_energy"]
-
-
-register_integrand("forward_barrier", ForwardBarrier)
 ```
 
 ```yaml
@@ -261,17 +251,18 @@ optimizer_params:
 
 | Message (start) | Cause | Fix |
 | --- | --- | --- |
-| `register_integrand: 'E' is a built-in integrand's name` | The name is taken by a built-in integrand. | Choose another name. |
-| `register_integrand: integrand_class must be a subclass of PathIntegrand` | An instance, or a class that does not subclass `PathIntegrand`, was passed. | Pass the class itself, `register_integrand("name", MyClass)`. |
-| `Unknown integrand 'name'` | The name was never registered, or was registered after the stage was built. | Call `register_integrand` before `optimize_path`. |
-| `Integrand 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
-| `Integrand 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
+| `register_loss: 'E' is a built-in loss's name` | The name is taken by a built-in loss. | Choose another name. |
+| `register_loss: the decorated class must be a subclass of PathLoss` | An instance, or a class that does not subclass `PathLoss`, was decorated. | Decorate the class itself, `@register_loss("name")`. |
+| `register_loss: give the loss's name, @register_loss('name')` | The decorator was written without the name, as `@register_loss`. | Write `@register_loss("name")`. |
+| `Unknown loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
+| `Loss 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
+| `Loss 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
 | `KeyError: 'x'` inside `evaluate` | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
-| `Integrand 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
+| `Loss 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
 
-### Checking your integrand
+### Checking your loss
 
-1. Evaluate the path at a few points and compare your integrand with the
+1. Evaluate the path at a few points and compare your loss with the
    value computed by hand. The path needs a potential, which
    `optimize_path` normally attaches; before it, attach one yourself with
    {func}`~popcornn.potentials.get_potential`:
@@ -279,7 +270,7 @@ optimizer_params:
    ```python
    import torch
 
-   from my_integrands import BondLength
+   from my_losses import BondLength
    from popcornn import Popcornn
    from popcornn.potentials import get_potential
 
@@ -300,7 +291,7 @@ optimizer_params:
    ```
 
    `out` also holds `energies`, `forces` and, with
-   `return_velocities=True`, `velocities`, for an integrand that reads
+   `return_velocities=True`, `velocities`, for a path loss that reads
    them. This is also how to check a term of the path integral, whose value
    is not logged on its own.
 2. Run a few iterations with {confval}`initialization_params.log_path` set
@@ -468,7 +459,7 @@ forces from it. Two rules keep the loss differentiable:
 
 A potential whose energy is a sum of terms can also return
 `energies_decomposed` (`[N, K]`) and `forces_decomposed` (`[N, K, D]`),
-which the `geodesic` integrand needs;
+which the `geodesic` loss needs;
 `calculate_conservative_forces_decomposed` computes the latter.
 
 The decorator {func}`~popcornn.potentials.register_potential` makes the
@@ -494,10 +485,10 @@ mep.optimize_path(
 
 The keys of `potential_params` other than `name` are passed to the
 constructor, so `height: 2.0` reaches `DoubleWell(height=2.0, ...)`. As for
-the integrands, a YAML file that names your potential fails in
+the losses, a YAML file that names your potential fails in
 `examples/run.py` with `Unknown potential 'double_well'`, because that script
 does not import your file; use a copy of it that does, as in the script of
-{ref}`custom-integrands`. A built-in name (see
+{ref}`custom-losses`. A built-in name (see
 {ref}`built-in-analytic-potentials`) cannot be registered, and a class that
 does not subclass `BasePotential` raises `TypeError`.
 

@@ -1,7 +1,7 @@
 # Integration
 
-{class}`~popcornn.tools.PathIntegrator` computes the gradient of a stage's
-loss, the path integral of the weighted integrands, by adaptive quadrature
+{class}`~popcornn.integrator.PathIntegrator` computes the gradient of a stage's
+loss, the path integral of the weighted path losses, by adaptive quadrature
 from the [padaquad](https://khegazy.github.io/padaquad/) package, and records
 the energies along the path for the TS search. `Popcornn` builds one per
 stage from the stage's `integrator_params`.
@@ -10,8 +10,8 @@ stage from the stage's `integrator_params`.
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.tools.PathIntegrator
-   ~popcornn.tools.SamplesCache
+   ~popcornn.integrator.PathIntegrator
+   ~popcornn.integrator.SamplesCache
 ```
 
 ## Integration envelope

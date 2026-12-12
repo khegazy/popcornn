@@ -3,7 +3,7 @@
 Compares the default tolerances (``method="gk7"``, ``rtol=1.0``, ``atol=0.0``,
 ``max_iter=5``) with a tight reference on the T1x reaction (C3H8O2, 13 atoms;
 the same reaction as ``examples/configs/gg3.xyz``) with the Morse potential and
-the ``pvre`` integrand. Three quantities are compared:
+the ``pvre`` loss. Three quantities are compared:
 
 - the direction of the integrated gradient (cosine with the reference),
 - its size (relative error ``|g - g_ref| / |g_ref|``),
@@ -25,7 +25,7 @@ import pytest
 import torch
 
 from popcornn import Popcornn
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import IMAGES_DIR, TEST_SEED, make_path, starting_mesh
 
 pytestmark = [
@@ -55,7 +55,7 @@ COMMON = {
     "max_batch": 4000,
     "runtime_checks": True,  # tests raise on NaN/Inf (popcornn's default is False)
 }
-# Tight reference. Its integrand has corners (where dE/dt changes sign), so even
+# Tight reference. Its integrated function has corners (where dE/dt changes sign), so even
 # these tolerances leave a relative gradient difference of up to 1.6e-3 between
 # starting meshes 0-5.
 TIGHT = {"method": "gk21", "rtol": 1e-8, "atol": 1e-12, "max_iter": 50}

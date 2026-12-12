@@ -24,9 +24,9 @@ step's TS search finds, set with {confval}`optimizer_params.ts_time_loss` and
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.optimization.ts_losses.TSTimeLoss
-   ~popcornn.optimization.ts_losses.TSRegionLoss
-   ~popcornn.optimization.ts_losses.TSLossResult
+   ~popcornn.loss.TSTimeLoss
+   ~popcornn.loss.TSRegionLoss
+   ~popcornn.loss.TSLossResult
 ```
 
 ## Starting path

@@ -27,7 +27,7 @@ class Schwefel(BasePotential):
     ``name: schwefel`` and takes no arguments besides ``images``, ``device``
     and ``dtype``. Because the energy is a sum of terms, it also returns the
     decomposed energies and forces (``K = D``), so it can be used with
-    integrands that need them. Forces come from autograd, so the positions
+    path losses that need them. Forces come from autograd, so the positions
     passed to ``forward`` must require gradients.
 
     References

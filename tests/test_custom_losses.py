@@ -1,9 +1,9 @@
-"""User-defined integrands.
+"""User-defined path losses.
 
-A user writes a ``PathIntegrand`` subclass and registers it with
-``register_integrand``; its name then works as a path-integral term, a TS-loss
+A user writes a ``PathLoss`` subclass and registers it with
+``register_loss``; its name then works as a path-integral term, a TS-loss
 term and a TS-region-loss term, with constructor arguments from ``kwargs``.
-The TS loss gives its integrands two extra variables, ``reactant_energy`` and
+The TS loss gives its path losses two extra variables, ``reactant_energy`` and
 ``product_energy``. These tests check each piece on Muller-Brown (and the
 docs' ``BondLength`` example on 13 Lennard-Jones atoms), with the TS-loss
 helpers of ``tests/__init__.py`` (pinned ``max_batch``, ``runtime_checks``, a
@@ -15,21 +15,18 @@ potential in batches of different sizes (``REFERENCE_TOL``).
 
 from __future__ import annotations
 
-import logging
-
 import pytest
 import torch
 
-import popcornn.tools as tools
-import popcornn.tools.integrand as integrand_module
-from popcornn.tools import PathIntegrand, register_integrand
-from popcornn.tools.integrand import (
-    INTEGRAND_VARIABLES,
+from popcornn.loss import (
+    LOSS_VARIABLES,
     Energy,
-    _resolve_variables,
-    build_integrand_terms,
-    evaluate_integrand_sum,
+    PathLoss,
+    build_loss_terms,
+    evaluate_loss_sum,
+    register_loss,
 )
+from popcornn.loss.terms import _resolve_variables
 from tests import (
     CHEAP_TOLERANCES,
     CPU,
@@ -44,19 +41,11 @@ from tests import (
     ts_integrator,
 )
 
-
-@pytest.fixture(autouse=True)
-def registry():
-    """Undo every registration of a test, so none outlives it. The dict is
-    restored in place: ``popcornn.tools`` re-exports the same object, so
-    replacing it would leave the two names on different dicts."""
-    saved = dict(integrand_module.PATH_INTEGRANDS)
-    yield
-    integrand_module.PATH_INTEGRANDS.clear()
-    integrand_module.PATH_INTEGRANDS.update(saved)
+# Every test registers losses in the registry: restore it after each.
+pytestmark = pytest.mark.usefixtures("loss_registry")
 
 
-class SquaredPositions(PathIntegrand):
+class SquaredPositions(PathLoss):
     """``‖x‖²``: reads ``positions``."""
 
     requires = ("positions",)
@@ -65,7 +54,7 @@ class SquaredPositions(PathIntegrand):
         return (variables["positions"] ** 2).sum(-1, keepdim=True)
 
 
-class ScaledEnergy(PathIntegrand):
+class ScaledEnergy(PathLoss):
     """``factor * E``: takes a constructor argument."""
 
     requires = ("energies",)
@@ -77,7 +66,7 @@ class ScaledEnergy(PathIntegrand):
         return self.factor * variables["energies"]
 
 
-class Barrier(PathIntegrand):
+class Barrier(PathLoss):
     """``E - E_endpoint``, with ``endpoint`` one of the TS-loss-only variables
     ``reactant_energy`` and ``product_energy``. Its constructor sets
     ``requires``."""
@@ -90,8 +79,8 @@ class Barrier(PathIntegrand):
         return variables["energies"] - variables[self.endpoint]
 
 
-class BondLength(PathIntegrand):
-    """The example of the docs' "Custom integrands" page: the squared
+class BondLength(PathLoss):
+    """The example of the docs' "Custom losses" page: the squared
     deviation of the distance between atoms i and j from r0."""
 
     requires = ("positions",)
@@ -115,11 +104,11 @@ def ts_reference(path, expression):
 
 
 def test_resolve_variables_returns_every_variable(mb_path_cpu):
-    """``INTEGRAND_VARIABLES`` lists exactly the keys ``_resolve_variables``
+    """``LOSS_VARIABLES`` lists exactly the keys ``_resolve_variables``
     returns, so the documented list and the code cannot drift apart."""
     t = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
     variables = _resolve_variables(t, mb_path_cpu, {"energies"})
-    assert set(variables) == set(INTEGRAND_VARIABLES)
+    assert set(variables) == set(LOSS_VARIABLES)
 
 
 def test_resolve_variables_drops_a_cache_at_other_times(mb_path_cpu):
@@ -140,10 +129,10 @@ def test_resolve_variables_drops_a_cache_at_other_times(mb_path_cpu):
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_positions_reach_a_ts_loss(mb_path_cpu, integrate_gradient):
-    """An integrand that reads ``positions`` gets the path's positions. As a
+    """A path loss that reads ``positions`` gets the path's positions. As a
     TS loss with pvre at scale 0, its value and ``param.grad`` are those of
     ``‖x(t_TS)‖²`` taken by hand."""
-    register_integrand("squared_positions", SquaredPositions)
+    register_loss("squared_positions")(SquaredPositions)
     integrator = ts_integrator(CPU, integrate_gradient, pvre_scale=0.0)
     losses, grad = step_without_update(
         mb_path_cpu, integrator, ts_time_loss={"names": ["squared_positions"]}
@@ -155,12 +144,10 @@ def test_positions_reach_a_ts_loss(mb_path_cpu, integrate_gradient):
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
-def test_registered_integrand_works_in_all_three_places(
-    mb_path_cpu, integrate_gradient
-):
+def test_registered_loss_works_in_all_three_places(mb_path_cpu, integrate_gradient):
     """The class of ``E`` registered as ``my_E`` gives exactly the results of
     ``E`` as a path-integral term, a TS-loss term and a TS-region-loss term."""
-    register_integrand("my_E", Energy)
+    register_loss("my_E")(Energy)
     path = mb_path_cpu
 
     def run(name):
@@ -194,10 +181,10 @@ def test_registered_integrand_works_in_all_three_places(
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
-    """``kwargs`` reach the integrand's constructor in both TS losses. The TS
+    """``kwargs`` reach the loss's constructor in both TS losses. The TS
     loss equals ``3 E(t_TS)`` by hand, and the region loss equals the integral
     of a separate integrator with the same settings over the same window."""
-    register_integrand("scaled_E", ScaledEnergy)
+    register_loss("scaled_E")(ScaledEnergy)
     path = mb_path_cpu
 
     def run(factor):
@@ -254,7 +241,7 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, endpoint, index):
     GPU, so the values are compared within ``REFERENCE_TOL`` (measured on
     2026-12-01: exactly 0 in float64 and float32, on the CPU and an A100). The
     two gradients come from the same operations, so they are bit-identical."""
-    register_integrand("barrier", Barrier)
+    register_loss("barrier")(Barrier)
     path = make_path(MB_IMAGES, "muller_brown", device, dtype)
     integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
     losses, grad_barrier = step_without_update(
@@ -277,11 +264,11 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, endpoint, index):
 
 
 def test_ts_loss_variables_only_in_the_ts_loss(mb_path_cpu):
-    """An integrand that needs ``reactant_energy`` is refused, when the
+    """A path loss that needs ``reactant_energy`` is refused, when the
     stage is built, as a path-integral term or a TS-region-loss term. Its
     constructor sets ``requires``, so the check reads the constructed
-    integrand's, not its class's."""
-    register_integrand("barrier", Barrier)
+    loss's, not its class's."""
+    register_loss("barrier")(Barrier)
     kwargs = {"barrier": {"endpoint": "reactant_energy"}}
     match = "requires 'reactant_energy', which is not available here"
     with pytest.raises(ValueError, match=match):
@@ -299,7 +286,7 @@ def test_bond_length_example(integrate_gradient):
     """The docs' ``BondLength`` example, with its constructor arguments, as a
     TS loss and a TS region loss on 13 Lennard-Jones atoms: it runs and adds a
     gradient. Wiring only, so the cheap tolerances."""
-    register_integrand("bond_length", BondLength)
+    register_loss("bond_length")(BondLength)
     path = make_path(str(IMAGES_DIR / "LJ13.xyz"), "lennard_jones", CPU, torch.float64)
     kwargs = {"bond_length": {"i": 0, "j": 3, "r0": 1.8}}
 
@@ -319,31 +306,7 @@ def test_bond_length_example(integrate_gradient):
     assert not torch.equal(grad_on, grad_off)
 
 
-def test_register_integrand_rejects_bad_input():
-    """A built-in name, a name that is not a string, and anything but a
-    ``PathIntegrand`` subclass raise."""
-    with pytest.raises(ValueError, match="built-in"):
-        register_integrand("E", Energy)
-    with pytest.raises(TypeError, match="name must be a str"):
-        register_integrand(3, Energy)
-    for not_a_class in (Energy(), int, "Energy"):
-        with pytest.raises(TypeError, match="subclass of PathIntegrand"):
-            register_integrand("mine", not_a_class)
-
-
-def test_register_integrand_again_replaces_with_a_warning(caplog):
-    """Registering a user name again (a notebook cell run twice) replaces the
-    class and warns. The registry that ``popcornn.tools`` re-exports is the
-    one ``build_integrand_terms`` reads."""
-    tools.register_integrand("mine", Energy)
-    with caplog.at_level(logging.WARNING, logger="popcornn"):
-        register_integrand("mine", ScaledEnergy)
-    assert tools.PATH_INTEGRANDS is integrand_module.PATH_INTEGRANDS
-    assert tools.PATH_INTEGRANDS["mine"] is ScaledEnergy
-    assert any("'mine'" in r.getMessage() for r in caplog.records)
-
-
-class NeedsHessian(PathIntegrand):
+class NeedsHessian(PathLoss):
     """Requires a variable that does not exist."""
 
     requires = ("hessian",)
@@ -352,7 +315,7 @@ class NeedsHessian(PathIntegrand):
         return variables["hessian"]
 
 
-class RequiresAString(PathIntegrand):
+class RequiresAString(PathLoss):
     """``requires = ("positions")`` is the string "positions", not a tuple."""
 
     requires = "positions"
@@ -362,20 +325,20 @@ class RequiresAString(PathIntegrand):
 
 
 @pytest.mark.parametrize(
-    ("integrand_class", "match"),
+    ("loss_class", "match"),
     [
         (NeedsHessian, "requires 'hessian'"),
         (RequiresAString, r"requires must be a tuple .*\('positions',\)"),
     ],
     ids=["unknown_variable", "string"],
 )
-def test_bad_requires_raises_when_terms_are_built(integrand_class, match):
-    """An integrand that requires a variable that does not exist, or whose
-    ``requires`` is a string, is refused by ``build_integrand_terms``, before
+def test_bad_requires_raises_when_terms_are_built(loss_class, match):
+    """A path loss that requires a variable that does not exist, or whose
+    ``requires`` is a string, is refused by ``build_loss_terms``, before
     any evaluation."""
-    register_integrand("bad", integrand_class)
+    register_loss("bad")(loss_class)
     with pytest.raises(ValueError, match=match):
-        build_integrand_terms(["bad"])
+        build_loss_terms(["bad"])
 
 
 @pytest.mark.parametrize(
@@ -387,32 +350,32 @@ def test_bad_requires_raises_when_terms_are_built(integrand_class, match):
     ids=["flat", "two_columns"],
 )
 def test_wrong_output_shape_raises(mb_path_cpu, output, match):
-    """An integrand whose output is not ``[N, 1]`` raises, naming it."""
+    """A path loss whose output is not ``[N, 1]`` raises, naming it."""
 
-    class WrongShape(PathIntegrand):
+    class WrongShape(PathLoss):
         requires = ("energies",)
 
         def evaluate(self, variables):
             return output(variables["energies"])
 
-    register_integrand("wrong_shape", WrongShape)
+    register_loss("wrong_shape")(WrongShape)
     t = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
     with pytest.raises(ValueError, match=match):
-        evaluate_integrand_sum(build_integrand_terms(["wrong_shape"]), t, mb_path_cpu)
+        evaluate_loss_sum(build_loss_terms(["wrong_shape"]), t, mb_path_cpu)
 
 
 def test_undeclared_variable_read_raises(mb_path_cpu):
     """``evaluate`` receives only the variables in ``requires``: reading
     another raises, even when another term resolved it."""
 
-    class ReadsEnergiesUndeclared(PathIntegrand):
+    class ReadsEnergiesUndeclared(PathLoss):
         requires = ("forces",)
 
         def evaluate(self, variables):
             return variables["energies"]
 
-    register_integrand("undeclared", ReadsEnergiesUndeclared)
+    register_loss("undeclared")(ReadsEnergiesUndeclared)
     t = torch.tensor([[0.3], [0.6]], dtype=torch.float64)
-    terms = build_integrand_terms(["E", "undeclared"])
+    terms = build_loss_terms(["E", "undeclared"])
     with pytest.raises(KeyError, match="energies"):
-        evaluate_integrand_sum(terms, t, mb_path_cpu)
+        evaluate_loss_sum(terms, t, mb_path_cpu)

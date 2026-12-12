@@ -26,12 +26,13 @@ from typing import TYPE_CHECKING, Any
 import torch
 from ase import Atoms
 
+from popcornn.integrator import PathIntegrator
 from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.optimization.optimizer import _check_trainable
 from popcornn.paths import get_path
 from popcornn.potentials import get_potential
 from popcornn.potentials.calculator import _native_name
-from popcornn.tools import PathIntegrator, output_to_atoms, process_images
+from popcornn.tools import output_to_atoms, process_images
 
 if TYPE_CHECKING:
     import numpy as np
@@ -89,7 +90,7 @@ class _StageLogger:
         ----------
         stage_idx : int
             Index of the stage within ``optimize_path``, starting from 0.
-        loss_terms : list of IntegrandTerm
+        loss_terms : list of LossTerm
             The path integral's terms, shown as ``name×scale`` in the header.
         lr : float
             The learning rate at the start of the stage.
@@ -264,7 +265,7 @@ class Popcornn:
     1. Build it from the images and a ``path_params`` dict that picks the
        path representation (see :ref:`Paths <paths>`).
     2. Call ``optimize_path`` with one dict per stage. Each stage picks a
-       potential (by name, or your own ASE calculator), the integrands of the loss and the optimizer settings, and
+       potential (by name, or your own ASE calculator), the loss and the optimizer settings, and
        moves the path's parameters to lower the loss (see
        :ref:`Configuration <configuration-reference>`).
     3. Read the result: ``get_discrete_path`` returns configurations along
@@ -403,8 +404,8 @@ class Popcornn:
             value for that stage. The search itself costs one evaluation of
             the path and potential at a few points per iteration. Turning it
             on also makes every integral compute the energies, forces and
-            velocities at all its points, even when the integrands do not
-            need them; for an integrand that reads only energies or
+            velocities at all its points, even when the path losses do not
+            need them; for a path loss that reads only energies or
             positions, this adds a force evaluation at every point.
         num_record_points : int, default 101
             The number of evenly spaced points from ``t = 0`` to ``t = 1``
@@ -595,7 +596,7 @@ class Popcornn:
         stage to the next, while each stage builds its own potential,
         integrator and optimizer, and restarts its schedules. A common
         pattern is a cheap first stage with the ``repel`` potential and the
-        ``geodesic`` integrand, which removes atom clashes, followed by a
+        ``geodesic`` loss, which removes atom clashes, followed by a
         stage on a machine-learned interatomic potential (MLIP) that finds
         the TS (see :ref:`Multi-stage optimization <multi-stage-optimization>`).
         Afterwards, ``get_discrete_path`` and ``get_ts`` return the result.
@@ -809,9 +810,9 @@ class Popcornn:
             keys, passed to :func:`~popcornn.potentials.get_potential`; see
             :ref:`potential_params`. In Python, ``{"calculator": calc}`` takes your own ASE calculator of UMA, MACE or NewtonNet instead of a ``name`` (see :ref:`your-own-ase-calculator`). Leaving it out, or giving both or neither of ``name`` and ``calculator``, raises ``ValueError``; another calculator raises ``TypeError``.
         integrator_params : dict
-            Required in practice. The integrands of the loss and the
+            Required in practice. The loss and the
             numerical integration, passed to
-            :class:`~popcornn.tools.PathIntegrator` together with the
+            :class:`~popcornn.integrator.PathIntegrator` together with the
             constructor's ``track_loss``, device and dtype and the stage's
             ``track_ts``; see :ref:`integrator_params`. Without
             :confval:`integrator_params.loss_names` the stage
@@ -898,7 +899,7 @@ class Popcornn:
 
         # The integrator of the TS search at the end of the stage: the stage's
         # own, or, with ts_search_rtol or ts_search_atol set, a copy with those
-        # tolerances that shares the stage's integrand and envelope objects, so
+        # tolerances that shares the stage's loss and envelope objects, so
         # that their scheduled values at the end of the stage apply. The copy
         # starts from initial_mesh (not from the stage's last mesh) and from the
         # stage integrator's batch size. It is built here so that its settings

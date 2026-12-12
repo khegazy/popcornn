@@ -8,17 +8,17 @@ $$\text{threshold} = 2\,\sigma_{\min}(J) \cdot F_2^{\text{target}}, \qquad
 \tag{1}$$
 
 which {doc}`../user_guide/convergence` explains how to use. Read this page
-when you change the path representation, the integrand, or the quantity
+when you change the path representation, the path loss, or the quantity
 you want to bound, and need to derive the constants again.
 
 It has two parts:
 
-1. {ref}`Part A <derivation-part-a>` follows the derivation for the `pvre` integrand
+1. {ref}`Part A <derivation-part-a>` follows the derivation for the `pvre` path loss
    in Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
    Supplementary Notes B.2 and C. This is the recipe the example
    configurations use.
 2. {ref}`Part B <derivation-part-b>` extends it to the smooth
-   {ref}`pvre_pseudo_huber <pvre-pseudo-huber>` integrand.
+   {ref}`pvre_pseudo_huber <pvre-pseudo-huber>` path loss.
    This extension is popcornn's own; it is not in the paper, it is not
    validated, and it fails at the default $\delta$ in the developers'
    Müller–Brown test, so it is not recommended.

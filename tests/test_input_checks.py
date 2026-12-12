@@ -12,8 +12,9 @@ import pytest
 import torch
 
 from popcornn import Popcornn
+from popcornn.integrator import PathIntegrator
 from popcornn.paths import get_path
-from popcornn.tools import PathIntegrator, process_images
+from popcornn.tools import process_images
 from tests import MB_IMAGES, make_path, ts_integrator, ts_optimizer
 
 # The error for a path without parameters, which names the path, in place of
@@ -36,17 +37,12 @@ def _stage(cheap_integrator_params: dict) -> dict:
 
 @pytest.mark.parametrize(
     "key",
-    [
-        "path_integrand_names",
-        "path_integrand_scales",
-        "path_integrand_kwargs",
-        "path_integrand_schedulers",
-    ],
+    ["path_names", "path_scales", "path_kwargs", "path_schedulers", "names"],
 )
-def test_the_old_loss_keys_are_rejected(key, cheap_integrator_params):
-    """The ``path_integrand_*`` keys of popcornn 0.7.0 raise instead of being
-    ignored: they are now ``loss_names``, ``loss_scales``, ``loss_kwargs`` and
-    ``loss_schedulers``."""
+def test_a_key_that_is_not_a_loss_key_is_rejected(key, cheap_integrator_params):
+    """The loss keys are ``loss_names``, ``loss_scales``, ``loss_kwargs`` and
+    ``loss_schedulers``; a key by another name, such as the ``path_`` forms of
+    popcornn 0.7.0, raises instead of being ignored."""
     with pytest.raises(TypeError, match="unexpected keyword"):
         PathIntegrator(**{**cheap_integrator_params, key: None})
 
@@ -60,7 +56,7 @@ def test_popcornn_without_path_params_raises():
     ("setting", "match"),
     [
         ("potential_params", "Stage 0: potential_params must be a dict"),
-        ("loss_names", "The integrator has no integrands"),
+        ("loss_names", "The integrator has no path losses"),
     ],
 )
 def test_stage_without_a_required_setting_raises(

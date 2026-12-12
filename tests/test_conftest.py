@@ -9,7 +9,7 @@ import torch
 from padaquad import adaptive_quadrature
 
 from popcornn import Popcornn
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import IMAGES_DIR, TEST_SEED, starting_mesh
 
 
@@ -66,7 +66,7 @@ def test_starting_mesh_is_padaquads_mesh_for_the_same_seed(seed):
     nodes."""
 
     def f(t):
-        return torch.sin(3 * t)  # any smooth integrand
+        return torch.sin(3 * t)  # any smooth function
 
     lo = torch.zeros(1, dtype=torch.float64)
     hi = torch.ones(1, dtype=torch.float64)

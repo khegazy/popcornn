@@ -132,13 +132,13 @@ convergence check stops the stage as soon as the path takes that shape.
 
 The **TS loss** is an extra loss evaluated at the path parameter
 $t_\text{TS}$ of the TS that each iteration's TS search finds (Hegazy et
-al., 2026, Supplementary Note B.5, Eq. B47, with one integrand; popcornn
+al., 2026, Supplementary Note B.5, Eq. B47, with one path loss; popcornn
 allows a weighted sum):
 
 $$L_\text{TS} = \sum_j w_j\, \ell_j\big(x(t_\text{TS})\big),$$
 
-where $\ell_j$ are integrands, built-in ({ref}`loss-functions`) or
-{ref}`your own <custom-integrands>`, and $w_j$ their weights (constant
+where $\ell_j$ are path losses, built-in ({ref}`loss-functions`) or
+{ref}`your own <custom-losses>`, and $w_j$ their weights (constant
 unless scheduled). Set them with {confval}`optimizer_params.ts_time_loss`,
 a dict with `names` and, optionally, `scales`, `kwargs` (constructor
 arguments per name) and `schedulers` (a scheduler per name; see
@@ -152,7 +152,7 @@ optimizer_params:
     scales: [1.0]
 ```
 
-The TS loss's integrands can also read `reactant_energy` and
+The TS loss's path losses can also read `reactant_energy` and
 `product_energy`, the energies at $t = 0$ and $t = 1$ from the TS search, so
 a loss on the barrier is possible; see {ref}`the-variables`.
 
@@ -182,15 +182,15 @@ optimization (Supplementary Notes B.5 and D; the `sequentiallr` example in
   not evaluated.
 
 The classes behind the two TS losses are
-{class}`~popcornn.optimization.ts_losses.TSTimeLoss` and
-{class}`~popcornn.optimization.ts_losses.TSRegionLoss`.
+{class}`~popcornn.loss.TSTimeLoss` and
+{class}`~popcornn.loss.TSRegionLoss`.
 
 (ts-region-loss)=
 ### TS region loss
 
-The **TS region loss** integrates the integrands over a window
+The **TS region loss** integrates the path losses over a window
 $[t_i, t_f]$ around $t_\text{TS}$, instead of evaluating them at one point
-(Hegazy et al., 2026, Supplementary Note B.5, Eq. B48, with one integrand):
+(Hegazy et al., 2026, Supplementary Note B.5, Eq. B48, with one path loss):
 
 $$L_\text{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,\mathrm{d}t, \qquad t_i < t_\text{TS} < t_f.$$
 
@@ -210,7 +210,7 @@ optimizer_params:
     window: {name: fixed, half_width: 0.02}
 ```
 
-Its integrands, built-in or {ref}`your own <custom-integrands>`, read the
+Its path losses, built-in or {ref}`your own <custom-losses>`, read the
 same variables as the path integral's.
 
 | `name` | Parameter | Window |
@@ -225,7 +225,7 @@ Details:
 - **The window is held fixed** within an iteration. It comes from that
   iteration's TS search, and no gradient flows through it. A second
   integrator, with the stage's integrator settings but the region's own
-  integrands and tolerances, integrates the gradient over the window and
+  path losses and tolerances, integrates the gradient over the window and
   adds it to the path integral's gradient before the optimizer step. It
   uses the batch size the stage's integrator found (see {ref}`max-batch`),
   and no integration envelope.

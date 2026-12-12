@@ -25,7 +25,7 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import CHEAP_TOLERANCES, NO_TS_IMAGES, NO_TS_MESSAGE, stage_metrics
 
 RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"

@@ -10,9 +10,9 @@ from dataclasses import dataclass
 import torch
 from padaquad import adaptive_quadrature
 
-from popcornn.integrator.envelopes import IntegrationEnvelope
+from popcornn.loss import build_loss_terms, evaluate_loss_sum
 
-from .integrand import build_integrand_terms, evaluate_integrand_sum
+from .envelopes import IntegrationEnvelope
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class PathIntegrator:
     r"""Integrate the loss along the path and write its gradient into the path's parameters.
 
     The loss is the path integral :math:`\int_{t_0}^{t_1} L(t)\,dt` of the
-    weighted sum :math:`L` of the integrands, over the path parameter ``t``
+    weighted sum :math:`L` of the path losses, over the path parameter ``t``
     (usually from 0 to 1). The optimizer needs its gradient with respect to
     the path's parameters :math:`\theta`,
 
@@ -65,14 +65,14 @@ class PathIntegrator:
     (Hegazy et al., 2026, `arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__,
     Sec. 2.1, Eq. 5). ``integrate_path`` computes it with adaptive
     quadrature (numerical integration that places more evaluation points
-    where the integrand changes quickly), from the
+    where the integrated function changes quickly), from the
     `padaquad <https://github.com/khegazy/padaquad>`__ package, and writes it
     into each parameter's ``.grad``, ready for the optimizer's step.
 
     - **Warm start.** Each call starts from the points (the mesh of
       quadrature panels) and the batch size that the previous call ended
-      with, so that little refinement is left to do when the integrand
-      changes only slightly between optimizer steps, and the batch size is
+      with, so that little refinement is left to do when the integrated
+      function changes only slightly between optimizer steps, and the batch size is
       found only once per integrator.
     - **Optional extras.** With ``track_loss`` it also integrates the loss
       itself, for monitoring. With ``track_ts`` it records the energy and
@@ -112,7 +112,7 @@ class PathIntegrator:
         loss_schedulers=None,
         integration_envelope=None,
     ):
-        r"""Build the quadrature solvers and the weighted integrands.
+        r"""Build the quadrature solvers and the weighted path losses.
 
         Parameters
         ----------
@@ -131,8 +131,8 @@ class PathIntegrator:
             :math:`\int \partial L/\partial\theta\,dt`, up to the integration
             error.
 
-            - True: integrate the gradient. At each point the integrand is
-              the gradient :math:`\partial L/\partial\theta` itself, computed with
+            - True: integrate the gradient. At each point the integrated function
+              is the gradient :math:`\partial L/\partial\theta` itself, computed with
               autograd (PyTorch's automatic differentiation) for a batch of
               points at once, and padaquad integrates that vector. The
               points are then placed where the gradient changes quickly.
@@ -146,25 +146,25 @@ class PathIntegrator:
               the loss, not of the gradient; see
               :ref:`What one call costs <what-one-call-costs>`.
         loss_names : str or list of str, optional
-            The integrand of the loss, or a list of integrands whose weighted
+            The path loss, or a list of path losses whose weighted
             sum is integrated, by their names in
-            :data:`~popcornn.tools.integrand.PATH_INTEGRANDS`: the built-in
+            :data:`~popcornn.loss.base_loss.LOSSES`: the built-in
             ``"pvre"``, ``"pvre_pseudo_huber"``, ``"pvre_huber"``,
             ``"pvre_squared"``, ``"pvre_mag"``, ``"vre"``, ``"vre_error"``,
             ``"geodesic"``, ``"E"`` and ``"F_mag"`` (see
             :ref:`Loss functions <loss-functions>`), or names added with
-            :func:`~popcornn.tools.register_integrand` (see
-            :ref:`Custom integrands <custom-integrands>`). Each name may
+            :func:`~popcornn.loss.register_loss` (see
+            :ref:`Custom losses <custom-losses>`). Each name may
             appear once. Required in practice: an integrator built without
             them is accepted, but its ``integrate_path`` raises
             ``ValueError``, so a stage without them fails at its first
             iteration.
         loss_scales : float or list of float, optional
-            The starting weight of each integrand, one per name; None gives
+            The starting weight of each path loss, one per name; None gives
             all 1.
         loss_kwargs : dict, optional
-            Constructor arguments per integrand name, for example
-            ``{"pvre_pseudo_huber": {"delta": 0.05}}``. Only integrands that
+            Constructor arguments per loss name, for example
+            ``{"pvre_pseudo_huber": {"delta": 0.05}}``. Only path losses that
             take arguments need an entry. A key that is not in
             ``loss_names`` raises ``ValueError``.
         rtol : float, default 1.0
@@ -216,7 +216,7 @@ class PathIntegrator:
             instead of raising an error. See :ref:`Memory options <memory-options>`.
         trade_speed_for_memory : bool, default True
             Compute the quadrature once ``evaluation_buffer`` bytes of
-            integrand values are waiting, and move those values to
+            values of the integrated function are waiting, and move those values to
             ``result_device``, so that the device holds at most the buffer
             plus one call's values instead of a whole refinement pass's
             (padaquad's default is False). It never changes the points, the
@@ -230,7 +230,7 @@ class PathIntegrator:
             so at the first integral of each solver; set it to False there.
             See :ref:`Memory options <memory-options>`.
         evaluation_buffer : int or None, default 5368709120
-            The bytes of integrand values (5 GiB by default) that may wait
+            The bytes of values of the integrated function (5 GiB by default) that may wait
             on the device before their quadrature is computed; None computes
             it after every call (padaquad's default). A pass whose values
             fit in the buffer is integrated at once, so the buffer costs time
@@ -241,7 +241,7 @@ class PathIntegrator:
             are kept; None keeps them on the integration device, where
             ``trade_speed_for_memory`` then saves little memory.
         record_evaluations : bool, default True
-            Keep the integrand values of accepted panels. popcornn does not
+            Keep the values of the integrated function at accepted panels. popcornn does not
             read them, so False saves their memory, but padaquad then builds
             the next call's mesh with its ``"power_law"`` merge rule and
             warns. They are always kept while ``track_ts`` is on, because
@@ -249,7 +249,7 @@ class PathIntegrator:
         runtime_checks : bool, default False
             padaquad's checks while integrating (padaquad's default is
             True): raise ``ValueError`` naming the points where the
-            integrand is NaN or infinite, and check padaquad's own
+            integrated function is NaN or infinite, and check padaquad's own
             bookkeeping once per call. False skips them, which saves time
             and temporary memory as large as a call's output; a NaN or
             infinite value then reaches the gradient. Turn it on to locate
@@ -257,7 +257,7 @@ class PathIntegrator:
         max_iter : int, default 5
             The most times any one panel may be split (padaquad's
             ``max_adaptive_splits``), after which it is accepted even if it
-            fails the tolerance. This bounds the refinement of an integrand
+            fails the tolerance. This bounds the refinement of an integrated function
             whose error never falls below the tolerance, for example an
             integral near zero with ``atol=0``, or the corners of ``pvre``
             (where :math:`\mathbf{v} \cdot \mathbf{F}` changes sign).
@@ -286,7 +286,7 @@ class PathIntegrator:
             Record the energy and ``dE/dt`` at the points of the integral
             for the TS search; ``integrate_path`` then returns them as
             ``samples``. This makes every call compute the energies, forces
-            and velocities even if the integrands do not need them.
+            and velocities even if the path losses do not need them.
         device : torch.device or str, optional
             The device of the integration and its results. It must be the
             path's device (for example ``mep.device`` for a ``Popcornn``
@@ -312,10 +312,10 @@ class PathIntegrator:
             padaquad raises ``ValueError`` for a malformed mesh. It is
             copied, in ``dtype``.
         loss_schedulers : dict, optional
-            A scheduler of the weight per integrand name, for example
+            A scheduler of the weight per loss name, for example
             ``{"vre": {"name": "anneal", "end_value": 1.0, "total_iters":
             100}}``, each a :ref:`scheduler dict <scheduler-dict>`; each
-            starts from the integrand's scale. A key that is not in
+            starts from the loss's scale. A key that is not in
             ``loss_names`` raises ``ValueError``. See
             :ref:`Schedulers <schedulers>`.
         integration_envelope : dict, optional
@@ -334,14 +334,14 @@ class PathIntegrator:
         Raises
         ------
         ValueError
-            If the integrand names, scales, kwargs or schedulers, or the
+            If the loss names, scales, kwargs or schedulers, or the
             integration envelope, are rejected (see
-            :func:`~popcornn.tools.build_integrand_terms`),
+            :func:`~popcornn.loss.build_loss_terms`),
             if ``norm`` is not the string ``"2"`` or ``"max"``, if
             ``rtol``, ``atol``, ``loss_rtol`` or ``loss_atol`` is not a
             finite number >= 0, or if padaquad rejects a setting.
         TypeError
-            If an integrand does not take an argument given for it in
+            If a path loss does not take an argument given for it in
             ``loss_kwargs`` (for example ``{"pvre": {"delta":
             1.0}}``), or ``integration_envelope`` lacks ``name`` or
             ``strength``.
@@ -403,12 +403,12 @@ class PathIntegrator:
         self._state = None
         self._loss_state = None
 
-        # The weighted integrand terms. Public, because the TS region loss sets
+        # The weighted loss terms. Public, because the TS region loss sets
         # its integrator's terms to its own (see TSRegionLoss.__init__).
         if loss_names is None:
             self.terms = []
         else:
-            self.terms = build_integrand_terms(
+            self.terms = build_loss_terms(
                 loss_names,
                 loss_scales,
                 loss_kwargs,
@@ -526,16 +526,16 @@ class PathIntegrator:
         Raises
         ------
         ValueError
-            If the integrator has no integrands (it was built without
+            If the integrator has no path losses (it was built without
             ``loss_names``), if the path is not on this
             integrator's ``device`` or not in its ``dtype``, if the bounds do
-            not satisfy ``0 <= t_init < t_final <= 1``, if an integrand
+            not satisfy ``0 <= t_init < t_final <= 1``, if a path loss
             returns the wrong shape, or if padaquad rejects the integral (for
-            example a NaN or infinite integrand with ``runtime_checks`` on).
+            example a NaN or infinite path loss with ``runtime_checks`` on).
         """
         if not self.terms:
             raise ValueError(
-                "The integrator has no integrands: set loss_names, "
+                "The integrator has no path losses: set loss_names, "
                 "for example to 'pvre', in integrator_params."
             )
         # padaquad resolves device=None to a device with an index (cuda:0), as
@@ -584,16 +584,16 @@ class PathIntegrator:
         )
 
         def _loss_and_tracked(t):
-            """Return the weighted integrand sum at ``t`` and the tracked TS samples.
+            """Return the weighted loss sum at ``t`` and the tracked TS samples.
 
             ``t`` is padaquad's batch of points, shape ``[N, 1]``. The sum,
             shape ``[N, 1]``, keeps its autograd graph. With ``track_ts`` on,
             the second value is the tuple ``(energies, dE/dt)``, of shapes
             ``[N, 1]`` and ``[N]``, which padaquad returns at the accepted
             points; ``dE/dt = -(F · v)`` reuses the forces and velocities
-            already computed for the integrands. Otherwise it is None.
+            already computed for the path losses. Otherwise it is None.
             """
-            loss, variables = evaluate_integrand_sum(
+            loss, variables = evaluate_loss_sum(
                 self.terms,
                 t,
                 path,
@@ -607,7 +607,7 @@ class PathIntegrator:
             return loss, tracked
 
         if self.integrate_gradient:
-            # Integrate the gradient: the integrand returns the gradient dL/dθ
+            # Integrate the gradient: the integrated function returns the gradient dL/dθ
             # at each point, shape [N, n_params], and padaquad integrates it
             # with take_gradient=False (no autograd through the quadrature), so
             # result.integral is the flat gradient, written into .grad below.
@@ -621,7 +621,7 @@ class PathIntegrator:
                 # backward pass per row of grad_outputs, and row i of the
                 # identity selects point i alone, so row i of the result is
                 # dL(t_i)/dθ. A grad_outputs row covering several points would
-                # give the sum of their gradients instead, and an integrand
+                # give the sum of their gradients instead, and a path loss
                 # whose row i reads other points (the rule "each row depends
                 # only on its own point" of docs/user_guide/extending.md) would
                 # put their dependence into row i. Every one of the n
@@ -641,7 +641,7 @@ class PathIntegrator:
 
             take_gradient = False
         else:
-            # Differentiate the integral: the integrand returns the loss, shape
+            # Differentiate the integral: the integrated function returns the loss, shape
             # [N, 1], with its graph; padaquad integrates it with
             # take_gradient=True and calls .backward() on the loss integral of
             # each batch, which adds the gradient into .grad through autograd.
@@ -771,13 +771,13 @@ class PathIntegrator:
             # separate detached loss integral on the loss solver, at its own
             # tolerances.
             def fval(t):
-                loss, _ = evaluate_integrand_sum(self.terms, t, path, weight=weight)
+                loss, _ = evaluate_loss_sum(self.terms, t, path, weight=weight)
                 # Shape [N, 1], with no tracked values.
                 return loss.reshape(t.shape[0], -1).detach()
 
             # Warm start from this solver's own state. Its first call finds its
             # own batch size rather than reusing the gradient solver's: the
-            # gradient integrand (a batched Jacobian) needs far more memory per
+            # gradient function (a batched Jacobian) needs far more memory per
             # point, and a size that ran out of memory never grows again.
             loss_result, self._loss_state = self._loss_solver.integrate(
                 fval,
@@ -828,7 +828,7 @@ class PathIntegrator:
 
         ``result.nodes`` (shape ``[N, 1]``) gives the ``t`` of each point,
         and ``result.tracked_variables`` the ``(energies, dE/dt)`` that the
-        integrand returned there, detached and in the same order. padaquad
+        function returned there, detached and in the same order. padaquad
         returns these for all accepted panels together, with a point shared
         by two panels once (the Gauss–Kronrod methods evaluate no panel
         boundary at all), and only for accepted panels: the evaluations of

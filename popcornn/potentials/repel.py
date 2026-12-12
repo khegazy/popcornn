@@ -36,7 +36,7 @@ class Repel(BasePotential):
     Their sum, returned as the energy, is unitless.
 
     The potential is meant for a first optimization stage with the
-    ``geodesic`` integrand, which measures the path's length in these
+    ``geodesic`` loss, which measures the path's length in these
     coordinates through the per-pair forces. Shortening that length moves
     atoms apart where they would clash, so the path no longer passes through
     geometries an MLIP cannot handle; the MLIP stage then starts from this

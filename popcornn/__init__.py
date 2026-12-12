@@ -9,6 +9,6 @@ the TS with that calculator attached, running the stages of
 
 from __future__ import annotations
 
-from . import optimization, paths, potentials, tools
+from . import integrator, loss, optimization, paths, potentials, tools
 from .popcornn import Popcornn
 from .recipe import default_stages, find_ts

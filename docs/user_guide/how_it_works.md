@@ -68,7 +68,7 @@ Once the path is a differentiable function $x(t; \theta)$ of
    $\mathbf{v} = \mathrm{d}x/\mathrm{d}t$ is computed by {term}`autograd`,
    not by finite differences between neighboring images.
 3. **A loss can be an integral over $t$** of a quantity evaluated at each
-   point, the {term}`integrand`, for example a measure of how much the
+   point, the {term}`path loss`, for example a measure of how much the
    energy climbs and falls.
 4. **The gradient of that loss** with respect to $\theta$ is computed
    exactly by autograd, through the path and the potential, in one pass,
@@ -76,12 +76,12 @@ Once the path is a differentiable function $x(t; \theta)$ of
 
 Repeating steps 3 and 4 is the whole optimization. The integral is
 computed by {term}`adaptive quadrature` (numerical integration that places
-more evaluation points where the integrand changes quickly), from the
+more evaluation points where the integrated function changes quickly), from the
 [padaquad](https://khegazy.github.io/padaquad/) package, so the potential
 is evaluated densely near the barrier and sparsely elsewhere. See
 {ref}`paths` for the network itself.
 
-**The cost: second derivatives.** When the integrand contains the forces,
+**The cost: second derivatives.** When the path loss contains the forces,
 as `pvre` does, the gradient differentiates the forces, that is, it uses
 second derivatives of the energy at every evaluation point of every
 iteration (Hegazy et al., 2026, Sec. 2.1, the paragraph after Eq. 5). NEB
@@ -91,7 +91,7 @@ points (see {ref}`what-one-call-costs`). This is why popcornn takes as your own 
 
 ## Which loss
 
-The integrand decides what kind of path the optimization prefers. The two
+The path loss decides what kind of path the optimization prefers. The two
 used most are:
 
 - **Geodesic** (`geodesic`): with the soft-repulsive `repel` potential,
@@ -111,14 +111,14 @@ used most are:
   only near the TS, and the converged path is **not an MEP**. The paper
   describes pVRE as "insensitive to structures along the rest of the path"
   (Sec. 2.1). To get the MEP, run an IRC from the refined TS (see
-  {ref}`refine-the-ts`); the `vre` integrand targets the MEP instead. pVRE
+  {ref}`refine-the-ts`); the `vre` path loss targets the MEP instead. pVRE
   is due to Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
   [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764); popcornn uses
   it as the loss of a neural-network path, in the form of Hegazy et al.,
-  2026, Sec. 2.1, Eq. 4. It is the integrand of the example configurations
+  2026, Sec. 2.1, Eq. 4. It is the path loss of the example configurations
   and of the recipe in {ref}`convergence`.
 
-{ref}`loss-functions` lists every built-in integrand.
+{ref}`loss-functions` lists every built-in path loss.
 
 ## What popcornn returns
 

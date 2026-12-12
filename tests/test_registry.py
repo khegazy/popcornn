@@ -27,6 +27,7 @@ from popcornn.integrator.envelopes import (
     register_envelope,
     sine_envelope,
 )
+from popcornn.loss import BUILTIN_LOSSES, LOSSES, PathLoss, pVREMag, register_loss
 from popcornn.paths import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
 from popcornn.paths.base_path import BasePath
 from popcornn.potentials import (
@@ -140,6 +141,33 @@ KINDS = [
         foreign=("mlp", Linear),
         reload_module="popcornn.paths.linear",
         lookup=_lookup_path,
+    ),
+    Kind(
+        name="loss",
+        register=register_loss,
+        registry=LOSSES,
+        builtins=BUILTIN_LOSSES,
+        expected_builtins=frozenset(
+            {
+                "E",
+                "F_mag",
+                "geodesic",
+                "pvre",
+                "pvre_huber",
+                "pvre_mag",
+                "pvre_pseudo_huber",
+                "pvre_squared",
+                "vre",
+                "vre_error",
+            }
+        ),
+        folds_case=False,
+        expected="subclass of PathLoss",
+        make_value=_subclass(PathLoss),
+        other_case="PVRE",
+        foreign=("vre", pVREMag),
+        reload_module="popcornn.loss.vre",
+        lookup=None,
     ),
     Kind(
         name="envelope",

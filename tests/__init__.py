@@ -13,11 +13,12 @@ from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
 
 from popcornn import Popcornn
+from popcornn.integrator import PathIntegrator
 from popcornn.optimization.optimizer import PathOptimizer
 from popcornn.paths import get_path
 from popcornn.potentials import get_potential
 from popcornn.potentials.lennard_jones import LennardJones
-from popcornn.tools import Images, PathIntegrator, process_images
+from popcornn.tools import Images, process_images
 
 if TYPE_CHECKING:
     from popcornn.optimization.optimizer import StepLosses
@@ -40,7 +41,7 @@ TEST_SEED = 0
 # test_integrator_gradient.py (the sphere's exact pvre loss and gradient) and
 # test_ts_time_loss.py (the TS loss's gradient against autograd by hand; measured
 # worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30)
-# and test_custom_integrands.py (a barrier TS loss against the TS search's barrier;
+# and test_custom_losses.py (a barrier TS loss against the TS search's barrier;
 # measured 0 in float64 and float32, CPU and A100, 2026-12-01).
 # Measured worst for the pair potentials, CPU and A100 (2026-11-14): float64
 # 1.7e-15, float32 1.4e-6. The float32 value assumes coordinates within a few
@@ -123,7 +124,7 @@ def starting_mesh(seed: int) -> torch.Tensor:
     segments, each with 4 sorted random points; the first segment is shifted
     to start at 0 and the last to end at 1, giving 12 points (11 subintervals).
     Irregular on purpose: an evenly spaced mesh can put a corner of the
-    integrand (for example t = 0.5 on the sphere path) on a panel boundary and
+    integrated function (for example t = 0.5 on the sphere path) on a panel boundary and
     integrate it exactly, which hides quadrature errors.
 
     Parameters
@@ -200,7 +201,7 @@ def stage_metrics(log_path: Path, stage_idx: int) -> list[dict]:
 
 # ---------------------------------------------------------------------------
 # Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py,
-# test_custom_integrands.py)
+# test_custom_losses.py)
 # ---------------------------------------------------------------------------
 
 CPU = torch.device("cpu")
@@ -308,7 +309,7 @@ def step_without_update(
     return losses, flat_grad(path)
 
 
-def integrand_reference(
+def loss_reference(
     path: BasePath,
     names: list[str],
     scales: list[float],
@@ -317,19 +318,19 @@ def integrand_reference(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """``sum_k weights_k sum_j scales_j l_j(x(times_k))`` and its flat gradient, by hand.
 
-    Independent of the integrand classes, ``evaluate_integrand_sum``, the
+    Independent of the path loss classes, ``evaluate_loss_sum``, the
     integrators and the optimizer: ``E`` is the energy and ``F_mag`` the norm
     of the force, both read from one ``path`` call, and the gradient comes
     from ``torch.autograd.grad``. Without ``times`` it is the TS loss: the
     sum at ``path.ts_time`` with weight 1. With quadrature nodes and weights
-    it is a quadrature of the integral of the weighted integrands.
+    it is a quadrature of the integral of the weighted path losses.
 
     Parameters
     ----------
     path : BasePath
         The path; its TS fields are read when ``times`` is None.
     names, scales : list
-        Integrand names (``E`` or ``F_mag``) and their weights.
+        Loss names (``E`` or ``F_mag``) and their weights.
     times : torch.Tensor, optional
         Times, shape ``[K, 1]``; default ``path.ts_time``.
     weights : torch.Tensor, optional
@@ -366,7 +367,7 @@ def gauss_legendre(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Gauss-Legendre nodes and weights, ``GL_NODES`` on each interval between
     consecutive ``edges``, in the path's dtype and device: the ``times``
-    (``[K, 1]``) and ``weights`` (``[K]``) of ``integrand_reference``."""
+    (``[K, 1]``) and ``weights`` (``[K]``) of ``loss_reference``."""
     x, w = np.polynomial.legendre.leggauss(GL_NODES)
     times, weights = [], []
     for lo, hi in itertools.pairwise(edges):
@@ -383,7 +384,7 @@ def mb_stage(
     integrator_params: dict, n_iter: int = 1, potential: str = "muller_brown", **keys
 ) -> dict:
     """A stage dict on ``potential`` (Muller-Brown by default), as a YAML
-    config would give it; pvre unless ``integrator_params`` names integrands.
+    config would give it; pvre unless ``integrator_params`` names losses.
 
     ``keys`` are extra stage keys (``track_ts``) or, under ``optimizer``,
     extra ``optimizer_params`` (the TS-loss keys).

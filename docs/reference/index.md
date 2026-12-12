@@ -5,7 +5,7 @@ from the docstrings. Most runs need only {class}`~popcornn.Popcornn` and a
 configuration: the meaning and default of every configuration key is on the
 {doc}`/configuration` page. The pages below are for looking up a class's own
 settings (for example the keys of one potential), for writing your own
-integrands, schedulers or potentials, and for using popcornn's parts outside
+path losses, schedulers or potentials, and for using popcornn's parts outside
 a `Popcornn` run.
 
 ```{toctree}
@@ -40,8 +40,8 @@ io
   (for example `width` of the neural-network path), and for the base class
   and the TS search.
 
-{doc}`Losses and integrands <losses>`
-: The integrands, the quantities along the path whose integral is the loss,
+{doc}`Losses <losses>`
+: The path losses, the quantities along the path whose integral is the loss,
   with their names in `loss_names`, and how to register your own.
 
 {doc}`Optimization and TS losses <optimization>`
@@ -51,7 +51,7 @@ io
 {doc}`Integration <integration>`
 : The path integrator, which computes the loss's gradient by adaptive
   quadrature (numerical integration that places more evaluation points where
-  the integrand changes quickly), and the integration envelope, a weight on
+  the integrated function changes quickly), and the integration envelope, a weight on
   the integral that depends on the path parameter `t`.
 
 {doc}`Schedulers <schedulers>`

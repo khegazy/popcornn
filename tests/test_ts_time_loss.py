@@ -1,6 +1,6 @@
 """The transition-state (TS) loss and the per-stage ``track_ts`` flag.
 
-The TS loss is a weighted sum of integrands evaluated at the TS time found by
+The TS loss is a weighted sum of path losses evaluated at the TS time found by
 each step's ``ts_search`` (Hegazy et al., arXiv:2611.22272 (2026),
 Supplementary Note B.5, Eq. B47). Adam steps on its gradient plus the path
 integral's, but only the path integral's gradient norm decides convergence.
@@ -25,8 +25,8 @@ import torch
 import yaml
 
 import popcornn.popcornn
+from popcornn.loss import TSLossResult
 from popcornn.optimization.optimizer import StepLosses
-from popcornn.optimization.ts_losses import TSLossResult
 from popcornn.paths.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
@@ -36,7 +36,7 @@ from tests import (
     REFERENCE_TOL,
     TS_LOSS_SKIP_WARNING,
     flat_grad,
-    integrand_reference,
+    loss_reference,
     make_path,
     mb_popcornn,
     mb_stage,
@@ -93,7 +93,7 @@ def test_ts_gradient_matches_autograd_reference(
         ts_time_loss={"names": names, "scales": scales},
     )
     assert mb_path.ts_time is not None, "the test needs a path with a TS"
-    value, reference = integrand_reference(mb_path, names, scales)
+    value, reference = loss_reference(mb_path, names, scales)
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
     tol = REFERENCE_TOL[dtype]
@@ -116,7 +116,7 @@ def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
     losses_on, grad_on = step_without_update(
         mb_path_cpu, integrator_on, ts_time_loss={"names": ["F_mag"]}
     )
-    _, reference = integrand_reference(mb_path_cpu, ["F_mag"], [1.0])
+    _, reference = loss_reference(mb_path_cpu, ["F_mag"], [1.0])
 
     grad_integral_on = integrator_on.integral_output.grad_integral
     assert torch.equal(grad_integral_on, integrator_off.integral_output.grad_integral)
@@ -185,8 +185,8 @@ def test_convergence_reads_only_the_path_norm(mb_path_cpu, integrate_gradient):
 
     # The path gradient alone, and the TS gradients of F_mag and E at weight 1.
     _, grad_path = step_without_update(path, ts_integrator(device, integrate_gradient))
-    _, grad_f = integrand_reference(path, ["F_mag"], [1.0])
-    _, grad_e = integrand_reference(path, ["E"], [1.0])
+    _, grad_f = loss_reference(path, ["F_mag"], [1.0])
+    _, grad_e = loss_reference(path, ["E"], [1.0])
     # Total above, path below: F_mag at a weight whose gradient is 10 times
     # the path gradient's norm, so the total norm is at least 9 times larger.
     # Total below, path above: E at the weight w* that cancels the part of the
@@ -241,7 +241,7 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
     ("kwargs", "error", "match"),
     [
         ({"scales": [1.0]}, TypeError, "missing 1 required positional argument"),
-        ({"names": ["nope"]}, ValueError, "Unknown integrand"),
+        ({"names": ["nope"]}, ValueError, "Unknown loss"),
         ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
         ({"names": ["F_mag"], "scheduler": {}}, TypeError, "unexpected keyword"),
         (

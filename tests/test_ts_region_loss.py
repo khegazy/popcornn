@@ -1,6 +1,6 @@
 """The transition-state (TS) region loss.
 
-The TS region loss is the integral of weighted integrands over a window
+The TS region loss is the integral of weighted path losses over a window
 ``[t_i, t_f]`` around the TS time found by each step's ``ts_search`` (Hegazy et
 al., arXiv:2611.22272 (2026), Supplementary Note B.5, Eq. B48). A second
 ``PathIntegrator``, owned by the ``TSRegionLoss`` that ``PathOptimizer`` builds
@@ -29,10 +29,9 @@ from typing import TYPE_CHECKING
 import pytest
 import torch
 
-from popcornn.optimization.ts_losses import TSRegionLoss
+from popcornn.integrator import PathIntegrator, SamplesCache
+from popcornn.loss import TSRegionLoss
 from popcornn.paths.base_path import BasePath
-from popcornn.tools import PathIntegrator
-from popcornn.tools.integrator import SamplesCache
 from tests import (
     ADDITION_ROUNDING_LIMIT,
     CHEAP_TOLERANCES,
@@ -46,7 +45,7 @@ from tests import (
     WINDOWS,
     flat_grad,
     gauss_legendre,
-    integrand_reference,
+    loss_reference,
     make_path,
     mb_popcornn,
     mb_stage,
@@ -109,7 +108,7 @@ def region_reference(
     """
     t_i, t_f = (t.item() for t in losses.ts_region_loss.bounds)
     times, weights = gauss_legendre([t_i, path.ts_time.item(), t_f], path)
-    return integrand_reference(path, names, scales, times, weights)
+    return loss_reference(path, names, scales, times, weights)
 
 
 def region_step(
@@ -228,7 +227,7 @@ def test_terms_add_and_path_entry_is_unchanged(
     losses_on, grad_on, g_region = region_step(
         path, integrator_on, **ts_loss, **region_loss("fixed")
     )
-    _, g_ts = integrand_reference(path, ["F_mag"], [1.0 if with_ts_loss else 0.0])
+    _, g_ts = loss_reference(path, ["F_mag"], [1.0 if with_ts_loss else 0.0])
 
     assert torch.equal(
         integrator_on.integral_output.grad_integral,
@@ -642,7 +641,7 @@ def test_integrator_keeps_the_earlier_gradient_when_padaquad_raises(
     mb_path_cpu, monkeypatch, integrate_gradient
 ):
     """Test 7. When padaquad raises partway through a call of
-    ``integrate_path`` (here the integrand, on its second call), ``param.grad``
+    ``integrate_path`` (here the path loss, on its second call), ``param.grad``
     is left holding the earlier gradient G: not lost, and without the call's
     partial gradient. With ``integrate_gradient=False`` the first call's
     backward pass has already added to ``param.grad`` when the second call
@@ -673,7 +672,7 @@ def test_integrator_keeps_the_earlier_gradient_when_padaquad_raises(
                 partial_gradient.append(
                     any(p.grad is not g for p, g in zip(params, earlier, strict=True))
                 )
-                raise ValueError("the integrand failed")
+                raise ValueError("the path loss failed")
             return f(t)
 
         return integrate(failing_f, **kwargs)
@@ -683,7 +682,7 @@ def test_integrator_keeps_the_earlier_gradient_when_padaquad_raises(
     earlier = [torch.randn(p.shape, generator=generator, dtype=p.dtype) for p in params]
     for p, g in zip(params, earlier, strict=True):
         p.grad = g
-    with pytest.raises(ValueError, match="the integrand failed"):
+    with pytest.raises(ValueError, match="the path loss failed"):
         integrator.integrate_path(path)
 
     assert partial_gradient == [not integrate_gradient]
@@ -721,7 +720,7 @@ _FORMS = r"ts_region_loss\.window must be one of"
 @pytest.mark.parametrize(
     ("keys", "error", "match"),
     [
-        ({"names": ["nope"]}, ValueError, "Unknown integrand"),
+        ({"names": ["nope"]}, ValueError, "Unknown loss"),
         ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
         ({"window": {"name": "nope"}}, ValueError, _FORMS),
         ({"window": {"name": ["fixed"]}}, ValueError, _FORMS),
@@ -814,7 +813,7 @@ def test_region_loss_refuses_a_stale_ts(mb_path_cpu):
 @pytest.mark.parametrize("integrate_gradient", [True, False])
 def test_region_integrator_settings(mb_path_cpu, integrate_gradient):
     """The region integrator is built with the optimizer, before any step. It
-    has the region's integrands and tolerances, ``track_ts`` off, and every
+    has the region's path losses and tolerances, ``track_ts`` off, and every
     other setting from the main integrator. Each copied setting differs from
     ``PathIntegrator``'s default here, so leaving one out fails. Its terms are
     the loss's own term objects, not a second set built from the same

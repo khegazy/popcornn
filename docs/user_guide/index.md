@@ -18,7 +18,7 @@ the {ref}`configuration-reference`, which holds its meaning and default.
   their pitfalls.
 - {doc}`paths`: the path representations and the calibration of the
   default network.
-- {doc}`losses`: the integrands and which one to pick.
+- {doc}`losses`: the path losses and which one to pick.
 
 **Controlling a run**
 
@@ -35,7 +35,7 @@ the {ref}`configuration-reference`, which holds its meaning and default.
 - {doc}`output`: the progress table, the metrics file, and the structures
   a run returns.
 - {doc}`troubleshooting`: symptoms and where their explanation lives.
-- {doc}`extending`: your own integrands, schedulers, envelopes, potentials
+- {doc}`extending`: your own path losses, schedulers, envelopes, potentials
   and paths.
 
 ```{toctree}

@@ -170,7 +170,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `ValueError` about `pbc` "some True and some False" | UMA with slab `pbc` such as `[True, True, False]` on fairchem-core older than 2.21.0. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
-| `ValueError: Unknown integrand '<name>'; choose from [...]` | A misspelled integrand name, or a custom integrand registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-integrands` |
+| `ValueError: Unknown loss '<name>'; choose from [...]` | A misspelled loss name, or a custom loss registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-losses` |
 | `ValueError: Unknown potential '<name>'` | A misspelled potential name, one popcornn does not provide, or your own potential that was not registered before the run was built. The message lists the available names. | {doc}`../user_guide/potentials`, {ref}`adding-your-own-potential` |
 
 Warnings that do not mean failure: {ref}`normal-run-warnings`. All
@@ -191,6 +191,6 @@ symptoms: {doc}`../user_guide/troubleshooting`.
 | Refine the TS and run an IRC | {ref}`refine-the-ts` |
 | Plot the energy along the path | {ref}`output-structures` |
 | Fix out-of-memory errors | {doc}`../user_guide/memory` |
-| Add a restraint or custom loss | {ref}`custom-integrands` |
+| Add a restraint or custom loss | {ref}`custom-losses` |
 | Wrap a new potential | {ref}`adding-your-own-potential` |
 | Look up any key | {ref}`configuration-reference` |

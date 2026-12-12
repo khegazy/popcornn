@@ -50,9 +50,9 @@ def default_stages(
     replaced by ``potential_params``:
 
     1. Geodesic interpolation: the ``repel`` potential with the ``geodesic``
-       integrand, which removes atom clashes, without a TS search (see
+       loss, which removes atom clashes, without a TS search (see
        :ref:`why-a-separate-repel-pre-step`).
-    2. The TS stage: ``potential_params`` with the ``pvre`` integrand.
+    2. The TS stage: ``potential_params`` with the ``pvre`` loss.
 
     Both stages use Adam with a learning rate of 0.01, ``rtol`` 1.0 and
     ``threshold`` 0.1. In the TS stage that threshold is twice a target

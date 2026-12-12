@@ -82,7 +82,7 @@ class PotentialOutput:
         pair), shape ``[N, K]``. Their sum is ``energies``.
     forces_decomposed : torch.Tensor or None
         The force from each energy term, shape ``[N, K, D]``. Their sum over
-        the ``K`` terms is ``forces``. The ``geodesic`` integrand uses it.
+        the ``K`` terms is ``forces``. The ``geodesic`` loss uses it.
     """
 
     energies: torch.Tensor = None
@@ -195,7 +195,7 @@ class BasePotential(nn.Module):
     ):
         """Compute the force from each energy term separately.
 
-        Integrands such as ``geodesic`` need one force vector per energy term
+        Losses such as ``geodesic`` need one force vector per energy term
         (for example per atom pair) instead of the total force.
 
         Parameters

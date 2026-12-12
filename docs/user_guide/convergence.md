@@ -34,7 +34,7 @@ table. The TS losses never enter this check (see
 norm, a quantity of the path's network, not a force; for `pvre` it is tied
 to a force by the argument below.
 
-`threshold` is the number you have to choose. For the `pvre` integrand it
+`threshold` is the number you have to choose. For the `pvre` path loss it
 follows from the force you are willing to accept at the TS, and the same
 argument fixes the integrator's tolerances. The recipe below is that of
 Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
@@ -75,10 +75,10 @@ optimizer_params:
 
 `patience` keeps its default of 1, and the path is the default `mlp` path,
 for which $\sigma_{\min} \approx 1$ holds. The first stage of `gg3.yaml`,
-which uses the `geodesic` integrand, uses the same `threshold` and `rtol`
+which uses the `geodesic` path loss, uses the same `threshold` and `rtol`
 as an empirical value: Eq. (2) does not apply to it, since `geodesic` is
 not pVRE. `loss_example.yaml` is a demonstration of a weighted sum of two
-integrands (`pvre` and `vre`, with a small `mlp` path, whose
+path losses (`pvre` and `vre`, with a small `mlp` path, whose
 $\sigma_{\min}$ is 0.28; see {ref}`sigma-min-other-settings`); its
 `threshold: 1.0`, `rtol: 1.0e-2` and `atol: 1.0e-2` are not derived from
 the recipe.
@@ -281,7 +281,7 @@ envelope if there is one. Eq. (2) is derived for `pvre` alone, with weight
   threshold becomes $2\,c\,\sigma_{\min}(J)\,F_2^{\text{target}}$, with $c$
   the weight once its schedule has finished.
 - **Other terms added to `pvre`** (for example `vre`, as in Supplementary
-  Note D of the paper, or a {ref}`custom integrand <choosing-the-place>`)
+  Note D of the paper, or a {ref}`custom path loss <choosing-the-place>`)
   add gradients that are not proportional to the force at the TS, so no
   threshold follows from $F_2^{\text{target}}$.
 - **An integration envelope** that is still on when the check starts (a
@@ -291,7 +291,7 @@ envelope if there is one. Eq. (2) is derived for `pvre` alone, with weight
   parts of {ref}`derivation`, Eq. 4). An envelope whose `strength` is
   scheduled to 0 weights every `t` by 1 by the time the check starts, and
   then changes nothing.
-- **`geodesic` and other integrands** have no derived threshold.
+- **`geodesic` and other path losses** have no derived threshold.
 
 In these cases, run the stage first with `threshold: null`, watch the
 `grad` and `force` columns, and choose a threshold from the iterations

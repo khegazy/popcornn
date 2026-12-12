@@ -1,7 +1,7 @@
 (loss-functions)=
 # Loss functions
 
-The integrands popcornn can integrate along the path, what each one
+The path losses popcornn can integrate along the path, what each one
 optimizes for, and which to pick. Read it when you choose
 {confval}`integrator_params.loss_names` for a stage, or a TS loss.
 
@@ -14,12 +14,12 @@ $$\text{loss}(\theta) = \int_0^1 \ell\big(x(t; \theta)\big) \, \mathrm{d}t .
 Here $x(t; \theta)$ is the configuration at {term}`path parameter` $t$ (0
 at the reactant, 1 at the product; not physical time), and $\theta$ are the
 {term}`trainable parameters` of the path (the weights of its neural
-network). $\ell$ is the {term}`integrand`. It is set by
+network). $\ell$ is the {term}`path loss`. It is set by
 {confval}`integrator_params.loss_names`: a single name (the
 common case), or a list of names whose sum, weighted by
 {confval}`integrator_params.loss_scales`, is integrated. The names
-are the built-in integrands below, or {ref}`your own <custom-integrands>`.
-Constructor arguments of an integrand, such as `delta`, go in
+are the built-in path losses below, or {ref}`your own <custom-losses>`.
+Constructor arguments of a path loss, such as `delta`, go in
 {confval}`integrator_params.loss_kwargs`, keyed by name.
 
 The example configurations use `pvre`:
@@ -30,7 +30,7 @@ integrator_params:
   rtol: 1.0
 ```
 
-A weighted sum of two integrands (from `examples/configs/loss_example.yaml`):
+A weighted sum of two path losses (from `examples/configs/loss_example.yaml`):
 
 ```yaml
 integrator_params:
@@ -40,7 +40,7 @@ integrator_params:
 
 ## Picking a loss
 
-| What you want | Integrand |
+| What you want | Path loss |
 | --- | --- |
 | Remove atom clashes from the starting path (first stage) | `geodesic` with `potential_params.name: repel` |
 | Find the TS | `pvre`, as in the example configurations and the paper |
@@ -71,16 +71,16 @@ the integral in `t`, for example to work on the ends of the path first, use
 {confval}`integrator_params.integration_envelope`. See {ref}`schedulers` and
 {ref}`integration-envelope`.
 
-## Available integrands
+## Available path losses
 
-The integrands are built from the quantities of the path at one point: the
+The path losses are built from the quantities of the path at one point: the
 positions $x$, the {term}`velocity` $\mathbf{v} = \mathrm{d}x/\mathrm{d}t$
 (the direction and speed of the path in $t$, not an atomic velocity), the
 energy $E$ and the forces $\mathbf{F} = -\partial E/\partial x$. Popcornn
-computes only the quantities an integrand needs. Below,
+computes only the quantities a path loss needs. Below,
 $s = \mathbf{v}\cdot\mathbf{F}$, which equals $-\mathrm{d}E/\mathrm{d}t$,
 the rate at which the energy falls along the path. For atomic systems $s$
-is in eV per unit $t$. Each section links the integrand's class, whose
+is in eV per unit $t$. Each section links the path loss's class, whose
 page lists its arguments.
 
 (pvre)=
@@ -89,7 +89,7 @@ page lists its arguments.
 $$\ell_{\text{pVRE}} = \big| \mathbf{v}(t) \cdot \mathbf{F}(t) \big|
 = \left|\frac{\mathrm{d}E}{\mathrm{d}t}\right|$$
 
-The projected variational reaction energy ({class}`~popcornn.tools.integrand.pVRE`)
+The projected variational reaction energy ({class}`~popcornn.loss.pVRE`)
 of Birkholz and Schlegel, 2015, *J. Chem. Phys.* 143, 244101,
 [doi:10.1063/1.4937764](https://doi.org/10.1063/1.4937764), which popcornn
 uses as a path-integral loss for a neural-network path in the form of
@@ -99,7 +99,7 @@ energy along the path, which is $2E_\text{TS} - E_R - E_P$ for a path with
 one barrier. Minimizing it therefore looks for the path over the lowest
 barrier, and so targets the TS, while it is indifferent to the path
 elsewhere: moving along a line of constant energy costs nothing. This is
-the integrand of the paper and of all the example configurations, and the
+the path loss of the paper and of all the example configurations, and the
 one the {ref}`convergence recipe <convergence>` is derived for.
 
 The absolute value has a corner (its slope with respect to $s$ jumps from
@@ -116,7 +116,7 @@ below avoid the corner.
 
 $$\ell_\delta = \delta^2 \left(\sqrt{1 + (s/\delta)^2} - 1\right)$$
 
-A smooth version of `pvre` ({class}`~popcornn.tools.integrand.pVREPseudoHuber`),
+A smooth version of `pvre` ({class}`~popcornn.loss.pVREPseudoHuber`),
 with no corner at the peaks and dips of the energy. It behaves like
 $s^2/2$ for $|s| \ll \delta$ and like $\delta\,|s|$ (pVRE scaled by
 $\delta$) for $|s| \gg \delta$. Set $\delta$, in the units of $s$, with
@@ -138,7 +138,7 @@ $$
 \end{cases}
 $$
 
-The Huber loss of $s$ ({class}`~popcornn.tools.integrand.pVREHuber`):
+The Huber loss of $s$ ({class}`~popcornn.loss.pVREHuber`):
 quadratic below $\delta$, linear above it. It has the same limits as
 `pvre_pseudo_huber` (half of `pvre_squared` as $\delta \to \infty$,
 $\delta$ times `pvre` as $\delta \to 0$). Its slope is continuous at
@@ -150,7 +150,7 @@ avoids. `delta` is set as for `pvre_pseudo_huber`.
 $$\ell = \big( \mathbf{v}(t) \cdot \mathbf{F}(t) \big)^2$$
 
 Zero exactly where `pvre` is, and smooth everywhere
-({class}`~popcornn.tools.integrand.pVRESquared`). Its slope with respect to
+({class}`~popcornn.loss.pVRESquared`). Its slope with respect to
 $s$ is $2s$, which fades as $s \to 0$, unlike the $\pm 1$ of `pvre`, so the
 push on the path weakens as it approaches its optimum and progress slows
 near the end.
@@ -161,7 +161,7 @@ $$\ell = \big\| \mathbf{v}(t) \odot \mathbf{F}(t) \big\|_2$$
 
 Each coordinate of the velocity is multiplied by the same coordinate of the
 force, and the Euclidean norm of these $D$ products is taken
-({class}`~popcornn.tools.integrand.pVREMag`; $D$ is the number of
+({class}`~popcornn.loss.pVREMag`; $D$ is the number of
 coordinates, $3 n_\text{atoms}$ for a molecule). Unlike `pvre`, products of
 opposite sign do not cancel, so it is zero only where every coordinate's
 product is zero. Popcornn gives no source or tested use case for it; its
@@ -172,7 +172,7 @@ does not.
 
 $$\ell_{\text{VRE}} = \|\mathbf{F}\|_2 \, \|\mathbf{v}\|_2$$
 
-The variational reaction energy ({class}`~popcornn.tools.integrand.VRE`) of
+The variational reaction energy ({class}`~popcornn.loss.VRE`) of
 Crehuet and Bofill, 2005, *J. Chem. Phys.* 122, 234105,
 [doi:10.1063/1.1927521](https://doi.org/10.1063/1.1927521), which popcornn
 uses as a path-integral loss in the form of Hegazy et al., 2026, Sec. 2.1,
@@ -188,7 +188,7 @@ to converge, against about 150 for `pvre` (Sec. 2.1, Fig. 2).
 
 $$\ell = \ell_{\text{VRE}} - \ell_{\text{pVRE}}$$
 
-The variational error ({class}`~popcornn.tools.integrand.VREError`; Hegazy
+The variational error ({class}`~popcornn.loss.VREError`; Hegazy
 et al., 2026, Supplementary Note B.3, Eq. B40). It is zero wherever the
 force is parallel or antiparallel to the path and positive otherwise. Every
 path that follows the force toward any stationary point makes it zero, so
@@ -201,7 +201,7 @@ $$\ell_{\text{geo}} = \Big\| \big(\mathbf{F}^{(k)} \cdot \mathbf{v}\big)_{k=1}^{
 For each of the $K$ terms $k$ of a decomposed potential (with `repel`, one
 term per pair of atoms), the projection of that term's force
 $\mathbf{F}^{(k)}$ on the velocity is taken, and the Euclidean norm of the
-$K$ projections is returned ({class}`~popcornn.tools.integrand.Geodesic`).
+$K$ projections is returned ({class}`~popcornn.loss.Geodesic`).
 With `potential_params.name: repel` this is the geodesic interpolation of
 Zhu, Thompson and Martínez, 2019, *J. Chem. Phys.* 150, 164103,
 [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303), in the form of
@@ -216,7 +216,7 @@ provides decomposed forces (`repel`, `morse`, `harmonic`, `lennard_jones` or
 $$\ell = \|\mathbf{F}\|_2$$
 
 The force magnitude, over all coordinates (eV/Å for atomic systems;
-{class}`~popcornn.tools.integrand.ForceMagnitude`). It is mainly useful as
+{class}`~popcornn.loss.ForceMagnitude`). It is mainly useful as
 a TS loss, evaluated at the TS, or as a TS region loss, integrated over a
 window around it (see {ref}`transition-state-losses`); a saddle point has
 zero force.
@@ -226,7 +226,7 @@ zero force.
 $$\ell = E\big(x(t)\big)$$
 
 The potential energy (eV for atomic systems;
-{class}`~popcornn.tools.integrand.Energy`). As a path integrand it lowers
+{class}`~popcornn.loss.Energy`). As a path loss it lowers
 the average energy along the whole path. As a TS loss or a TS region loss
 it lowers the energy at or around the TS (see
 {ref}`transition-state-losses`).

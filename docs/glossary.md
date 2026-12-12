@@ -8,9 +8,9 @@ Adaptive quadrature
   {term}`Quadrature` that chooses its evaluation points as it goes: it
   estimates its own error on each piece (*panel*) of the integration range
   and splits the panels where the error is too large, so more points land
-  where the {term}`integrand` changes quickly. Popcornn uses the
+  where the integrated function changes quickly. Popcornn uses the
   [padaquad](https://khegazy.github.io/padaquad/) package, by default with
-  a 7-point Gauss–Kronrod rule (`method: gk7`: on each panel the integrand
+  a 7-point Gauss–Kronrod rule (`method: gk7`: on each panel the integrated function
   is evaluated at 7 fixed points, and comparing the 7-point estimate with
   the 3-point Gauss estimate from 3 of the same points gives the error).
   {confval}`integrator_params.rtol` and {confval}`integrator_params.atol`
@@ -50,7 +50,7 @@ Convergence threshold
   {confval}`optimizer_params.start_threshold_after`. Otherwise the stage
   runs {confval}`optimization_params.num_optimizer_iterations` iterations.
   `threshold` bounds a gradient with respect to the path network's
-  parameters, not a force; for the `pvre` integrand it is set from the
+  parameters, not a force; for the `pvre` path loss it is set from the
   force you accept at the TS. See {ref}`convergence`.
 
 Device and precision
@@ -82,7 +82,7 @@ Geodesic interpolation
   A way to build a first guess of a reaction path that avoids atoms passing
   through each other (Zhu et al., 2019,
   [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)). Popcornn does
-  it with the `repel` potential and the `geodesic` integrand, usually as a
+  it with the `repel` potential and the `geodesic` path loss, usually as a
   first {term}`stage`; see {ref}`why-a-separate-repel-pre-step`.
 
 Gradient
@@ -103,7 +103,7 @@ Gradient norm
 Huber and pseudo-Huber loss
   Functions that are quadratic for small values and grow only linearly for
   large ones, so that a few large values do not dominate a sum. Popcornn's
-  `pvre_huber` and `pvre_pseudo_huber` integrands apply them to the
+  `pvre_huber` and `pvre_pseudo_huber` path losses apply them to the
   {term}`pVRE` quantity $\mathbf{v} \cdot \mathbf{F}$; the pseudo-Huber
   form is smooth everywhere. See {ref}`loss-functions`.
 
@@ -111,12 +111,6 @@ Images
   The input structures: the reactant first, the product last, and optional
   intermediate structures between them. All images must have the same atoms
   in the same order. See {doc}`user_guide/structures`.
-
-Integrand
-  The quantity evaluated at each point of the {term}`path` whose integral
-  over the {term}`path parameter` `t` is the {term}`loss`, for example
-  `pvre`, $|\mathbf{v} \cdot \mathbf{F}|$. See {ref}`loss-functions` for the
-  built-in integrands and {ref}`custom-integrands` to write your own.
 
 Integration envelope
   An optional weight $w(t)$ on the {term}`path integral` that changes along
@@ -143,7 +137,7 @@ Loss
   {term}`loss terms <loss term>`, plus the optional {term}`TS loss` and {term}`TS region loss`.
 
 Loss term
-  One {term}`integrand` with its weight (its scale) in the {term}`loss`. A
+  One {term}`path loss` with its weight (its scale) in the {term}`loss`. A
   stage lists its terms with {confval}`integrator_params.loss_names`
   and weights them with {confval}`integrator_params.loss_scales`.
 
@@ -203,7 +197,7 @@ Path
   shape is set by {term}`trainable parameters`; see {ref}`paths`.
 
 Path integral
-  The integral of the {term}`integrands <integrand>` along the path,
+  The integral of the {term}`path losses <path loss>` along the path,
   $\int_0^1 \ell\big(x(t)\big)\,\mathrm{d}t$. It is the main part of the
   {term}`loss`. Popcornn computes it by {term}`adaptive quadrature`.
 
@@ -211,6 +205,12 @@ Path parameter
   The number `t`, from 0 (reactant) to 1 (product), that labels points
   along the path. It is not physical time, and equal steps in `t` are not
   equal distances along the path. The code calls it `time`.
+
+Path loss
+  The quantity evaluated at each point of the {term}`path` whose integral
+  over the {term}`path parameter` `t` is the {term}`loss`, for example
+  `pvre`, $|\mathbf{v} \cdot \mathbf{F}|$. See {ref}`loss-functions` for the
+  built-in path losses and {ref}`custom-losses` to write your own.
 
 Peak
   A local maximum of the energy along the path, found by the TS search (see
@@ -239,7 +239,7 @@ PES
 pVRE and VRE
 pVRE
 VRE
-  The *projected variational reaction energy* integrand,
+  The *projected variational reaction energy* path loss,
   $|\mathbf{v} \cdot \mathbf{F}|$, where $\mathbf{v} = \mathrm{d}x/\mathrm{d}t$
   is the path's {term}`velocity` and $\mathbf{F}$ the force. Since
   $\mathbf{v} \cdot \mathbf{F} = -\mathrm{d}E/\mathrm{d}t$, its integral is
@@ -248,7 +248,7 @@ VRE
   it, the integral is $2E_\text{TS} - E_\text{reactant} - E_\text{product}$,
   so it is smallest for paths over the lowest saddle but does not choose
   among them: the converged path is determined only near the TS and is not
-  an {term}`MEP`. The *variational reaction energy* (VRE) integrand is
+  an {term}`MEP`. The *variational reaction energy* (VRE) path loss is
   $\lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert$; minimizing its
   integral gives an MEP. VRE is due to Crehuet and Bofill, 2005,
   *J. Chem. Phys.* 122, 234105,
@@ -261,7 +261,7 @@ VRE
 
 Quadrature
   Numerical integration: approximating an integral by a weighted sum of the
-  integrand's values at chosen points. See also {term}`adaptive quadrature`.
+  integrated function's values at chosen points. See also {term}`adaptive quadrature`.
 
 Saddle point
   A stationary point of the {term}`PES` that is a maximum along one

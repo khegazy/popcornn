@@ -70,10 +70,10 @@ to that audience.
    - *potential*: the energy model (an analytic function or a machine-learned
      interatomic potential, MLIP). Use "potential", not "calculator" or
      "model", in prose.
-   - *integrand*: the quantity evaluated at each point on the path whose
+   - *path loss*: the quantity evaluated at each point on the path whose
      integral over `t` is the loss. *Path integral*: that integral.
    - *loss*: the number the optimizer minimizes. A *loss term* is one weighted
-     integrand.
+     path loss.
    - *stage*: one call's worth of optimization settings in `optimize_path`;
      a run is one or more stages, run in order.
    - *iteration*: one optimizer step.
@@ -84,7 +84,7 @@ to that audience.
     that a chemist might not know: quadrature, adaptive quadrature, autograd,
     learning rate, scheduler, integration envelope, Huber loss, out-of-memory
     (OOM). One clause is enough: "adaptive quadrature (numerical integration
-    that places more evaluation points where the integrand changes quickly)".
+    that places more evaluation points where the integrated function changes quickly)".
 11. **No jargon, no telegraphic fragments.** Complete sentences. Do not write
     "fwd pass", "harness", "kink", "snaps onto", or symbols in place of words
     in prose.
@@ -129,12 +129,12 @@ to that audience.
 18. **Docstrings link with Sphinx roles**, which resolve from any page:
     - another documented object, by the path it is documented at in the
       {doc}`/reference/index` (the package that re-exports it, otherwise its
-      module): ``` :class:`~popcornn.tools.PathIntegrator` ```,
+      module): ``` :class:`~popcornn.integrator.PathIntegrator` ```,
       ``` :func:`~popcornn.paths.get_path` ```,
       ``` :meth:`~popcornn.Popcornn.optimize_path` ```,
-      ``` :data:`~popcornn.tools.integrand.PATH_INTEGRANDS` ```. The `~` shows
+      ``` :data:`~popcornn.loss.base_loss.LOSSES` ```. The `~` shows
       only the last part of the name; give your own text with
-      ``` :class:`the integrator <popcornn.tools.PathIntegrator>` ```.
+      ``` :class:`the integrator <popcornn.integrator.PathIntegrator>` ```.
     - a configuration key, by its entry on {doc}`/configuration`:
       ``` :confval:`integrator_params.rtol` ```.
     - a section of a page, by the label above its heading (written `(label)=`

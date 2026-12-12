@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import torch
 from torch import optim
 
-from popcornn.optimization.ts_losses import TSLossResult, TSRegionLoss, TSTimeLoss
+from popcornn.loss import TSLossResult, TSRegionLoss, TSTimeLoss
 from popcornn.paths import PATHS
 from popcornn.tools.scheduler import build_scheduler
 
@@ -51,7 +51,7 @@ class StepLosses:
     ----------
     path : torch.Tensor or None
         The path integral :math:`\int_0^1 L\,dt` (the loss), a 0-d tensor in the
-        units of the integrands, since ``t`` is unitless. None unless the
+        units of the path losses, since ``t`` is unitless. None unless the
         integrator's ``track_loss`` is on.
     path_grad_norm : torch.Tensor
         The norm of the path integral's gradient with respect to the path's
@@ -65,7 +65,7 @@ class StepLosses:
         is set, when all its weights are 0 at this step, or when the path
         has no TS.
     ts_region_loss : TSLossResult or None, optional
-        The TS region loss :math:`L_\mathrm{TSR}`, the weighted integrands
+        The TS region loss :math:`L_\mathrm{TSR}`, the weighted path losses
         integrated over a window :math:`[t_i, t_f]` around the TS (Eq. B48 of the
         same paper), the norm of its gradient, and the window's bounds. None
         in the same cases as ``ts_time_loss``; its ``value`` is also None
@@ -152,7 +152,7 @@ class PathOptimizer:
     ``Popcornn`` builds a new ``PathOptimizer`` and a new ``PathIntegrator``
     for each stage, so every schedule restarts with each stage. When you
     build them yourself, build a new ``PathIntegrator`` for each
-    ``PathOptimizer`` too: the schedules of the integrand weights and of the
+    ``PathOptimizer`` too: the schedules of the loss weights and of the
     integration envelope belong to the integrator, so an integrator reused
     in a second ``PathOptimizer`` continues them from where they stopped,
     together with its mesh and batch size.
@@ -178,8 +178,8 @@ class PathOptimizer:
     scheduled_values : dict of str to ScheduledValue
         Every loss weight and integration-envelope parameter of the stage,
         scheduled or constant, under its name in the metrics file:
-        ``path_scale_<name>`` for each path integrand, ``ts_scale_<name>``
-        and ``tsr_scale_<name>`` for each integrand of the TS loss and the
+        ``path_scale_<name>`` for each path loss, ``ts_scale_<name>``
+        and ``tsr_scale_<name>`` for each path loss of the TS loss and the
         TS region loss, and ``integration_envelope_<parameter>`` (for
         example ``integration_envelope_strength``). Read the value at the
         current step as ``scheduled_values[key].value``.
@@ -299,7 +299,7 @@ class PathOptimizer:
             when ``threshold`` is None. See :ref:`Schedulers <schedulers>`.
         ts_time_loss : dict, optional
             The TS loss: the arguments of
-            :class:`~popcornn.optimization.ts_losses.TSTimeLoss`, for
+            :class:`~popcornn.loss.TSTimeLoss`, for
             example ``{"names": ["F_mag"], "scales": [1.0]}``: ``names``
             (required), ``scales``, ``kwargs`` and ``schedulers``. A
             missing ``names`` or a key not in this list raises
@@ -308,7 +308,7 @@ class PathOptimizer:
             :ref:`Transition-state losses <transition-state-losses>`.
         ts_region_loss : dict, optional
             The TS region loss: the arguments of
-            :class:`~popcornn.optimization.ts_losses.TSRegionLoss`
+            :class:`~popcornn.loss.TSRegionLoss`
             other than ``integrator``, for example ``{"names": ["E"],
             "window": {"name": "fixed", "half_width": 0.02}}``: ``names``
             and ``window`` (both required), ``scales``, ``kwargs``,
@@ -542,7 +542,7 @@ class PathOptimizer:
             If a TS loss is in use but the integrator returned no samples
             (it was built with ``track_ts=False``), or if
             ``path.ts_search``, a TS loss or
-            :meth:`~popcornn.tools.PathIntegrator.integrate_path`
+            :meth:`~popcornn.integrator.PathIntegrator.integrate_path`
             raises it, for example when the path is not on the integrator's
             device.
         """

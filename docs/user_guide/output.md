@@ -92,7 +92,7 @@ the Python example, which has `track_loss` off, printed the first two.
   advice "raise max_adaptive_splits" names this limit. That panel started
   at $t = 0.315$, next to the TS at $t = 0.31$, where `pvre` has a corner
   (see {ref}`pvre`), and its error estimate does not
-  shrink there as fast as on a smooth integrand. The extra error is of the
+  shrink there as fast as on a smooth function. The extra error is of the
   kind that `rtol: 1.0` already allows (see {ref}`integrator-tolerances`).
   In a test of this run, `max_iter: 10` still gave the message (the panel
   at the cap of 10 splits) and `max_iter: 20` removed it; the stage then
@@ -101,7 +101,7 @@ the Python example, which has `track_loss` off, printed the first two.
   problem when it counts failing steps "with a non-finite error ratio"
   (the path or potential returned NaN or infinite values; turn on
   {confval}`integrator_params.runtime_checks` to find where), or when it
-  names panels "as narrow as float32 allows" (the integrand jumps or is
+  names panels "as narrow as float32 allows" (the integrated function jumps or is
   singular there). If it appears at most iterations, judge the stage by
   the `force` column, as for any noisy stage (see
   {ref}`if-a-stage-does-not-converge`).
@@ -170,8 +170,8 @@ started, in seconds; `converged` is whether the convergence check has
 fired. `lr` and the scheduled values are those the iteration used. The
 scheduled values are every weight and parameter that a
 {ref}`scheduler <schedulers>` can change, scheduled or not:
-`path_scale_<name>` for each path integrand, `ts_scale_<name>` and
-`tsr_scale_<name>` for each integrand of the TS loss and the TS region
+`path_scale_<name>` for each path loss, `ts_scale_<name>` and
+`tsr_scale_<name>` for each path loss of the TS loss and the TS region
 loss, and `integration_envelope_strength` (with
 `integration_envelope_order` or `integration_envelope_variance`) when the
 stage has an integration envelope.
