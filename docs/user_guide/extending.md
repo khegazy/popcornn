@@ -8,7 +8,7 @@ restraint on a bond length or a potential popcornn does not wrap.
 | To add | Register with | Section |
 | --- | --- | --- |
 | A path loss (a loss term or TS loss) | {func}`~popcornn.loss.register_loss` (a decorator) | {ref}`custom-losses` |
-| A scheduler | {func}`~popcornn.tools.register_scheduler` | {ref}`custom-schedulers` |
+| A scheduler | {func}`~popcornn.optimization.register_scheduler` (a decorator) | {ref}`custom-schedulers` |
 | An integration envelope | {func}`~popcornn.integrator.envelopes.register_envelope` (a decorator) | {ref}`custom-envelopes` |
 | A potential | {func}`~popcornn.potentials.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
 | A path representation | {func}`~popcornn.paths.register_path` (a decorator) | {ref}`adding-your-own-path-representation` |
@@ -303,8 +303,11 @@ optimizer_params:
 (custom-schedulers)=
 ## Custom schedulers
 
-Write a subclass of `torch.optim.lr_scheduler.LRScheduler` and register it
-under a name. Its constructor takes the optimizer as `optimizer`, then its
+Write a subclass of `torch.optim.lr_scheduler.LRScheduler` (not
+`ReduceLROnPlateau`, which steps on a measured loss) and register it under a
+name with the decorator
+{func}`~popcornn.optimization.register_scheduler`. Names are matched without
+regard to case. Its constructor takes the optimizer as `optimizer`, then its
 own arguments, which are the other keys of the scheduler dict. Its
 `get_lr()` returns one value per parameter group (popcornn's stand-in
 optimizer has one); `self.last_epoch` is the step, starting from 0, and
@@ -312,9 +315,10 @@ optimizer has one); `self.last_epoch` is the step, starting from 0, and
 
 ```python
 from torch.optim.lr_scheduler import LRScheduler
-from popcornn.tools import register_scheduler
+from popcornn.optimization import register_scheduler
 
 
+@register_scheduler("exponential_ramp")
 class ExponentialRamp(LRScheduler):
     """From the configured value toward target, closing a fraction rate per step."""
 
@@ -327,9 +331,6 @@ class ExponentialRamp(LRScheduler):
         return [
             self.target + (base - self.target) * remaining for base in self.base_lrs
         ]
-
-
-register_scheduler("exponential_ramp", ExponentialRamp)
 ```
 
 Then use it by name, from Python or YAML, anywhere a scheduler goes.

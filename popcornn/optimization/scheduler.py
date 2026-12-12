@@ -25,11 +25,110 @@ import math
 import torch
 from torch.optim import SGD, lr_scheduler
 
-from popcornn.tools.registry import _register
+from popcornn.tools.registry import _register_by_decorator
 
 logger = logging.getLogger(__name__)
 
 
+SCHEDULERS: dict[str, type[lr_scheduler.LRScheduler]] = {}
+"""Every scheduler class by its lower-case name.
+
+popcornn's ``Anneal`` (``"anneal"``), every class of
+``torch.optim.lr_scheduler`` except ``ReduceLROnPlateau`` (for example
+``"cosineannealinglr"``), and the classes added with ``register_scheduler``.
+"""
+BUILTIN_SCHEDULERS: dict[str, str] = {}
+"""The built-in schedulers, each name with the module that defines it, which ``register_scheduler`` cannot replace.
+
+Empty until the end of this module, which fills it from ``SCHEDULERS``, so a
+new built-in needs no entry here. ``Anneal`` registers itself while the dict is
+empty. The check compares modules, so a user cannot take the name of a
+``torch`` scheduler, except with another class of ``torch.optim.lr_scheduler``."""
+
+
+def register_scheduler(name: str):
+    """Make a user-defined scheduler class usable by name in every scheduler dict, as a decorator.
+
+    The class is a subclass of ``torch.optim.lr_scheduler.LRScheduler``
+    whose constructor takes the optimizer as ``optimizer``, followed by its
+    own arguments (the other keys of the scheduler dict). Its ``get_lr()``
+    returns one value per parameter group, usually from ``self.last_epoch``
+    (the step, from 0) and ``self.base_lrs`` (the configured values); see
+    :ref:`Custom schedulers <custom-schedulers>`. Import the file that
+    defines the class before building the ``PathIntegrator`` or
+    ``PathOptimizer`` whose settings use the name, since schedulers are built
+    then (with ``Popcornn``, before ``optimize_path``). Registering a user name
+    again replaces the earlier class and logs a warning, so that rerunning a
+    notebook cell works. popcornn cannot tell when a registered scheduler stops
+    changing, so a stage that schedules a loss weight with it and sets
+    ``threshold`` must also set ``start_threshold_after``.
+
+    Parameters
+    ----------
+    name : str
+        The scheduler's name, matched case-insensitively. It cannot be a
+        built-in name (``BUILTIN_SCHEDULERS``), unless the class is that
+        built-in's own, defined in the module that ``BUILTIN_SCHEDULERS``
+        gives for it; this is how ``Anneal`` registers itself.
+
+    Returns
+    -------
+    callable
+        A decorator that registers the class it is given under ``name`` and
+        returns it unchanged.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str (also when the decorator is written without
+        the name, ``@register_scheduler``), or the decorated class is not a
+        subclass of ``LRScheduler`` other than ``ReduceLROnPlateau``.
+    ValueError
+        If ``name`` is a built-in scheduler's name and the class is not that
+        built-in's own.
+
+    Examples
+    --------
+    A scheduler that closes a fixed fraction ``rate`` of the gap to
+    ``target`` at every step, used on a weight that starts at 1:
+
+    >>> from torch.optim.lr_scheduler import LRScheduler
+    >>> from popcornn.optimization import ScheduledValue, register_scheduler
+    >>> @register_scheduler("exponential_ramp")
+    ... class ExponentialRamp(LRScheduler):
+    ...     def __init__(self, optimizer, target, rate):
+    ...         self.target, self.rate = target, rate
+    ...         super().__init__(optimizer)
+    ...     def get_lr(self):
+    ...         remaining = (1 - self.rate) ** self.last_epoch
+    ...         return [self.target + (base - self.target) * remaining for base in self.base_lrs]
+    >>> weight = ScheduledValue(1.0, {"name": "exponential_ramp", "target": 0.0, "rate": 0.5})
+    >>> values = []
+    >>> for _ in range(3):
+    ...     values.append(weight.value)
+    ...     weight.step()
+    >>> values
+    [1.0, 0.5, 0.25]
+    """
+    return _register_by_decorator(
+        name,
+        kind="scheduler",
+        registry=SCHEDULERS,
+        builtins=BUILTIN_SCHEDULERS,
+        valid=lambda value: (
+            isinstance(value, type)
+            and issubclass(value, lr_scheduler.LRScheduler)
+            and not issubclass(value, lr_scheduler.ReduceLROnPlateau)
+        ),
+        expected="the decorated class must be a subclass of "
+        "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
+        "steps on a measured loss)",
+        logger=logger,
+        fold_case=True,
+    )
+
+
+@register_scheduler("anneal")
 class Anneal(lr_scheduler.LRScheduler):
     r"""Go from the starting value to ``end_value`` over ``total_iters`` steps, then hold it.
 
@@ -108,97 +207,17 @@ class Anneal(lr_scheduler.LRScheduler):
         return [base + (self.end_value - base) * f for base in self.base_lrs]
 
 
-SCHEDULERS = {"anneal": Anneal} | {
-    name.lower(): cls
-    for name, cls in vars(lr_scheduler).items()
-    if not name.startswith("_")
-    and inspect.isclass(cls)
-    and issubclass(cls, lr_scheduler.LRScheduler)
-    and cls not in (lr_scheduler.LRScheduler, lr_scheduler.ReduceLROnPlateau)
-}
-"""Every scheduler class by its lower-case name.
-
-popcornn's ``Anneal`` (``"anneal"``), every class of
-``torch.optim.lr_scheduler`` except ``ReduceLROnPlateau`` (for example
-``"cosineannealinglr"``), and the classes added with ``register_scheduler``.
-"""
-BUILTIN_SCHEDULERS = frozenset(SCHEDULERS)
-"""The names of the built-in schedulers, which ``register_scheduler`` cannot replace."""
-
-
-def register_scheduler(name: str, scheduler_class: type) -> None:
-    """Make a user-defined scheduler usable by name in every scheduler dict.
-
-    ``scheduler_class`` is a subclass of ``torch.optim.lr_scheduler.LRScheduler``
-    whose constructor takes the optimizer as ``optimizer``, followed by its
-    own arguments (the other keys of the scheduler dict). Its ``get_lr()``
-    returns one value per parameter group, usually from ``self.last_epoch``
-    (the step, from 0) and ``self.base_lrs`` (the configured values); see
-    :ref:`Custom schedulers <custom-schedulers>`. Call it before
-    building the ``PathIntegrator`` or ``PathOptimizer`` whose settings use
-    the name, since schedulers are built then (with ``Popcornn``, before
-    ``optimize_path``). Registering a user name again replaces the
-    earlier class and logs a warning, so that rerunning a notebook cell
-    works. popcornn cannot tell when a registered scheduler stops changing,
-    so a stage that schedules a loss weight with it and sets ``threshold``
-    must also set ``start_threshold_after``.
-
-    Parameters
-    ----------
-    name : str
-        The scheduler's name, matched case-insensitively. It cannot be a
-        built-in name (``BUILTIN_SCHEDULERS``).
-    scheduler_class : type
-        A subclass of ``LRScheduler``, other than ``ReduceLROnPlateau``.
-
-    Raises
-    ------
-    TypeError
-        If ``name`` is not a str, or ``scheduler_class`` is not such a
-        subclass.
-    ValueError
-        If ``name`` is a built-in scheduler's name.
-
-    Examples
-    --------
-    A scheduler that closes a fixed fraction ``rate`` of the gap to
-    ``target`` at every step, used on a weight that starts at 1:
-
-    >>> from torch.optim.lr_scheduler import LRScheduler
-    >>> from popcornn.tools import register_scheduler
-    >>> from popcornn.tools.scheduler import ScheduledValue
-    >>> class ExponentialRamp(LRScheduler):
-    ...     def __init__(self, optimizer, target, rate):
-    ...         self.target, self.rate = target, rate
-    ...         super().__init__(optimizer)
-    ...     def get_lr(self):
-    ...         remaining = (1 - self.rate) ** self.last_epoch
-    ...         return [self.target + (base - self.target) * remaining for base in self.base_lrs]
-    >>> register_scheduler("exponential_ramp", ExponentialRamp)
-    >>> weight = ScheduledValue(1.0, {"name": "exponential_ramp", "target": 0.0, "rate": 0.5})
-    >>> values = []
-    >>> for _ in range(3):
-    ...     values.append(weight.value)
-    ...     weight.step()
-    >>> values
-    [1.0, 0.5, 0.25]
-    """
-    _register(
-        SCHEDULERS,
-        BUILTIN_SCHEDULERS,
-        name,
-        scheduler_class,
-        valid=inspect.isclass(scheduler_class)
-        and issubclass(scheduler_class, lr_scheduler.LRScheduler)
-        and not issubclass(scheduler_class, lr_scheduler.ReduceLROnPlateau),
-        expected="scheduler_class must be a subclass of "
-        "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
-        "steps on a measured loss)",
-        caller="register_scheduler",
-        kind="scheduler",
-        logger=logger,
-        fold_case=True,
-    )
+SCHEDULERS.update(
+    {
+        name.lower(): cls
+        for name, cls in vars(lr_scheduler).items()
+        if not name.startswith("_")
+        and inspect.isclass(cls)
+        and issubclass(cls, lr_scheduler.LRScheduler)
+        and cls not in (lr_scheduler.LRScheduler, lr_scheduler.ReduceLROnPlateau)
+    }
+)
+BUILTIN_SCHEDULERS.update({name: cls.__module__ for name, cls in SCHEDULERS.items()})
 
 
 def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:

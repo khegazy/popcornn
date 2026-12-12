@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import torch
 
-from popcornn.tools.scheduler import ScheduledValue
+from popcornn.optimization.scheduler import ScheduledValue
 
 from .base_loss import LOSSES, PathLoss
 
@@ -98,7 +98,7 @@ def build_loss_terms(
         as the TS loss's ``reactant_energy`` and ``product_energy``.
     schedulers : dict or None, optional
         A scheduler of the weight per name (see
-        :func:`~popcornn.tools.scheduler.build_scheduler`),
+        :func:`~popcornn.optimization.build_scheduler`),
         which starts from the name's scale. A name without an entry keeps
         its weight constant.
 

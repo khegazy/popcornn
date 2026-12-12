@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from popcornn.optimization.scheduler import ScheduledValue
 from popcornn.tools.registry import _builtin_names, _register_by_decorator
-from popcornn.tools.scheduler import ScheduledValue
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -197,7 +197,7 @@ class IntegrationEnvelope:
         TypeError
             If ``strength`` or ``name`` is missing, or a starting value is
             not a number (see
-            :class:`~popcornn.tools.scheduler.ScheduledValue`).
+            :class:`~popcornn.optimization.ScheduledValue`).
         """
         if name not in ENVELOPES:
             raise ValueError(

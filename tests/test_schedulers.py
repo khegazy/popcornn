@@ -1,6 +1,6 @@
 """Tests of the schedulers and of the integration envelope of the path integral.
 
-One mechanism (``popcornn.tools.scheduler``) schedules the learning rate, the
+One mechanism (``popcornn.optimization.scheduler``) schedules the learning rate, the
 scale of every path loss in the path integral, the TS loss and the TS region
 loss, and the parameters of the integration envelope (``IntegrationEnvelope``,
 Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D).
@@ -49,15 +49,14 @@ from popcornn.integrator.envelopes import (
     IntegrationEnvelope,
     register_envelope,
 )
-from popcornn.tools import scheduler as scheduler_module
-from popcornn.tools.configs import import_run_config
-from popcornn.tools.scheduler import (
+from popcornn.optimization import (
     BUILTIN_SCHEDULERS,
     ScheduledValue,
-    _finish_step,
     build_scheduler,
     register_scheduler,
 )
+from popcornn.optimization.scheduler import _finish_step
+from popcornn.tools.configs import import_run_config
 from tests import (
     CPU,
     IMAGES_DIR,
@@ -177,7 +176,7 @@ def test_every_scheduler_is_covered():
     torch class of ``TORCH_CASES``, so a new torch class fails here until it
     is tested."""
     expected = {"anneal"} | {name.lower() for name in TORCH_CASES}
-    assert expected == BUILTIN_SCHEDULERS
+    assert expected == set(BUILTIN_SCHEDULERS)
 
 
 @pytest.mark.parametrize("name", list(TORCH_CASES))
@@ -522,21 +521,12 @@ class ExponentialRamp(lr_scheduler.LRScheduler):
         return [self.target + (b - self.target) * remaining for b in self.base_lrs]
 
 
-@pytest.fixture
-def scheduler_registry():
-    """Undo the test's registrations, so no test sees another's schedulers."""
-    saved = dict(scheduler_module.SCHEDULERS)
-    yield
-    scheduler_module.SCHEDULERS.clear()
-    scheduler_module.SCHEDULERS.update(saved)
-
-
 def test_registered_scheduler_is_used_by_name(
     scheduler_registry, mb_path_cpu, cheap_integrator_params
 ):
     """Test 2. A registered scheduler works by name, matched
     case-insensitively, with its own arguments, on a path scale."""
-    register_scheduler("exponential_ramp", ExponentialRamp)
+    register_scheduler("exponential_ramp")(ExponentialRamp)
     integrator = ts_integrator(
         CPU,
         False,
@@ -556,36 +546,12 @@ def test_registered_scheduler_is_used_by_name(
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "cls", "error", "match"),
-    [
-        ("anneal", ExponentialRamp, ValueError, "built-in scheduler's name"),
-        ("StepLR", ExponentialRamp, ValueError, "built-in scheduler's name"),
-        (3, ExponentialRamp, TypeError, "name must be a str"),
-        ("mine", "ExponentialRamp", TypeError, "subclass"),
-        ("mine", SGD, TypeError, "subclass"),
-        ("mine", lr_scheduler.ReduceLROnPlateau, TypeError, "not ReduceLROnPlateau"),
-    ],
-    ids=["anneal", "torch-name", "name-not-str", "a-str", "not-a-scheduler", "plateau"],
-)
-def test_bad_registration_raises(scheduler_registry, name, cls, error, match):
-    """Test 2."""
-    with pytest.raises(error, match=match):
-        register_scheduler(name, cls)
-
-
-def test_registering_again_warns(scheduler_registry, caplog):
-    """Test 2. Registering a user name again replaces it, with a warning."""
-    register_scheduler("ramp", ExponentialRamp)
-    register_scheduler("ramp", scheduler_module.Anneal)
-    assert scheduler_module.SCHEDULERS["ramp"] is scheduler_module.Anneal
-    assert caplog.record_tuples == [
-        (
-            "popcornn.tools.scheduler",
-            logging.WARNING,
-            "register_scheduler: 'ramp' named ExponentialRamp; it now names Anneal.",
-        )
-    ]
+def test_reduce_lr_on_plateau_cannot_be_registered(scheduler_registry):
+    """Test 2. ``ReduceLROnPlateau`` is an ``LRScheduler`` that steps on a
+    measured loss, not once per iteration, so it is refused with its reason.
+    The other registration rules are in ``test_registry.py``."""
+    with pytest.raises(TypeError, match="not ReduceLROnPlateau"):
+        register_scheduler("mine")(lr_scheduler.ReduceLROnPlateau)
 
 
 # ---------------------------------------------------------------------------

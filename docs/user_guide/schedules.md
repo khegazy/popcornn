@@ -29,8 +29,8 @@ Each scheduler is a dict `{name: <class>, <argument>: <value>, ...}` (the
 {ref}`scheduler-dict`). `name` is any class of
 [`torch.optim.lr_scheduler`](https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate),
 case-insensitive (`cosineannealinglr`, `steplr`, `sequentiallr`, …),
-popcornn's `anneal` ({class}`~popcornn.tools.scheduler.Anneal`, below), or
-a class you add with {func}`~popcornn.tools.register_scheduler` (see
+popcornn's `anneal` ({class}`~popcornn.optimization.Anneal`, below), or
+a class you add with {func}`~popcornn.optimization.register_scheduler` (see
 {ref}`custom-schedulers`). Every other key is passed to the class's
 constructor as a keyword argument, so each class takes its own arguments:
 `T_max` and `eta_min` for `cosineannealinglr`, `step_size` and `gamma` for

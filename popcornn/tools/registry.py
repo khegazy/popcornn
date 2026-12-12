@@ -1,7 +1,7 @@
 """The shared part of popcornn's registration functions.
 
 ``register_potential``, ``register_path``, ``register_loss`` and
-``register_envelope`` (decorators) and ``register_scheduler`` each make a
+``register_envelope`` and ``register_scheduler`` (all decorators) each make a
 user-defined class or function usable by name in a config. They differ only
 in what they accept. This module holds what they share: the name must be a
 str that is not a built-in name, and registering a user name again replaces
@@ -12,9 +12,10 @@ defines it. A built-in registers itself with its own decorator when its module
 is imported, and nothing else can take its name: not a user's class, and not
 another built-in, which is defined in another module. Potentials, paths and
 envelopes sit one per file, so ``_builtin_names`` finds their names from the
-files; the losses sit several per file, so ``popcornn.loss`` fills
-``BUILTIN_LOSSES`` from the losses that its modules register, and the check,
-which compares modules, cannot tell apart two losses of one file.
+files; the losses and schedulers do not, so ``popcornn.loss`` and
+``popcornn.optimization.scheduler`` fill ``BUILTIN_LOSSES`` and
+``BUILTIN_SCHEDULERS`` from what their modules register, and the check, which
+compares modules, cannot tell apart two built-ins of one module.
 Potentials are imported when first used (``_lookup``), because some need
 optional packages. Users call the registration functions; this module has
 nothing to call directly.
@@ -97,7 +98,7 @@ def _lookup(registry: dict, builtins: dict, name: str, kind: str) -> type:
 
 def _register(
     registry: dict,
-    builtins: dict[str, str] | frozenset[str],
+    builtins: dict[str, str],
     name: str,
     value,
     *,
@@ -116,12 +117,12 @@ def _register(
     ----------
     registry : dict
         The registry, from name to class or function.
-    builtins : dict of str to str, or frozenset of str
-        The built-in names, which cannot be replaced. A dict gives the module
-        that defines each built-in: a ``value`` defined in that module is the
-        built-in registering itself when its module is imported, and it is
-        stored without the built-in-name check and without the warning on
-        replacement. A frozenset, as for the schedulers, has no such modules.
+    builtins : dict of str to str
+        The built-in names, which cannot be replaced, each with the module
+        that defines it: a ``value`` defined in that module is the built-in
+        registering itself when its module is imported, and it is stored
+        without the built-in-name check and without the warning on
+        replacement.
     name : str
         The name to register.
     value : type or callable
@@ -155,7 +156,7 @@ def _register(
     if not valid:
         raise TypeError(f"{caller}: {expected}; got {value!r}.")
     key = name.lower() if fold_case else name
-    home = builtins.get(key) if isinstance(builtins, dict) else None
+    home = builtins.get(key)
     if home is not None and getattr(value, "__module__", None) == home:
         registry[key] = value
         return

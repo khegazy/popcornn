@@ -6,13 +6,16 @@ import logging
 import math
 import numbers
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import torch
 from torch import optim
 
-from popcornn.loss import TSLossResult, TSRegionLoss, TSTimeLoss
+from popcornn.optimization.scheduler import build_scheduler
 from popcornn.paths import PATHS
-from popcornn.tools.scheduler import build_scheduler
+
+if TYPE_CHECKING:
+    from popcornn.loss import TSLossResult
 
 logger = logging.getLogger(__name__)
 
@@ -291,7 +294,7 @@ class PathOptimizer:
             step size, not the loss. A schedule with no finish step (for
             example ``cosineannealinglr``, which is periodic), or whose end
             popcornn cannot tell (``lambdalr``, ``multiplicativelr``, or a
-            class added with :func:`~popcornn.tools.register_scheduler`),
+            class added with :func:`~popcornn.optimization.register_scheduler`),
             needs this set when ``threshold`` is set, otherwise building the
             stage raises ``ValueError``. A start at or after
             :confval:`optimization_params.num_optimizer_iterations` logs a
@@ -338,7 +341,7 @@ class PathOptimizer:
             ``optimizer`` is None; if ``optimizer["name"]`` is not an
             optimizer of ``torch.optim``; or if a scheduler's settings are
             rejected (see
-            :func:`~popcornn.tools.scheduler.build_scheduler`,
+            :func:`~popcornn.optimization.build_scheduler`,
             which also raises ``TypeError``).
         """
         super().__init__()
@@ -355,6 +358,10 @@ class PathOptimizer:
         # stage supplies (the region loss builds its integrator from the
         # stage's). Both are evaluated at the TS of this stage's ts_search, so
         # each needs track_ts.
+        # Imported here: popcornn.loss imports popcornn.optimization.scheduler,
+        # which imports this package.
+        from popcornn.loss import TSRegionLoss, TSTimeLoss  # noqa: PLC0415
+
         losses = {}
         for key, loss_class, settings, arguments in (
             ("ts_time_loss", TSTimeLoss, ts_time_loss, {}),

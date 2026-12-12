@@ -1,8 +1,8 @@
-"""The registration of your own potential, path, loss and envelope.
+"""The registration of your own potential, path, loss, envelope and scheduler.
 
-``register_potential``, ``register_path``, ``register_loss`` and
-``register_envelope`` are one decorator (``popcornn.tools.registry``) bound to
-four registries, so one set of tests, parametrized over the kinds, checks all
+``register_potential``, ``register_path``, ``register_loss``,
+``register_envelope`` and ``register_scheduler`` are one decorator
+(``popcornn.tools.registry``) bound to five registries, so one set of tests, parametrized over the kinds, checks all
 of them. Each ``KINDS`` row holds what differs between the kinds: the
 registration function, the registry, the built-in names, whether names fold
 case, and a few values to register. Tests of one kind alone (a registered
@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import torch
+from torch.optim import lr_scheduler
 
 from popcornn import potentials
 from popcornn.integrator.envelopes import (
@@ -30,6 +31,11 @@ from popcornn.integrator.envelopes import (
     sine_envelope,
 )
 from popcornn.loss import BUILTIN_LOSSES, LOSSES, PathLoss, pVREMag, register_loss
+from popcornn.optimization import (
+    BUILTIN_SCHEDULERS,
+    SCHEDULERS,
+    register_scheduler,
+)
 from popcornn.paths import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
 from popcornn.paths.base_path import BasePath
 from popcornn.potentials import (
@@ -65,8 +71,9 @@ class Kind:
     # value to register under the name of another built-in.
     other_case: str
     foreign: tuple[str, object]
-    # A built-in module that can be reloaded, as autoreload does.
-    reload_module: str
+    # A built-in module that can be reloaded, as autoreload does; None for the
+    # schedulers, whose module also defines the registry.
+    reload_module: str | None
     # Builds one by an unknown name, for the kinds that have a lookup.
     lookup: Callable | None
 
@@ -183,6 +190,38 @@ KINDS = [
         other_case="SINE",
         foreign=("gauss", sine_envelope),
         reload_module="popcornn.integrator.envelopes.sine",
+        lookup=None,
+    ),
+    Kind(
+        name="scheduler",
+        register=register_scheduler,
+        registry=SCHEDULERS,
+        builtins=BUILTIN_SCHEDULERS,
+        expected_builtins=frozenset(
+            {
+                "anneal",
+                "chainedscheduler",
+                "constantlr",
+                "cosineannealinglr",
+                "cosineannealingwarmrestarts",
+                "cycliclr",
+                "exponentiallr",
+                "lambdalr",
+                "linearlr",
+                "multiplicativelr",
+                "multisteplr",
+                "onecyclelr",
+                "polynomiallr",
+                "sequentiallr",
+                "steplr",
+            }
+        ),
+        folds_case=True,
+        expected="subclass of torch.optim.lr_scheduler.LRScheduler",
+        make_value=_subclass(lr_scheduler.LRScheduler),
+        other_case="STEPLR",
+        foreign=("anneal", lr_scheduler.StepLR),
+        reload_module=None,
         lookup=None,
     ),
 ]
@@ -324,6 +363,8 @@ def test_reloading_a_built_in_module_registers_its_value_again(kind):
     refused as a registration under a built-in name; the registry then holds the
     reloaded value. The module's names are put back, since other tests hold its
     original values."""
+    if kind.reload_module is None:
+        pytest.skip("the module also defines the registry, which a reload replaces")
     module = importlib.import_module(kind.reload_module)
     original = dict(vars(module))
     names = [n for n, m in kind.builtins.items() if m == kind.reload_module]

@@ -6,9 +6,9 @@ Holds what every test module relies on, so it is defined once:
 - the same random state at the start of every test (``_seed_rng``);
 - a pinned ``max_batch`` in every ``PathIntegrator``
   (``_forbid_unpinned_max_batch``);
-- the potential, path, loss and envelope registries, restored after a test that
-  registers in them (``potential_registry``, ``path_registry``,
-  ``loss_registry``, ``envelope_registry``).
+- the potential, path, loss, envelope and scheduler registries, restored after
+  a test that registers in them (``potential_registry``, ``path_registry``,
+  ``loss_registry``, ``envelope_registry``, ``scheduler_registry``).
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from popcornn import potentials
 from popcornn.integrator import PathIntegrator
 from popcornn.integrator.envelopes import ENVELOPES
 from popcornn.loss import LOSSES
+from popcornn.optimization import SCHEDULERS
 from popcornn.paths import PATHS
 from popcornn.potentials import POTENTIALS
 from tests import (
@@ -145,6 +146,12 @@ def path_registry():
 def loss_registry():
     """``LOSSES``, restored after the test so that no registration outlives it."""
     yield from _restored(LOSSES)
+
+
+@pytest.fixture
+def scheduler_registry():
+    """``SCHEDULERS``, restored after the test so that no registration outlives it."""
+    yield from _restored(SCHEDULERS)
 
 
 @pytest.fixture

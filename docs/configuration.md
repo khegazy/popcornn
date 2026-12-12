@@ -142,9 +142,9 @@ This one lowers the weight of a `vre` term from its configured scale to 0 over
 200 iterations, then holds it there; the convergence check waits until then
 ({confval}`optimizer_params.start_threshold_after`). `name` is any class of
 `torch.optim.lr_scheduler` (case-insensitive) except
-`reducelronplateau`, popcornn's own {class}`~popcornn.tools.scheduler.Anneal`
+`reducelronplateau`, popcornn's own {class}`~popcornn.optimization.Anneal`
 (`anneal`), or a class added with
-{func}`~popcornn.tools.register_scheduler`. Every other key is passed to the
+{func}`~popcornn.optimization.register_scheduler`. Every other key is passed to the
 class's constructor. The scheduled value starts from its configured value,
 every scheduler steps once per iteration, and each stage restarts them. See
 {doc}`user_guide/schedules` for examples.
