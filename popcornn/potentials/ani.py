@@ -5,9 +5,10 @@ from __future__ import annotations
 import torch
 from torchani.units import HARTREE_TO_EV
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("ani")
 class AniPotential(BasePotential):
     """An ANI neural-network potential for small organic molecules, loaded from a saved model file.
 

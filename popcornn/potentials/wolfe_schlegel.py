@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("wolfe_schlegel")
 class WolfeSchlegel(BasePotential):
     r"""The two-dimensional Wolfe-Quapp quartic surface, scaled by 10.
 

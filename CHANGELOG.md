@@ -13,6 +13,7 @@ A stage can take your own ASE calculator as its potential, and the TS comes back
 
 ### Added
 
+- `register_potential(name)` in `popcornn.potentials`: a decorator that makes a user-defined `BasePotential` subclass usable by name in `potential_params` and `get_potential`, without editing popcornn. Names are case-insensitive; a built-in name cannot be registered; registering a user name again replaces it with a warning. `POTENTIALS` (every potential by name) and `BUILTIN_POTENTIALS` (the built-in names) are in `popcornn.potentials.base_potential`. See [Your own potential](https://khegazy.github.io/popcornn/user_guide/extending.html#your-own-potential).
 - `find_ts(reactant, product, *, intermediates=(), calculator=None, num_optimizer_iterations=1000, max_batch=None, **popcornn_kwargs)` (`popcornn.recipe`, exported from `popcornn`): reads the calculator from `reactant.calc` (or `product.calc`; never a `SinglePointCalculator`), checks the settings, then the calculator on both endpoints, warning about an endpoint whose largest force is above 0.05 eV/Å, runs the two stages of `default_stages` on it through `Popcornn` on copies of the structures (of intermediate images, only the positions), and returns `(ts, path)`: the TS as a copy of the reactant with the calculator attached, its energy and forces computed there, and no velocities, and `num_record_points` structures along the path, each with its own energy and forces from the calculator in a `SinglePointCalculator`. It warns when the TS stage does not converge, and when the final path has no TS, in which case the TS is None. Its warnings go to `log_file` too. See [Your own reaction](https://khegazy.github.io/popcornn/getting_started/your_reaction.html#the-same-run-in-python).
 - `default_stages(potential_params, *, device=None, num_optimizer_iterations=1000, max_batch=None)`: the two stage dicts of `examples/configs/gg3.yaml` (geodesic interpolation on `repel`, then `pvre` on the given potential), with the documented CPU settings added on a CPU; a test keeps them equal to the YAML.
 
@@ -24,6 +25,7 @@ A stage can take your own ASE calculator as its potential, and the TS comes back
 
 ### Changed
 
+- Built-in potentials register themselves with `@register_potential`, and `get_potential` finds one by the name of its module in `popcornn/potentials/`, importing the module on first use as before; the `if`/`elif` chain of `_potential_class` is gone. An unknown name raises a `ValueError` that lists the available names (it was "Cannot handle potential type ..."). Class and module names are unchanged.
 - `get_ts()` returns the TS with the last stage's calculator attached when that stage took one, with the calculator's energy and forces computed at the TS, so it can go straight to `ase.io.write` or a saddle-point optimizer such as Sella. A last stage given by `name` still returns a `SinglePointCalculator`.
 - `get_potential(name=None, calculator=None, **kwargs)`: `name` is optional when `calculator` is given; giving both or neither raises `ValueError`, as does a stage's `potential_params` with both or neither (a key set to None counts as absent). With a calculator, any other key raises `TypeError`.
 - `newtonnet` builds the neighbor list of each configuration separately and batches them. NewtonNet's builder considers every pair of the atoms it is given, so building it for a whole batch at once cost the square of the batch's atom count; the edges are the same.
@@ -40,6 +42,8 @@ A stage can take your own ASE calculator as its potential, and the TS comes back
 
 ### Removed
 
+- **Breaking:** the `left` name of the `leftnet` potential; use `leftnet`.
+- The checks on your own ASE calculator (`_NATIVE_CALCULATORS`, `_CALCULATOR_METHODS`, `_native_name`, `_check_native`) moved from `popcornn.potentials` to the new module `popcornn.potentials.calculator`. They are private names, so only code that imported them changes.
 - **Breaking:** the `escaip` and `chgnet` potentials. `escaip` could not be imported with any fairchem-core 2.x, and `chgnet` was an unregistered placeholder. EScAIP now ships with fairchem-core itself.
 - `tests_ongoing/`: its test plans, now carried out in `tests/`, and its old configs and NewtonNet checkpoints, which used settings from before 0.2.0 and no longer ran.
 

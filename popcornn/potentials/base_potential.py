@@ -1,18 +1,27 @@
 """The base class every potential derives from, and the container for its output.
 
 A potential is popcornn's energy model: given a batch of configurations it
-returns their energies and, usually, the forces on them. See
+returns their energies and, usually, the forces on them. ``POTENTIALS`` holds
+them by name; ``register_potential`` adds a user's own, and registers the
+built-in ones too. See
 :ref:`adding your own potential <adding-your-own-potential>` for a worked subclass.
 """
 
 from __future__ import annotations
 
 import contextlib
+import logging
+import pkgutil
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 from ase import Atoms
 from torch import nn
+
+from popcornn.tools.registry import _register
+
+logger = logging.getLogger(__name__)
 
 
 def _calculator_template(images, from_first_image=True):
@@ -248,3 +257,93 @@ class BasePotential(nn.Module):
             Always, in the base class.
         """
         raise NotImplementedError
+
+
+POTENTIALS: dict[str, type[BasePotential]] = {}
+"""Every potential class by its lower-case name in a config: the built-in ones, each added when its module is first imported, and those added with ``register_potential``."""
+BUILTIN_POTENTIALS = frozenset(
+    module.name for module in pkgutil.iter_modules([str(Path(__file__).parent)])
+) - {"base_potential", "calculator"}
+"""The names of the built-in potentials, which ``register_potential`` cannot replace.
+
+A built-in potential is named by its module in ``popcornn/potentials/``: ``uma.py`` is ``"uma"``."""
+
+
+def register_potential(name: str):
+    r"""Make a potential class usable by name, as a decorator.
+
+    After registration, ``name`` works as ``potential_params: {name: ...}``
+    of a stage and in :func:`~popcornn.potentials.get_potential`. Names are
+    case-insensitive. Import the file that defines the class before building
+    the run that uses the name, since names are looked up then (with
+    ``Popcornn``, before ``optimize_path``). Registering a user name again
+    replaces the earlier class and logs a warning, so that rerunning a
+    notebook cell works. See :ref:`adding your own potential
+    <adding-your-own-potential>`.
+
+    Parameters
+    ----------
+    name : str
+        The potential's name. It cannot be a built-in name
+        (``BUILTIN_POTENTIALS``).
+
+    Returns
+    -------
+    callable
+        A decorator that registers the class it is given under ``name`` and
+        returns it unchanged.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str, or the decorated class is not a subclass of
+        ``BasePotential``.
+    ValueError
+        If ``name`` is a built-in potential's name.
+
+    Examples
+    --------
+    A double well with minima at :math:`(\pm 1, 0)`, registered and built by
+    name:
+
+    >>> import torch
+    >>> from popcornn.potentials import get_potential, register_potential
+    >>> from popcornn.potentials.base_potential import BasePotential, PotentialOutput
+    >>> from popcornn.tools import process_images
+    >>> @register_potential("double_well")
+    ... class DoubleWell(BasePotential):
+    ...     def forward(self, positions):
+    ...         x, y = positions[:, 0], positions[:, 1]
+    ...         energies = ((x**2 - 1) ** 2 + y**2).unsqueeze(-1)
+    ...         forces = self.calculate_conservative_forces(energies, positions)
+    ...         return PotentialOutput(energies=energies, forces=forces)
+    >>> images = process_images(
+    ...     [[-1.0, 0.0], [1.0, 0.0]], device="cpu", dtype=torch.float64
+    ... )
+    >>> potential = get_potential(
+    ...     "double_well",
+    ...     images=images,
+    ...     device=torch.device("cpu"),
+    ...     dtype=torch.float64,
+    ... )
+    >>> potential(images.positions.clone().requires_grad_(True)).energies.squeeze().tolist()
+    [0.0, 0.0]
+    """
+
+    def decorator(potential_class: type[BasePotential]) -> type[BasePotential]:
+        _register(
+            POTENTIALS,
+            BUILTIN_POTENTIALS,
+            name,
+            potential_class,
+            valid=isinstance(potential_class, type)
+            and issubclass(potential_class, BasePotential),
+            expected="the decorated class must be a subclass of BasePotential",
+            caller="register_potential",
+            kind="potential",
+            logger=logger,
+            fold_case=True,
+        )
+        return potential_class
+
+    return decorator

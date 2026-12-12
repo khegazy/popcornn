@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import torch
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("sphere")
 class Sphere(BasePotential):
     r"""A quadratic bowl, :math:`E(x) = \sum_i x_i^2`, in any number of dimensions.
 

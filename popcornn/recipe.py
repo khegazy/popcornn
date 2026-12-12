@@ -20,7 +20,7 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
 from popcornn.popcornn import Popcornn
-from popcornn.potentials import _native_name
+from popcornn.potentials.calculator import _native_name
 
 if TYPE_CHECKING:
     from ase.calculators.calculator import BaseCalculator

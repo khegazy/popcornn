@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import torch
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("schwefel")
 class Schwefel(BasePotential):
     r"""The Schwefel function, a rugged analytic surface in any number of dimensions.
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 import torch
 from ase.data import covalent_radii
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("harmonic")
 class HarmonicPotential(BasePotential):
     r"""A harmonic spring between every pair of atoms, smoothly switched off beyond ``r_max``.
 

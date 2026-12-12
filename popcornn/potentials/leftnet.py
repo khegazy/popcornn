@@ -7,12 +7,13 @@ from ase.data import chemical_symbols
 from torch.nn.functional import one_hot
 from torch_geometric.data import Data
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 # H, C, N and O: the elements of T1x, on which LEFTNet was trained.
 _SUPPORTED_ATOMIC_NUMBERS = (1, 6, 7, 8)
 
 
+@register_potential("leftnet")
 class LeftNetPotential(BasePotential):
     """A LEFTNet equivariant graph neural network potential for molecules of H, C, N and O, loaded from a saved model file.
 

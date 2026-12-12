@@ -29,7 +29,8 @@ from ase import Atoms
 from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.optimization.optimizer import _check_trainable
 from popcornn.paths import get_path
-from popcornn.potentials import _native_name, get_potential
+from popcornn.potentials import get_potential
+from popcornn.potentials.calculator import _native_name
 from popcornn.tools import PathIntegrator, output_to_atoms, process_images
 
 if TYPE_CHECKING:

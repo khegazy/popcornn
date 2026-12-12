@@ -7,9 +7,10 @@ from torch_geometric.utils import to_dense_batch
 
 from popcornn.tools import radius_graph
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("lennard_jones")
 class LennardJones(BasePotential):
     r"""The 12-6 Lennard-Jones pair potential, with the same parameters for every atom pair.
 

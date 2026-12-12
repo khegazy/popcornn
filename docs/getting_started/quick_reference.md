@@ -171,7 +171,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
 | `ValueError: Unknown integrand '<name>'; choose from [...]` | A misspelled integrand name, or a custom integrand registered too late or not at all. | {ref}`loss-functions`, {ref}`custom-integrands` |
-| `ValueError: Cannot handle potential type <name>` | A misspelled potential name, or one that popcornn does not provide. | {doc}`../user_guide/potentials` |
+| `ValueError: Unknown potential '<name>'` | A misspelled potential name, one popcornn does not provide, or your own potential that was not registered before the run was built. The message lists the available names. | {doc}`../user_guide/potentials`, {ref}`adding-your-own-potential` |
 
 Warnings that do not mean failure: {ref}`normal-run-warnings`. All
 symptoms: {doc}`../user_guide/troubleshooting`.

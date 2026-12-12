@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import torch
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("muller_brown")
 class MullerBrown(BasePotential):
     r"""The Müller-Brown surface: three minima connected by two saddle points in two dimensions.
 

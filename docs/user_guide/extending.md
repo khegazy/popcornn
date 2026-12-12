@@ -10,7 +10,7 @@ restraint on a bond length or a potential popcornn does not wrap.
 | An integrand (a loss term or TS loss) | {func}`~popcornn.tools.register_integrand` | {ref}`custom-integrands` |
 | A scheduler | {func}`~popcornn.tools.register_scheduler` | {ref}`custom-schedulers` |
 | An integration envelope | {func}`~popcornn.tools.register_integration_envelope` | {ref}`custom-envelopes` |
-| A potential | an edit of `get_potential` | {ref}`adding-your-own-potential` |
+| A potential | {func}`~popcornn.potentials.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
 | A path representation | an entry in `path_dict` | {ref}`adding-your-own-path-representation` |
 
 Register before {meth}`~popcornn.Popcornn.optimize_path`, in the same
@@ -432,9 +432,11 @@ This example is a two-dimensional double well with minima at $(\pm 1, 0)$
 and a saddle point at the origin:
 
 ```python
+from popcornn.potentials import register_potential
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
 
 
+@register_potential("double_well")
 class DoubleWell(BasePotential):
     """E = height * (x**2 - 1)**2 + y**2, unitless."""
 
@@ -468,20 +470,35 @@ A potential whose energy is a sum of terms can also return
 which the `geodesic` integrand needs;
 `calculate_conservative_forces_decomposed` computes the latter.
 
-To use the potential by name, put the class in a module of
-`popcornn/potentials/` (here `double_well.py`) and add a branch to
-`get_potential` in `popcornn/potentials/__init__.py`:
+The decorator {func}`~popcornn.potentials.register_potential` makes the
+class usable by name, as in the example above; the name is
+case-insensitive. Save the class in a file of your own (here
+`my_potentials.py`), and import that file before building the run, so that the
+decorator has run when the name is looked up:
 
 ```python
-    elif name == "double_well":
-        from .double_well import DoubleWell
+import my_potentials  # noqa: F401  (registers "double_well")
+from popcornn import Popcornn
 
-        return DoubleWell(**kwargs)
+mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
+mep.optimize_path(
+    {
+        "potential_params": {"name": "double_well", "height": 2.0},
+        "integrator_params": {"path_integrand_names": "pvre"},
+        "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
+        "num_optimizer_iterations": 100,
+    }
+)
 ```
 
-Then `potential_params: {name: double_well, height: 2.0}` selects it. There
-is no registration function for potentials, so this edit of the source is
-needed.
+The keys of `potential_params` other than `name` are passed to the
+constructor, so `height: 2.0` reaches `DoubleWell(height=2.0, ...)`. As for
+the integrands, a YAML file that names your potential fails in
+`examples/run.py` with `Unknown potential 'double_well'`, because that script
+does not import your file; use a copy of it that does, as in the script of
+{ref}`custom-integrands`. A built-in name (see
+{ref}`built-in-analytic-potentials`) cannot be registered, and a class that
+does not subclass `BasePotential` raises `TypeError`.
 
 (adding-your-own-path-representation)=
 ## Your own path representation

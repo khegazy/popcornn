@@ -166,8 +166,6 @@ force-exclude = true  # honor excludes even when files are passed explicitly (e.
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
-# get_potential() imports each potential lazily because they are slow to import.
-"popcornn/potentials/__init__.py" = ["PLC0415"]
 "tests/**" = ["ANN", "ARG", "D", "E402", "PTH", "S101"]
 
 [tool.docformatter]

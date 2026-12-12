@@ -11,7 +11,12 @@ from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from fairchem.core.datasets import data_list_collater
 from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
 
-from .base_potential import BasePotential, PotentialOutput, _calculator_template
+from .base_potential import (
+    BasePotential,
+    PotentialOutput,
+    _calculator_template,
+    register_potential,
+)
 
 # The first fairchem-core release whose UMA model runs mixed periodic boundary
 # conditions, such as [True, True, False] for a slab: 2.21.0 ("Allow mixed
@@ -47,6 +52,7 @@ def _check_mixed_pbc(pbc):
     )
 
 
+@register_potential("uma")
 class UMAPotential(BasePotential):
     """A UMA (Universal Model for Atoms) potential from Meta, run through fairchem: loaded by name, or taken from your own ``FAIRChemCalculator``.
 

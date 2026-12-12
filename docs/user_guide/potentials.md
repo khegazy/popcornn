@@ -133,7 +133,7 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `pyg-lib` (see the note below). | Molecules only; periodic systems with your `MACECalculator` (Python). |
 | `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install "orb-models>=0.6"` (tested with 0.6.2 and 0.7.0). The weights download from Orbital Materials at first use. | Molecules and periodic systems, with `pbc` all True or all False. |
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only; periodic systems with your `MLAseCalculator` (Python). |
-| `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
+| `leftnet` | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
 | `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
 
 "Molecules only" means that the wrapper builds the list of neighboring

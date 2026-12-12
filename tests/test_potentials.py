@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.metadata
+import logging
+import sys
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -17,9 +19,22 @@ from ase.neighborlist import NeighborList
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 from popcornn.paths import get_path
-from popcornn.potentials import get_potential
+from popcornn.potentials import _potential_class, get_potential, register_potential
+from popcornn.potentials.base_potential import (
+    BUILTIN_POTENTIALS,
+    POTENTIALS,
+    BasePotential,
+    PotentialOutput,
+)
 from popcornn.tools import process_images
-from tests import IMAGES_DIR, REFERENCE_TOL
+from tests import (
+    CPU,
+    IMAGES_DIR,
+    MB_ENDPOINTS,
+    REFERENCE_TOL,
+    mb_popcornn,
+    mb_stage,
+)
 
 if TYPE_CHECKING:
     from ase import Atoms
@@ -973,14 +988,132 @@ def test_potential_rejects_unknown_keyword(key, dtype, device):
         )
 
 
-@pytest.mark.parametrize("name", ["escaip", "chgnet", "not_a_potential"])
+@pytest.fixture
+def potential_registry():
+    """The potential registry, restored after the test so that no registration outlives it.
+
+    The dict is restored in place, since ``popcornn.potentials`` and
+    ``base_potential`` hold the same object.
+    """
+    saved = dict(POTENTIALS)
+    yield POTENTIALS
+    POTENTIALS.clear()
+    POTENTIALS.update(saved)
+
+
+class Bowl(BasePotential):
+    """The energy ``x**2 + y**2``, for registering under test names."""
+
+    def forward(self, positions):
+        energies = (positions**2).sum(dim=-1, keepdim=True)
+        forces = self.calculate_conservative_forces(energies, positions)
+        return PotentialOutput(energies=energies, forces=forces)
+
+
+def test_registered_potential_is_found_and_runs_in_a_stage(
+    potential_registry, cheap_integrator_params
+):
+    """A class registered with the decorator is returned by ``get_potential``,
+    whatever the case of the name, and a stage's ``potential_params`` builds it."""
+
+    @register_potential("Test_Bowl")
+    class RegisteredBowl(Bowl):
+        pass
+
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    assert potential_registry["test_bowl"] is RegisteredBowl
+    for name in ("test_bowl", "TEST_BOWL"):
+        potential = get_potential(name, images=images, device=CPU, dtype=torch.float64)
+        assert type(potential) is RegisteredBowl
+    mep = mb_popcornn(quiet=True)
+    mep.optimize_path(mb_stage(cheap_integrator_params, potential="Test_Bowl"))
+    assert type(mep.path.potential) is RegisteredBowl
+
+
+@pytest.mark.parametrize("name", ["uma", "UMA", "orb", "muller_brown"])
+def test_register_potential_refuses_a_built_in_name(
+    name, potential_registry, monkeypatch
+):
+    """A built-in name is refused, also while its module is not imported yet,
+    which is when only ``BUILTIN_POTENTIALS`` knows it; the refusal does not import the module."""
+    monkeypatch.delitem(potential_registry, name.lower(), raising=False)
+    module = f"popcornn.potentials.{name.lower()}"
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    with pytest.raises(ValueError, match="built-in potential's name"):
+        register_potential(name)(Bowl)
+    assert name.lower() not in potential_registry
+    assert module not in sys.modules
+
+
+def test_register_potential_again_replaces_with_a_warning(potential_registry, caplog):
+    """Registering a user name again replaces the class and warns."""
+    register_potential("test_bowl")(Bowl)
+
+    class OtherBowl(Bowl):
+        pass
+
+    with caplog.at_level(logging.WARNING, logger="popcornn"):
+        register_potential("test_bowl")(OtherBowl)
+    assert potential_registry["test_bowl"] is OtherBowl
+    assert any("'test_bowl'" in r.getMessage() for r in caplog.records)
+
+
+def test_register_potential_rejects_bad_input(potential_registry):
+    """A name that is not a str, and anything but a ``BasePotential`` subclass, raise."""
+    with pytest.raises(TypeError, match="name must be a str"):
+        register_potential(3)(Bowl)
+    for not_a_potential in (object, int, "Bowl"):
+        with pytest.raises(TypeError, match="subclass of BasePotential"):
+            register_potential("test_bad")(not_a_potential)
+    assert "test_bad" not in potential_registry
+
+
+@pytest.mark.parametrize("name", ["left", "escaip", "chgnet", "not_a_potential"])
 def test_unknown_potential_name_raises(name):
-    """A name popcornn does not provide raises a clear ``ValueError``; ``escaip`` and
-    ``chgnet`` were removed (one could not be imported, the other was a stub)."""
+    """A name popcornn does not provide raises a clear ``ValueError`` that lists
+    the available names and points to ``register_potential``; ``escaip`` and
+    ``chgnet`` were removed (one could not be imported, the other was a stub),
+    and so was the ``left`` name of ``leftnet``."""
     images = process_images(
         str(IMAGES_DIR / "sphere.json"), device=torch.device("cpu"), dtype=torch.float64
     )
-    with pytest.raises(ValueError, match=f"Cannot handle potential type {name}"):
+    with pytest.raises(ValueError, match=f"Unknown potential '{name}'") as error:
         get_potential(
             name, images=images, device=torch.device("cpu"), dtype=torch.float64
         )
+    assert "muller_brown" in str(error.value)
+    assert "register_potential" in str(error.value)
+
+
+def test_builtin_potentials_are_the_modules_of_the_potentials_folder():
+    """The built-in names are the 15 potential modules, which is what a
+    new potential module must be added to (and its class decorated)."""
+    assert {
+        "ani",
+        "constant",
+        "harmonic",
+        "leftnet",
+        "lennard_jones",
+        "mace",
+        "morse",
+        "muller_brown",
+        "newtonnet",
+        "orb",
+        "repel",
+        "schwefel",
+        "sphere",
+        "uma",
+        "wolfe_schlegel",
+    } == BUILTIN_POTENTIALS
+
+
+@pytest.mark.parametrize("name", sorted(BUILTIN_POTENTIALS))
+def test_builtin_name_resolves_to_a_class_of_its_module(name):
+    """Each built-in name finds a class defined in the module of that name,
+    registered by its own decorator; an MLIP whose package is missing is skipped."""
+    try:
+        potential_class = _potential_class(name)
+    except ImportError as error:
+        pytest.skip(f"{name}: {error}")
+    assert potential_class.__module__ == f"popcornn.potentials.{name}"
+    assert POTENTIALS[name] is potential_class

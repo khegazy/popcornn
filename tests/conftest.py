@@ -117,7 +117,7 @@ def native_lennard_jones(monkeypatch):
     Its native potential is ``NativeLennardJones``. Undone after the test.
     """
     monkeypatch.setitem(
-        potentials._NATIVE_CALCULATORS,
+        potentials.calculator._NATIVE_CALCULATORS,
         ("tests", "PopcornnLennardJonesCalculator"),
         "test_lennard_jones",
     )

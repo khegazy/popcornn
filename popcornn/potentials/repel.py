@@ -11,11 +11,12 @@ from torch_geometric.utils import to_dense_batch
 
 from popcornn.tools import radius_graph
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 logger = logging.getLogger(__name__)
 
 
+@register_potential("repel")
 class RepelPotential(BasePotential):
     r"""Soft pairwise repulsion for geodesic interpolation, a clash-free first guess of the path.
 

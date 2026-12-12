@@ -12,6 +12,7 @@ from .base_potential import (
     PotentialOutput,
     _calculator_template,
     _frozen_weights,
+    register_potential,
 )
 
 
@@ -26,6 +27,7 @@ def _default_dtype(dtype):
         torch.set_default_dtype(previous)
 
 
+@register_potential("orb")
 class OrbPotential(BasePotential):
     """An Orb graph neural network potential, loaded by name through ``orb-models``.
 

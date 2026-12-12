@@ -5,9 +5,10 @@ from __future__ import annotations
 import torch
 from ase.data import covalent_radii
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("morse")
 class MorsePotential(BasePotential):
     r"""A Morse potential between every pair of atoms, with unit well depth.
 

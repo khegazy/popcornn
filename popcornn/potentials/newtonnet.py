@@ -9,9 +9,15 @@ from newtonnet.data.neighbors import RadiusGraph
 from newtonnet.utils.ase_interface import MLAseCalculator
 from torch_geometric.data import Batch, Data
 
-from .base_potential import BasePotential, PotentialOutput, _frozen_weights
+from .base_potential import (
+    BasePotential,
+    PotentialOutput,
+    _frozen_weights,
+    register_potential,
+)
 
 
+@register_potential("newtonnet")
 class NewtonNetPotential(BasePotential):
     """A NewtonNet message-passing potential for molecules, loaded from a NewtonNet checkpoint.
 

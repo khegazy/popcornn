@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import torch
 
-from .base_potential import BasePotential, PotentialOutput
+from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
+@register_potential("constant")
 class Constant(BasePotential):
     """A flat potential: the energy ``scale`` and zero force everywhere.
 

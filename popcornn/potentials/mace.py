@@ -12,9 +12,11 @@ from .base_potential import (
     PotentialOutput,
     _calculator_template,
     _frozen_weights,
+    register_potential,
 )
 
 
+@register_potential("mace")
 class MacePotential(BasePotential):
     """A MACE equivariant message-passing potential, loaded from a saved model file.
 
