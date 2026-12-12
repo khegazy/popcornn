@@ -40,7 +40,7 @@ Where the limits come from
 
 What no case here can see
     - A sign error in the velocity, since |F·(-v)| = |F·v|.
-    - A bug in ``MLPpath`` that keeps the endpoints pinned (for example a wrong
+    - A bug in ``MLP`` that keeps the endpoints pinned (for example a wrong
       hidden layer) in the integration cases, because the reference uses the same
       path; the zero-weight reference checks catch bugs in ∂x/∂b. A bug that
       unpins an endpoint is caught: eq. (2) assumes ∂x/∂θ = 0 there.
@@ -71,7 +71,7 @@ from popcornn.tools import PathIntegrator
 from tests import IMAGES_DIR, REFERENCE_TOL, TEST_SEED, make_path, starting_mesh
 
 if TYPE_CHECKING:
-    from popcornn.paths import MLPpath
+    from popcornn.paths import MLP
 
 # Test system: (image file, potential name), as make_path takes them.
 SYSTEMS = {
@@ -122,7 +122,7 @@ class ExactReference(NamedTuple):
     state_dict: dict[str, torch.Tensor]  # the path's weights, float64, CPU
 
 
-def _turning_point_terms(path: MLPpath) -> ExactReference:
+def _turning_point_terms(path: MLP) -> ExactReference:
     """L from eq. (1) and ∂L/∂θ from eq. (2) for a float64 CPU path, without quadrature.
 
     Turning points are bracketed by sign changes of dE/dt on a grid and refined
@@ -204,7 +204,7 @@ def _exact_reference(system: str, weights: str) -> ExactReference:
         raise ValueError(msg)
     # Cached, so first computed inside whichever test runs first: seed a forked
     # CPU generator so the weights do not depend on test order, and leave every
-    # global generator as the conftest set it. MLPpath creates its layers on the
+    # global generator as the conftest set it. MLP creates its layers on the
     # CPU, so only the CPU generator is seeded;
     # torch.manual_seed would also reseed the CUDA generators, which fork_rng
     # (devices=[]) does not restore.

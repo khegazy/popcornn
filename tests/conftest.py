@@ -5,7 +5,9 @@ Holds what every test module relies on, so it is defined once:
 - test ids that name data files by file name (``pytest_make_parametrize_id``);
 - the same random state at the start of every test (``_seed_rng``);
 - a pinned ``max_batch`` in every ``PathIntegrator``
-  (``_forbid_unpinned_max_batch``).
+  (``_forbid_unpinned_max_batch``);
+- the potential and path registries, restored after a test that registers in
+  them (``potential_registry``, ``path_registry``).
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ import pytest
 import torch
 
 from popcornn import potentials
+from popcornn.paths import PATHS
+from popcornn.potentials import POTENTIALS
 from popcornn.tools import PathIntegrator
 from tests import (
     IMAGES_DIR,
@@ -110,6 +114,30 @@ def dtype(request):
     return request.param
 
 
+def _restored(registry: dict):
+    """Yield ``registry``, then put its entries back as they were.
+
+    The dict is restored in place, since the package and the base-class module
+    that define it hold the same object.
+    """
+    saved = dict(registry)
+    yield registry
+    registry.clear()
+    registry.update(saved)
+
+
+@pytest.fixture
+def potential_registry():
+    """``POTENTIALS``, restored after the test so that no registration outlives it."""
+    yield from _restored(POTENTIALS)
+
+
+@pytest.fixture
+def path_registry():
+    """``PATHS``, restored after the test so that no registration outlives it."""
+    yield from _restored(PATHS)
+
+
 @pytest.fixture
 def native_lennard_jones(monkeypatch):
     """Register ``PopcornnLennardJonesCalculator`` as a calculator popcornn runs natively, and return its class.
@@ -121,16 +149,7 @@ def native_lennard_jones(monkeypatch):
         ("tests", "PopcornnLennardJonesCalculator"),
         "test_lennard_jones",
     )
-    potential_class = potentials._potential_class
-    monkeypatch.setattr(
-        potentials,
-        "_potential_class",
-        lambda name: (
-            NativeLennardJones
-            if name == "test_lennard_jones"
-            else potential_class(name)
-        ),
-    )
+    monkeypatch.setitem(POTENTIALS, "test_lennard_jones", NativeLennardJones)
     return PopcornnLennardJonesCalculator
 
 

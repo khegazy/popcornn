@@ -4,17 +4,22 @@ A path is the continuous curve of configurations from the reactant to the
 product that popcornn optimizes. :class:`~popcornn.paths.base_path.BasePath`
 evaluates it, attaches a potential to it and locates the transition state
 on it; subclasses only say how a configuration is computed from the path
-parameter.
+parameter. ``PATHS`` holds the path classes by name; ``register_path`` adds a
+user's own, and registers the built-in ones too.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import torch
 
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
 from popcornn.tools import Images, SamplesCache, wrap_positions
+from popcornn.tools.registry import _builtin_names, _register
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -638,3 +643,93 @@ class BasePath(torch.nn.Module):
         if n_atoms is None:
             return torch.linalg.norm(f)
         return torch.linalg.norm(f.reshape(n_atoms, 3), dim=-1).max()
+
+
+PATHS: dict[str, type[BasePath]] = {}
+"""Every path class by its lower-case name in a config: the built-in ones, each added when its module is imported, and those added with ``register_path``."""
+BUILTIN_PATHS = _builtin_names(__package__, {"base_path"})
+"""The names of the built-in paths, which ``register_path`` cannot replace.
+
+A built-in path is named by its module in ``popcornn/paths/``: ``mlp.py`` is ``"mlp"``."""
+
+
+def register_path(name: str):
+    r"""Make a path class usable by name, as a decorator.
+
+    After registration, ``name`` works as ``path_params: {name: ...}`` and in
+    :func:`~popcornn.paths.get_path`. Names are case-insensitive. Import the
+    file that defines the class before building the run that uses the name,
+    since names are looked up then (with ``Popcornn``, when it is created).
+    Registering a user name again replaces the earlier class and logs a
+    warning, so that rerunning a notebook cell works. See :ref:`adding your
+    own path <adding-your-own-path-representation>`.
+
+    Parameters
+    ----------
+    name : str
+        The path's name. It cannot be a built-in name (``BUILTIN_PATHS``),
+        unless the class is that built-in's own, defined in the module of that
+        name in ``popcornn/paths/``; this is how the built-in paths register
+        themselves.
+
+    Returns
+    -------
+    callable
+        A decorator that registers the class it is given under ``name`` and
+        returns it unchanged.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is not a str (also when the decorator is written without
+        the name, ``@register_path``), or the decorated class is not a
+        subclass of ``BasePath``.
+    ValueError
+        If ``name`` is a built-in path's name and the class is not that
+        built-in's own.
+
+    Examples
+    --------
+    The straight line plus a parabolic bend whose size is fixed, registered
+    and built by name:
+
+    >>> import torch
+    >>> from popcornn.paths import get_path, register_path
+    >>> from popcornn.paths.base_path import BasePath
+    >>> from popcornn.tools import process_images
+    >>> @register_path("bent_line")
+    ... class BentLine(BasePath):
+    ...     def get_positions(self, time):
+    ...         line = self.initial_position + time * (
+    ...             self.final_position - self.initial_position
+    ...         )
+    ...         return line + 4 * time * (1 - time)
+    >>> cpu, dtype = torch.device("cpu"), torch.float64
+    >>> images = process_images([[0.0, 0.0], [1.0, 0.0]], device=cpu, dtype=dtype)
+    >>> path = get_path("bent_line", images=images, device=cpu, dtype=dtype)
+    >>> path.get_positions(torch.tensor([[0.0], [0.5], [1.0]], dtype=dtype)).tolist()
+    [[0.0, 0.0], [1.5, 1.0], [1.0, 0.0]]
+    """
+    if isinstance(name, type):  # @register_path without a name
+        raise TypeError(
+            "register_path: give the path's name, "
+            f"@register_path('name'); got the class {name.__name__}."
+        )
+
+    def decorator(path_class: type[BasePath]) -> type[BasePath]:
+        _register(
+            PATHS,
+            BUILTIN_PATHS,
+            name,
+            path_class,
+            valid=isinstance(path_class, type) and issubclass(path_class, BasePath),
+            expected="the decorated class must be a subclass of BasePath",
+            caller="register_path",
+            kind="path",
+            logger=logger,
+            fold_case=True,
+            package=__package__,
+        )
+        return path_class
+
+    return decorator

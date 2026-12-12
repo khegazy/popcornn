@@ -7,11 +7,12 @@ import math
 import torch
 from torch import nn
 
-from .base_path import BasePath
-from .linear import LinearPath
+from .base_path import BasePath, register_path
+from .linear import Linear
 
 
-class SoftOneHotPath(BasePath):
+@register_path("soft_one_hot")
+class SoftOneHot(BasePath):
     r"""An experimental path whose correction is a weighted sum of normalized Gaussian bumps with trainable centers and width.
 
     The configuration at path parameter ``t`` is
@@ -35,7 +36,7 @@ class SoftOneHotPath(BasePath):
     ``t``. Because the logit of every bump is a downward parabola in :math:`z`, a
     bump can only move or change width; it cannot turn into a step or a
     bowl. The endpoints are fixed as in
-    :class:`~popcornn.paths.MLPpath`, and coordinates of fixed atoms
+    :class:`~popcornn.paths.MLP`, and coordinates of fixed atoms
     follow the base path.
 
     At initialization the centers are evenly spaced, :math:`c_i` from -1 to 1 with
@@ -77,7 +78,7 @@ class SoftOneHotPath(BasePath):
             trained.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            :class:`~popcornn.paths.LinearPath`.
+            :class:`~popcornn.paths.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.paths.base_path.BasePath` (and to the
@@ -92,7 +93,7 @@ class SoftOneHotPath(BasePath):
         self.n = int(n)
         if self.n < 2:
             raise ValueError(
-                f"SoftOneHotPath needs n >= 2 bumps, since the initial centers are "
+                f"SoftOneHot needs n >= 2 bumps, since the initial centers are "
                 f"spaced 2 / (n - 1) apart; got n={n!r}."
             )
         self.k = float(k)
@@ -108,7 +109,7 @@ class SoftOneHotPath(BasePath):
 
         self.to(self.device)
 
-        self.base = base if base is not None else LinearPath(**kwargs)
+        self.base = base if base is not None else Linear(**kwargs)
 
     def get_positions(self, time):
         """Compute the configuration at each value of the path parameter.

@@ -108,7 +108,7 @@ entry is a short diagnosis; follow its link for the details and the fix.
   `path_params`, and when a stage is built for the stage's keys. A
   `ts_region_loss` without `window` also raises `TypeError`. See
   {ref}`configuration-reference`.
-- **`ValueError: The 'linear' path (LinearPath) has no trainable
+- **`ValueError: The 'linear' path (Linear) has no trainable
   parameters`.** The `linear` path cannot be optimized or fitted to
   intermediate images. See {ref}`linear`.
 - **`ValueError: The integrator has no integrands`.** Set

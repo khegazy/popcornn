@@ -11,15 +11,13 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import pkgutil
 from dataclasses import dataclass
-from pathlib import Path
 
 import torch
 from ase import Atoms
 from torch import nn
 
-from popcornn.tools.registry import _register
+from popcornn.tools.registry import _builtin_names, _register
 
 logger = logging.getLogger(__name__)
 
@@ -261,9 +259,7 @@ class BasePotential(nn.Module):
 
 POTENTIALS: dict[str, type[BasePotential]] = {}
 """Every potential class by its lower-case name in a config: the built-in ones, each added when its module is first imported, and those added with ``register_potential``."""
-BUILTIN_POTENTIALS = frozenset(
-    module.name for module in pkgutil.iter_modules([str(Path(__file__).parent)])
-) - {"base_potential", "calculator"}
+BUILTIN_POTENTIALS = _builtin_names(__package__, {"base_potential", "calculator"})
 """The names of the built-in potentials, which ``register_potential`` cannot replace.
 
 A built-in potential is named by its module in ``popcornn/potentials/``: ``uma.py`` is ``"uma"``."""
@@ -352,11 +348,7 @@ def register_potential(name: str):
             kind="potential",
             logger=logger,
             fold_case=True,
-            # A built-in registers itself when its module is imported: the
-            # class is defined in the module named after the name.
-            builtin=isinstance(name, str)
-            and getattr(potential_class, "__module__", None)
-            == f"{__package__}.{name.lower()}",
+            package=__package__,
         )
         return potential_class
 

@@ -130,7 +130,7 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     # three, so they cannot catch an error. The frames carry no energies by
     # design; nothing in popcornn reads them (#96).
 
-    # [3] Endpoints are pinned by the (1 - t) t factor in MLPpath.get_positions.
+    # [3] Endpoints are pinned by the (1 - t) t factor in MLP.get_positions.
     # The only error is rounding in initial + t (final - initial) at t = 1:
     # worst 2.2e-16 Å over starting meshes 0-9, so the limit is 5e-15 Å
     # (smallest {1,2,5}x10^k >= 10x the worst).

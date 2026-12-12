@@ -5,8 +5,8 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from .base_path import BasePath
-from .linear import LinearPath
+from .base_path import BasePath, register_path
+from .linear import Linear
 
 # _SharpActivation needs to know whether an activation saturates. A bounded
 # activation (one that levels off at a constant for large |z|) is sharpened
@@ -28,7 +28,7 @@ class _TemperedSoftmax(nn.Module):
     The outputs at each point sum to 1. The larger ``tau``, the more the
     unit with the largest input dominates, so that each unit is active only
     on its own range of the path parameter. No path in popcornn uses this
-    class: ``MLPpath(activation="softmax")`` uses ``_SquaredSoftmax``.
+    class: ``MLP(activation="softmax")`` uses ``_SquaredSoftmax``.
     """
 
     def __init__(self, tau: float = 1.0):
@@ -56,7 +56,7 @@ class _TemperedSoftmax(nn.Module):
 class _SquaredSoftmax(nn.Module):
     r"""Softmax of the negative squared inputs over the hidden units, :math:`h = \mathrm{softmax}(-\tau z^2)`.
 
-    This is the activation of ``MLPpath(activation="softmax")``. The outputs
+    This is the activation of ``MLP(activation="softmax")``. The outputs
     at each point sum to 1, and the unit whose input is closest to zero gets
     the largest weight. Since each hidden unit's input is a linear function
     of the path parameter, each unit is strongest near the ``t`` where its
@@ -102,7 +102,7 @@ class _SharpActivation(nn.Module):
       slope.
 
     The weights and their initialization are unchanged.
-    ``MLPpath(kappa=...)`` uses this class when ``kappa`` is not 1.
+    ``MLP(kappa=...)`` uses this class when ``kappa`` is not 1.
     """
 
     def __init__(
@@ -141,7 +141,8 @@ class _SharpActivation(nn.Module):
         return f"kappa={self.kappa}, bounded={self.bounded}"
 
 
-class MLPpath(BasePath):
+@register_path("mlp")
+class MLP(BasePath):
     r"""The neural-network path: a straight line plus a learned correction that vanishes at both ends.
 
     The configuration at path parameter ``t`` is
@@ -217,7 +218,7 @@ class MLPpath(BasePath):
             about 10 or more gives each hidden unit its own range of ``t``.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            :class:`~popcornn.paths.LinearPath`.
+            :class:`~popcornn.paths.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.paths.base_path.BasePath` (and to the
@@ -293,7 +294,7 @@ class MLPpath(BasePath):
         )
         self.mlp.to(self.device)
 
-        self.base = base if base is not None else LinearPath(**kwargs)
+        self.base = base if base is not None else Linear(**kwargs)
 
     def get_positions(self, time: float):
         """Compute the configuration at each value of the path parameter.

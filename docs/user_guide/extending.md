@@ -11,7 +11,7 @@ restraint on a bond length or a potential popcornn does not wrap.
 | A scheduler | {func}`~popcornn.tools.register_scheduler` | {ref}`custom-schedulers` |
 | An integration envelope | {func}`~popcornn.tools.register_integration_envelope` | {ref}`custom-envelopes` |
 | A potential | {func}`~popcornn.potentials.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
-| A path representation | an entry in `path_dict` | {ref}`adding-your-own-path-representation` |
+| A path representation | {func}`~popcornn.paths.register_path` (a decorator) | {ref}`adding-your-own-path-representation` |
 
 Register before {meth}`~popcornn.Popcornn.optimize_path`, in the same
 Python process (or, if you build a {class}`~popcornn.tools.PathIntegrator`
@@ -501,7 +501,7 @@ does not import your file; use a copy of it that does, as in the script of
 does not subclass `BasePotential` raises `TypeError`.
 
 (adding-your-own-path-representation)=
-## Your own path representation
+## Your own path
 
 A path representation is a subclass of
 {class}`~popcornn.paths.base_path.BasePath` that implements
@@ -512,10 +512,12 @@ This example adds a trainable parabolic bend to the straight line:
 ```python
 import torch
 
+from popcornn.paths import register_path
 from popcornn.paths.base_path import BasePath
 
 
-class BendPath(BasePath):
+@register_path("bend")
+class Bend(BasePath):
     """The straight line plus a trainable parabolic bend, zero at both ends."""
 
     def __init__(self, **kwargs):
@@ -544,16 +546,15 @@ A representation must:
   boolean mask `self.fix_positions` (shape `[D]`), since `BasePath` does not
   do this for you.
 
-To use it by name, add it to `path_dict`, the dictionary that
-{func}`~popcornn.paths.get_path` looks names up in. Either add an entry to
-`path_dict` in `popcornn/paths/__init__.py`, or add one at run time, before
-building `Popcornn`:
+The decorator {func}`~popcornn.paths.register_path` makes the class usable by
+name, as in the example above; the name is case-insensitive. Save the class
+in a file of your own (here `my_paths.py`), and import that file before
+building `Popcornn`, so that the decorator has run when the name is looked
+up:
 
 ```python
+import my_paths  # noqa: F401  (registers "bend")
 from popcornn import Popcornn
-from popcornn.paths import path_dict
-
-path_dict["bend"] = BendPath
 
 mep = Popcornn(
     images=[[-0.558, 1.442], [0.623, 0.028]],
@@ -571,6 +572,13 @@ mep.optimize_path(
     }
 )
 ```
+
+The keys of `path_params` other than `name` are passed to the constructor.
+As for potentials, a YAML file that names your path fails in
+`examples/run.py` with `Unknown path 'bend'`, because that script does not
+import your file. A built-in name (see {ref}`available-representations`)
+cannot be registered, and a class that does not subclass `BasePath` raises
+`TypeError`.
 
 `BasePath` provides the rest: `forward` evaluates the path at any `t` and,
 on request, its {term}`velocity` $\mathrm{d}x/\mathrm{d}t$ (by autograd)

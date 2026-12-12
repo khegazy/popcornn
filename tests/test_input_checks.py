@@ -18,7 +18,7 @@ from tests import MB_IMAGES, make_path, ts_integrator, ts_optimizer
 
 # The error for a path without parameters, which names the path, in place of
 # torch.optim's "optimizer got an empty parameter list".
-NO_PARAMETERS = r"The 'linear' path \(LinearPath\) has no trainable parameters"
+NO_PARAMETERS = r"The 'linear' path \(Linear\) has no trainable parameters"
 
 
 def _stage(cheap_integrator_params: dict) -> dict:

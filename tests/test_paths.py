@@ -1,14 +1,26 @@
 from __future__ import annotations
 
+import importlib
 import logging
+import sys
 
 import pytest
 import torch
 
-from popcornn.paths import get_path
+from popcornn import Popcornn
+from popcornn.paths import (
+    BUILTIN_PATHS,
+    MLP,
+    PATHS,
+    Linear,
+    get_path,
+    register_path,
+)
+from popcornn.paths.base_path import BasePath
 from popcornn.potentials import get_potential
 from popcornn.tools import process_images
-from tests import IMAGES_DIR
+from popcornn.tools.registry import _lookup
+from tests import CPU, IMAGES_DIR, MB_ENDPOINTS, mb_stage
 
 
 def test_linear(dtype, device):
@@ -222,7 +234,7 @@ def test_mlp(dtype, device, caplog):
     # get_path logs one model summary per path built (4 above), at DEBUG
     summaries = [r.getMessage() for r in caplog.records if r.name == "popcornn.paths"]
     assert len(summaries) == 4
-    assert all(m.startswith("Built path:\nMLPpath(") for m in summaries)
+    assert all(m.startswith("Built path:\nMLP(") for m in summaries)
 
 
 # TODO: Implement test for input reshape
@@ -688,3 +700,118 @@ def test_set_potential(path_name, dtype, device):
         atol=1e-5,
     )
     assert path_output.forces_decomposed.grad_fn is not None
+
+
+def test_registered_path_is_found_and_runs_in_a_stage(
+    path_registry, cheap_integrator_params
+):
+    """A class registered with the decorator is returned by ``get_path``,
+    whatever the case of the name, and a ``Popcornn``'s ``path_params`` builds it."""
+
+    @register_path("Test_MLP")
+    class RegisteredMLP(MLP):
+        pass
+
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    assert path_registry["test_mlp"] is RegisteredMLP
+    for name in ("test_mlp", "TEST_MLP"):
+        path = get_path(name, images=images, device=CPU, dtype=torch.float64)
+        assert type(path) is RegisteredMLP
+    mep = Popcornn(
+        images=MB_ENDPOINTS,
+        path_params={"name": "Test_MLP", "width": 8, "depth": 2},
+        device="cpu",
+        dtype="float64",
+        quiet=True,
+    )
+    mep.optimize_path(mb_stage(cheap_integrator_params))
+    assert type(mep.path) is RegisteredMLP
+
+
+@pytest.mark.parametrize("name", ["mlp", "MLP", "linear", "soft_one_hot"])
+def test_register_path_refuses_a_built_in_name(name, path_registry, monkeypatch):
+    """A built-in name is refused, also while its module is not imported yet,
+    which is when only ``BUILTIN_PATHS`` knows it; the refusal does not import the module."""
+    monkeypatch.delitem(path_registry, name.lower(), raising=False)
+    module = f"popcornn.paths.{name.lower()}"
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    with pytest.raises(ValueError, match="built-in path's name"):
+        register_path(name)(BasePath)
+    assert name.lower() not in path_registry
+    assert module not in sys.modules
+
+
+def test_a_built_in_class_cannot_take_another_built_in_name(path_registry, monkeypatch):
+    """Only a built-in's own class registers under its name: ``Linear``
+    under ``"mlp"`` is refused, also while ``mlp`` is not imported yet and so
+    would otherwise be free to take."""
+    monkeypatch.delitem(path_registry, "mlp", raising=False)
+    monkeypatch.delitem(sys.modules, "popcornn.paths.mlp", raising=False)
+    with pytest.raises(ValueError, match="built-in path's name"):
+        register_path("mlp")(Linear)
+    assert "mlp" not in path_registry
+
+
+def test_register_path_again_replaces_with_a_warning(path_registry, caplog):
+    """Registering a user name again replaces the class and warns."""
+    register_path("test_line")(Linear)
+
+    class OtherLine(Linear):
+        pass
+
+    with caplog.at_level(logging.WARNING, logger="popcornn"):
+        register_path("test_line")(OtherLine)
+    assert path_registry["test_line"] is OtherLine
+    assert any("'test_line'" in r.getMessage() for r in caplog.records)
+
+
+def test_register_path_rejects_bad_input(path_registry):
+    """A name that is not a str, and anything but a ``BasePath`` subclass, raise."""
+    with pytest.raises(TypeError, match="name must be a str"):
+        register_path(3)(Linear)
+    with pytest.raises(TypeError, match=r"@register_path\('name'\)"):
+        register_path(Linear)  # the decorator written without its name
+    for not_a_path in (object, int, "Linear"):
+        with pytest.raises(TypeError, match="subclass of BasePath"):
+            register_path("test_bad")(not_a_path)
+    assert "test_bad" not in path_registry
+
+
+def test_unknown_path_name_raises():
+    """A name popcornn does not provide raises a clear ``ValueError`` that lists
+    the available names and points to ``register_path``."""
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    with pytest.raises(ValueError, match="Unknown path 'not_a_path'") as error:
+        get_path("not_a_path", images=images, device=CPU, dtype=torch.float64)
+    assert "planted_softmax" in str(error.value)
+    assert "register_path" in str(error.value)
+
+
+def test_reloading_a_built_in_module_registers_its_class_again(path_registry):
+    """``importlib.reload`` of a built-in's module (as autoreload does) is not
+    refused as a registration under a built-in name; the registry then holds the
+    reloaded class. The module's names are put back, since other tests hold its
+    original class."""
+    module = importlib.import_module("popcornn.paths.linear")
+    original = dict(vars(module))
+    try:
+        importlib.reload(module)
+        assert module.Linear is not original["Linear"]
+        assert path_registry["linear"] is module.Linear
+    finally:
+        vars(module).update(original)
+
+
+def test_builtin_paths_are_the_modules_of_the_paths_folder():
+    """The built-in names are the 4 path modules, which is what a new path
+    module must be added to (and its class decorated)."""
+    assert {"linear", "mlp", "planted_softmax", "soft_one_hot"} == BUILTIN_PATHS
+
+
+@pytest.mark.parametrize("name", sorted(BUILTIN_PATHS))
+def test_builtin_name_resolves_to_a_class_of_its_module(name):
+    """Each built-in name finds a class defined in the module of that name,
+    registered by its own decorator."""
+    path_class = _lookup(PATHS, BUILTIN_PATHS, name, "popcornn.paths", "path")
+    assert path_class.__module__ == f"popcornn.paths.{name}"
+    assert PATHS[name] is path_class

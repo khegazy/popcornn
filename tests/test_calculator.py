@@ -114,8 +114,8 @@ def test_failing_native_route_raises(monkeypatch, native_lennard_jones):
     images = process_images(LJ13, device=CPU, dtype=torch.float64)
 
     def build(potential_class):
-        monkeypatch.setattr(
-            potentials, "_potential_class", lambda name: potential_class
+        monkeypatch.setitem(
+            potentials.POTENTIALS, "test_lennard_jones", potential_class
         )
         return get_potential(
             calculator=native_lennard_jones(),

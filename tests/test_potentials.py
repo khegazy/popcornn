@@ -19,7 +19,7 @@ from ase.neighborlist import NeighborList
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 from popcornn.paths import get_path
-from popcornn.potentials import _potential_class, get_potential, register_potential
+from popcornn.potentials import get_potential, register_potential
 from popcornn.potentials.base_potential import (
     BUILTIN_POTENTIALS,
     POTENTIALS,
@@ -28,6 +28,7 @@ from popcornn.potentials.base_potential import (
 )
 from popcornn.potentials.morse import Morse
 from popcornn.tools import process_images
+from popcornn.tools.registry import _lookup
 from tests import (
     CPU,
     IMAGES_DIR,
@@ -989,19 +990,6 @@ def test_potential_rejects_unknown_keyword(key, dtype, device):
         )
 
 
-@pytest.fixture
-def potential_registry():
-    """The potential registry, restored after the test so that no registration outlives it.
-
-    The dict is restored in place, since ``popcornn.potentials`` and
-    ``base_potential`` hold the same object.
-    """
-    saved = dict(POTENTIALS)
-    yield POTENTIALS
-    POTENTIALS.clear()
-    POTENTIALS.update(saved)
-
-
 class Bowl(BasePotential):
     """The energy ``x**2 + y**2``, for registering under test names."""
 
@@ -1143,7 +1131,9 @@ def test_builtin_name_resolves_to_a_class_of_its_module(name):
     """Each built-in name finds a class defined in the module of that name,
     registered by its own decorator; an MLIP whose package is missing is skipped."""
     try:
-        potential_class = _potential_class(name)
+        potential_class = _lookup(
+            POTENTIALS, BUILTIN_POTENTIALS, name, "popcornn.potentials", "potential"
+        )
     except ImportError as error:
         pytest.skip(f"{name}: {error}")
     assert potential_class.__module__ == f"popcornn.potentials.{name}"

@@ -9,18 +9,37 @@ constructor. {ref}`available-representations` compares them.
    :toctree: generated
 
    ~popcornn.paths.get_path
-   ~popcornn.paths.MLPpath
-   ~popcornn.paths.LinearPath
-   ~popcornn.paths.PlantedSoftmaxPath
-   ~popcornn.paths.SoftOneHotPath
+```
+
+## Built-in paths
+
+Each class is selected by its name in a configuration, which is the name of
+its module in `popcornn/paths/`:
+
+| Name | Class |
+| --- | --- |
+| `mlp` | {class}`~popcornn.paths.MLP` |
+| `linear` | {class}`~popcornn.paths.Linear` |
+| `soft_one_hot` | {class}`~popcornn.paths.SoftOneHot` |
+| `planted_softmax` | {class}`~popcornn.paths.PlantedSoftmax` |
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   ~popcornn.paths.MLP
+   ~popcornn.paths.Linear
+   ~popcornn.paths.PlantedSoftmax
+   ~popcornn.paths.SoftOneHot
 ```
 
 ## Base class
 
 Every path is a {class}`~popcornn.paths.base_path.BasePath`, which evaluates
 the path and its potential at values of the path parameter `t` and runs the
-TS search. Subclass it to add a representation of your own (see
-{ref}`adding-your-own-path-representation`).
+TS search. Subclass it and register it with the decorator
+{func}`~popcornn.paths.register_path` to use a representation of your own by
+name (see {ref}`adding-your-own-path-representation`).
 
 ```{eval-rst}
 .. autosummary::
@@ -28,4 +47,7 @@ TS search. Subclass it to add a representation of your own (see
 
    ~popcornn.paths.base_path.BasePath
    ~popcornn.paths.base_path.PathOutput
+   ~popcornn.paths.register_path
+   ~popcornn.paths.base_path.PATHS
+   ~popcornn.paths.base_path.BUILTIN_PATHS
 ```

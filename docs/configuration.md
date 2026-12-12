@@ -64,7 +64,7 @@ representation, and the settings shared by every stage.
 
 The path representation. `name` picks it, and every other key is passed to
 that representation's class: see {doc}`reference/paths` for each class's
-keys, such as `width` and `depth` of {class}`~popcornn.paths.MLPpath`.
+keys, such as `width` and `depth` of {class}`~popcornn.paths.MLP`.
 
 ```{popcornn-config} popcornn.paths.get_path
 :prefix: path_params

@@ -37,9 +37,9 @@ initialization_params:
 
 | `name` | Class | Trainable | Use it for |
 | --- | --- | --- | --- |
-| `mlp` | {class}`~popcornn.paths.MLPpath` | yes | Every run. It is the representation of the shipped examples and of the {ref}`convergence recipe <convergence>`. |
-| `linear` | {class}`~popcornn.paths.LinearPath` | no | Evaluating the straight line between reactant and product. It cannot be optimized. |
-| `soft_one_hot`, `planted_softmax` | {class}`~popcornn.paths.SoftOneHotPath`, {class}`~popcornn.paths.PlantedSoftmaxPath` | yes | Experiments that compare representations. |
+| `mlp` | {class}`~popcornn.paths.MLP` | yes | Every run. It is the representation of the shipped examples and of the {ref}`convergence recipe <convergence>`. |
+| `linear` | {class}`~popcornn.paths.Linear` | no | Evaluating the straight line between reactant and product. It cannot be optimized. |
+| `soft_one_hot`, `planted_softmax` | {class}`~popcornn.paths.SoftOneHot`, {class}`~popcornn.paths.PlantedSoftmax` | yes | Experiments that compare representations. |
 
 (linear)=
 ### `linear`
@@ -104,7 +104,7 @@ layers; `depth: 2` is one hidden layer: `Linear(1, width)`, the activation,
 `Linear(width, D)`), `activation` (the name of an elementwise activation in
 `torch.nn`, such as `gelu`, `tanh`, `silu` or `elu`, case-insensitive;
 another name raises `ValueError`, which lists the names) and `kappa`; see
-{class}`~popcornn.paths.MLPpath` for their defaults.
+{class}`~popcornn.paths.MLP` for their defaults.
 
 - **The defaults are calibrated together**, so that $\sigma_{\min} \approx 1$
   at the middle of the path (see {ref}`sigma-min-calibration`). The

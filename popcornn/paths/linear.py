@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from .base_path import BasePath
+from .base_path import BasePath, register_path
 
 
-class LinearPath(BasePath):
+@register_path("linear")
+class Linear(BasePath):
     r"""The straight line from reactant to product, :math:`x(t) = x_0 + t\,(x_1 - x_0)`.
 
     Here :math:`x_0` is the reactant, :math:`x_1` the product and ``t`` the path

@@ -158,7 +158,7 @@ def test_linear_path_cannot_be_fitted():
     ``Popcornn`` with intermediate images, name it in a ``ValueError`` instead
     of torch.optim's "optimizer got an empty parameter list"."""
     match = (
-        r"The 'linear' path \(LinearPath\) has no trainable parameters, so it "
+        r"The 'linear' path \(Linear\) has no trainable parameters, so it "
         "cannot be fitted to intermediate images"
     )
     images = process_images(MB_ALL, device=torch.device("cpu"), dtype=torch.float64)

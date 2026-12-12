@@ -1,27 +1,24 @@
 """Path representations: the differentiable curves from reactant to product that popcornn optimizes.
 
-:func:`~popcornn.paths.get_path` builds one by name. The
+:func:`~popcornn.paths.get_path` builds one by name, and
+:func:`~popcornn.paths.register_path` adds your own. The
 :ref:`paths page <available-representations>` explains the representations and
-when to use each.
+when to use each. The path classes need no optional packages, so importing
+this package imports them all, and they can be imported from it, as in
+``from popcornn.paths import MLP``.
 """
 
 from __future__ import annotations
 
 import logging
 
-from .linear import LinearPath
-from .mlp import MLPpath
-from .planted_softmax import PlantedSoftmaxPath
-from .soft_one_hot import SoftOneHotPath
+from popcornn.tools.registry import _lookup
 
-# The names accepted by get_path. To use your own path class, add it here
-# (see the "Adding your own path representation" section of the paths page).
-path_dict = {
-    "mlp": MLPpath,
-    "linear": LinearPath,
-    "soft_one_hot": SoftOneHotPath,
-    "planted_softmax": PlantedSoftmaxPath,
-}
+from .base_path import BUILTIN_PATHS, PATHS, register_path
+from .linear import Linear
+from .mlp import MLP
+from .planted_softmax import PlantedSoftmax
+from .soft_one_hot import SoftOneHot
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +34,9 @@ def get_path(name, **config):
         configurations use; ``"linear"``, the straight line from reactant to
         product, which has nothing to optimize; or ``"planted_softmax"`` and
         ``"soft_one_hot"``, experimental variants of the neural-network
-        path. Any other name raises ``ValueError``. See
+        path. A path of your own, added with
+        :func:`~popcornn.paths.register_path`, is found by the name you gave
+        it. Any other name raises ``ValueError``. See
         :ref:`available representations <available-representations>`.
     **config
         Passed to the path's constructor. Every path needs ``images`` (an
@@ -56,7 +55,7 @@ def get_path(name, **config):
     Raises
     ------
     ValueError
-        If ``name`` is not one of the names above.
+        If ``name`` is not one of the names above or registered.
 
     Examples
     --------
@@ -83,11 +82,6 @@ def get_path(name, **config):
     >>> torch.allclose(output.positions[[0, -1]], images.positions)
     True
     """
-    name = name.lower()
-    if name not in path_dict:
-        raise ValueError(
-            f"Cannot get path {name}, can only handle paths {path_dict.keys()}"
-        )
-    path = path_dict[name](**config)
+    path = _lookup(PATHS, BUILTIN_PATHS, name, __package__, "path")(**config)
     logger.debug("Built path:\n%s", path)
     return path

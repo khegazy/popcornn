@@ -11,7 +11,7 @@ import torch
 from torch import optim
 
 from popcornn.optimization.ts_losses import TSLossResult, TSRegionLoss, TSTimeLoss
-from popcornn.paths import path_dict
+from popcornn.paths import PATHS
 from popcornn.tools.scheduler import build_scheduler
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ def _check_trainable(path, purpose):
     """
     if any(True for _ in path.parameters()):
         return
-    names = [name for name, cls in path_dict.items() if type(path) is cls]
+    names = [name for name, cls in PATHS.items() if type(path) is cls]
     label = (
         f"The '{names[0]}' path ({type(path).__name__})"
         if names

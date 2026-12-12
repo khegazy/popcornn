@@ -8,7 +8,7 @@ configuration keys and installation notes.
 
 from __future__ import annotations
 
-import importlib
+from popcornn.tools.registry import _lookup
 
 from .base_potential import BUILTIN_POTENTIALS, POTENTIALS, register_potential
 from .calculator import _check_native, _native_name
@@ -100,7 +100,9 @@ def get_potential(name=None, calculator=None, **kwargs):
             f"not {'both' if name is not None else 'neither'}."
         )
     if calculator is None:
-        return _potential_class(name)(**kwargs)
+        return _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, __package__, "potential")(
+            **kwargs
+        )
     extra = set(kwargs) - {"images", "device", "dtype"}
     if extra:
         raise TypeError(
@@ -109,7 +111,9 @@ def get_potential(name=None, calculator=None, **kwargs):
         )
     native = _native_name(calculator)
     try:
-        potential = _potential_class(native)(calculator=calculator, **kwargs)
+        potential = _lookup(
+            POTENTIALS, BUILTIN_POTENTIALS, native, __package__, "potential"
+        )(calculator=calculator, **kwargs)
         problem = potential._native_problem() or _check_native(
             potential, calculator, kwargs["images"]
         )
@@ -127,20 +131,3 @@ def get_potential(name=None, calculator=None, **kwargs):
             f"{problem}."
         )
     return potential
-
-
-def _potential_class(name):
-    """Return the potential class of ``name`` (case-insensitive), importing its module if it is a built-in not yet imported."""
-    name = name.lower()
-    if name not in POTENTIALS and name in BUILTIN_POTENTIALS:
-        # The module's decorator registers the class. It is imported only now
-        # because the machine-learned potentials need optional packages.
-        importlib.import_module(f"{__package__}.{name}")
-    if name not in POTENTIALS:
-        raise ValueError(
-            f"Unknown potential {name!r}. Available: "
-            f"{', '.join(sorted(POTENTIALS.keys() | BUILTIN_POTENTIALS))}. To use "
-            "your own, register it with @register_potential (see 'Your own "
-            "potential' in the user guide)."
-        )
-    return POTENTIALS[name]

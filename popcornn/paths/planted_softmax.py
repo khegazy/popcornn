@@ -5,11 +5,12 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from .base_path import BasePath
-from .linear import LinearPath
+from .base_path import BasePath, register_path
+from .linear import Linear
 
 
-class PlantedSoftmaxPath(BasePath):
+@register_path("planted_softmax")
+class PlantedSoftmax(BasePath):
     r"""An experimental neural-network path whose softmax hidden units start out evenly spaced along the path.
 
     The configuration at path parameter ``t`` is
@@ -42,7 +43,7 @@ class PlantedSoftmaxPath(BasePath):
     unit therefore wins on its own interval, of length :math:`2/(M - 1)` (half that
     for the first and last units). The output layer keeps PyTorch's random
     initialization, and all weights are trained freely afterwards. The
-    endpoints are fixed as in :class:`~popcornn.paths.MLPpath`, and
+    endpoints are fixed as in :class:`~popcornn.paths.MLP`, and
     coordinates of fixed atoms follow the base path.
 
     It is selected with ``name: planted_softmax``; use ``mlp`` unless you are
@@ -68,7 +69,7 @@ class PlantedSoftmaxPath(BasePath):
             training can sharpen them by growing :math:`w` and :math:`b`.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            :class:`~popcornn.paths.LinearPath`.
+            :class:`~popcornn.paths.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
             :class:`~popcornn.paths.base_path.BasePath` (and to the
@@ -93,7 +94,7 @@ class PlantedSoftmaxPath(BasePath):
 
         self.to(self.device)
 
-        self.base = base if base is not None else LinearPath(**kwargs)
+        self.base = base if base is not None else Linear(**kwargs)
 
     def get_positions(self, time):
         """Compute the configuration at each value of the path parameter.
@@ -116,7 +117,7 @@ class PlantedSoftmaxPath(BasePath):
         if self.kappa != 1.0:
             logits = self.kappa * logits
         h = torch.softmax(logits, dim=-1)  # [N, width]
-        # The factor (1 - time) * time fixes the endpoints, as in MLPpath.
+        # The factor (1 - time) * time fixes the endpoints, as in MLP.
         mlp_out = self.out(h) * (1 - time) * time
         # Fixed atoms get no correction and follow the base path.
         if self.fix_positions is not None:
