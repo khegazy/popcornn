@@ -248,8 +248,8 @@ def ts_integrator(
     """
     return PathIntegrator(
         **{
-            "path_integrand_names": ["pvre"],
-            "path_integrand_scales": [pvre_scale],
+            "loss_names": ["pvre"],
+            "loss_scales": [pvre_scale],
             "rtol": 1.0,
             "atol": 0.0,
             "max_batch": 500,
@@ -392,7 +392,7 @@ def mb_stage(
     optimizer_params.update(keys.pop("optimizer", {}))
     return {
         "potential_params": {"name": potential},
-        "integrator_params": {"path_integrand_names": "pvre", **integrator_params},
+        "integrator_params": {"loss_names": "pvre", **integrator_params},
         "optimizer_params": optimizer_params,
         "num_optimizer_iterations": n_iter,
         **keys,

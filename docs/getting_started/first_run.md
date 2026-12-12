@@ -17,7 +17,7 @@ mep = Popcornn(
 converged = mep.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
-        "integrator_params": {"path_integrand_names": "pvre", "rtol": 1.0},
+        "integrator_params": {"loss_names": "pvre", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,

@@ -27,11 +27,28 @@ def _stage(cheap_integrator_params: dict) -> dict:
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {
             **cheap_integrator_params,
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
         },
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
         "num_optimizer_iterations": 1,
     }
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "path_integrand_names",
+        "path_integrand_scales",
+        "path_integrand_kwargs",
+        "path_integrand_schedulers",
+    ],
+)
+def test_the_old_loss_keys_are_rejected(key, cheap_integrator_params):
+    """The ``path_integrand_*`` keys of popcornn 0.7.0 raise instead of being
+    ignored: they are now ``loss_names``, ``loss_scales``, ``loss_kwargs`` and
+    ``loss_schedulers``."""
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        PathIntegrator(**{**cheap_integrator_params, key: None})
 
 
 def test_popcornn_without_path_params_raises():
@@ -43,7 +60,7 @@ def test_popcornn_without_path_params_raises():
     ("setting", "match"),
     [
         ("potential_params", "Stage 0: potential_params must be a dict"),
-        ("path_integrand_names", "The integrator has no integrands"),
+        ("loss_names", "The integrator has no integrands"),
     ],
 )
 def test_stage_without_a_required_setting_raises(
@@ -53,7 +70,7 @@ def test_stage_without_a_required_setting_raises(
     if setting == "potential_params":
         del stage["potential_params"]
     else:
-        del stage["integrator_params"]["path_integrand_names"]
+        del stage["integrator_params"]["loss_names"]
     mep = Popcornn(
         images=MB_IMAGES, path_params={"name": "mlp"}, device="cpu", dtype="float64"
     )
@@ -101,13 +118,13 @@ def test_bad_ts_search_tolerance_raises_before_the_stage(
 @pytest.mark.parametrize("value", [-1e-2, float("inf"), True, "1e-2"])
 def test_bad_tolerance_raises(key, value):
     with pytest.raises(ValueError, match=f"{key} must be a finite number >= 0"):
-        PathIntegrator(path_integrand_names="pvre", max_batch=500, **{key: value})
+        PathIntegrator(loss_names="pvre", max_batch=500, **{key: value})
 
 
 def test_norm_must_be_a_string():
     """The integer 2, which YAML gives for an unquoted ``norm: 2``, is rejected."""
     with pytest.raises(ValueError, match="norm must be the string '2' or 'max'"):
-        PathIntegrator(path_integrand_names="pvre", norm=2, max_batch=500)
+        PathIntegrator(loss_names="pvre", norm=2, max_batch=500)
 
 
 @pytest.mark.parametrize(

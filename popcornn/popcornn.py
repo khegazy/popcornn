@@ -75,7 +75,7 @@ class _StageLogger:
     def __init__(
         self,
         stage_idx,
-        integrand_terms,
+        loss_terms,
         lr,
         threshold,
         n_iter,
@@ -89,7 +89,7 @@ class _StageLogger:
         ----------
         stage_idx : int
             Index of the stage within ``optimize_path``, starting from 0.
-        integrand_terms : list of IntegrandTerm
+        loss_terms : list of IntegrandTerm
             The path integral's terms, shown as ``name×scale`` in the header.
         lr : float
             The learning rate at the start of the stage.
@@ -109,14 +109,13 @@ class _StageLogger:
         self.stage_idx = stage_idx
         self.n_iter = n_iter
         terms_str = (
-            " + ".join(f"{t.name}×{t.scale.value:g}" for t in integrand_terms)
-            or "<none>"
+            " + ".join(f"{t.name}×{t.scale.value:g}" for t in loss_terms) or "<none>"
         )
         thr = "—" if threshold is None else f"{threshold:.1e}"
         if threshold is not None and start_threshold_after:
             thr += f" from iter {start_threshold_after}"
         logger.info(
-            f"── stage {stage_idx} ──  integrand: {terms_str}   "
+            f"── stage {stage_idx} ──  loss: {terms_str}   "
             f"lr={lr:.1e}   threshold={thr}   "
             f"n_iter={n_iter}   n_params={n_params}"
         )
@@ -318,7 +317,7 @@ class Popcornn:
     ...         # max_batch caps the points per call of the path and potential;
     ...         # on a CPU, set it, since the automatic batch-size search can
     ...         # exhaust memory.
-    ...         "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
+    ...         "integrator_params": {"loss_names": "pvre", "max_batch": 1000},
     ...         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
     ...         "num_optimizer_iterations": 20,
     ...     }
@@ -632,7 +631,7 @@ class Popcornn:
             :ref:`optimization_params`), for example a stage without ``optimizer_params.optimizer``, a stage
             whose ``potential_params`` has neither or both of ``name`` and ``calculator``, or, at the stage's
             first iteration, a stage whose ``integrator_params`` has no
-            ``path_integrand_names``. A calculator popcornn cannot run raises
+            ``loss_names``. A calculator popcornn cannot run raises
             before the first stage runs.
         """
         # A path with nothing to train fails here, before any potential is
@@ -815,7 +814,7 @@ class Popcornn:
             :class:`~popcornn.tools.PathIntegrator` together with the
             constructor's ``track_loss``, device and dtype and the stage's
             ``track_ts``; see :ref:`integrator_params`. Without
-            :confval:`integrator_params.path_integrand_names` the stage
+            :confval:`integrator_params.loss_names` the stage
             raises ``ValueError`` at its first iteration.
         optimizer_params : dict
             Required. The optimizer, its learning-rate scheduler, the
@@ -960,7 +959,7 @@ class Popcornn:
         # {log_path}/stage_{stage_idx}_metrics.jsonl.
         stage_log = _StageLogger(
             stage_idx=stage_idx,
-            integrand_terms=integrator.terms,
+            loss_terms=integrator.terms,
             lr=optimizer.optimizer.param_groups[0]["lr"],
             threshold=optimizer.threshold,
             start_threshold_after=optimizer.start_threshold_after,

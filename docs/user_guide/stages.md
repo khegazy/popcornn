@@ -55,7 +55,7 @@ mep.optimize_path(
     {
         # stage 1: cheap repulsive geodesic interpolation
         "potential_params": {"name": "repel"},
-        "integrator_params": {"path_integrand_names": "geodesic", "rtol": 1.0},
+        "integrator_params": {"loss_names": "geodesic", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -70,7 +70,7 @@ mep.optimize_path(
             "model_name": "uma-s-1p1",
             "task_name": "omol",
         },
-        "integrator_params": {"path_integrand_names": "pvre", "rtol": 1.0},
+        "integrator_params": {"loss_names": "pvre", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -104,7 +104,7 @@ MLIPs are trained on physically reasonable geometries. When the straight
 line between reactant and product brings two atoms to, say, 0.3 Å of each
 other, an MLIP returns meaningless energies there, and an optimization on
 it can fail. The soft-repulsive `repel` potential, run with
-`path_integrand_names: geodesic`, performs
+`loss_names: geodesic`, performs
 {term}`geodesic interpolation`: it bends the path so that atoms do not pass
 through each other, without looking for a transition state. Run it as a
 first stage, with `track_ts: false`, then switch to the MLIP in a second

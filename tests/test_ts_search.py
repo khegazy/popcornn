@@ -315,7 +315,7 @@ def test_ts_near_an_end_through_the_integrator(end, method, dtype):
             p.zero_()
     integrator = PathIntegrator(
         method=method,
-        path_integrand_names="pvre",
+        loss_names="pvre",
         rtol=1.0,
         atol=0.0,
         max_batch=500,
@@ -355,7 +355,7 @@ def test_no_peak_through_the_integrator(method, dtype, cheap_integrator_params):
         **{
             **cheap_integrator_params,
             "method": method,
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
             "integrate_gradient": False,
             "track_ts": True,
             "device": "cpu",
@@ -391,7 +391,7 @@ def test_ts_force_metrics_leave_out_fixed_atoms(capsys, cheap_integrator_params)
             "integrator_params": {
                 **cheap_integrator_params,
                 "integrate_gradient": False,
-                "path_integrand_names": ["pvre"],
+                "loss_names": ["pvre"],
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             "num_optimizer_iterations": 2,

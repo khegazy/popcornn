@@ -3,7 +3,7 @@
 
 The integrands popcornn can integrate along the path, what each one
 optimizes for, and which to pick. Read it when you choose
-{confval}`integrator_params.path_integrand_names` for a stage, or a TS loss.
+{confval}`integrator_params.loss_names` for a stage, or a TS loss.
 
 popcornn moves the path to lower a *loss*: the integral, along the path, of
 a quantity $\ell$ evaluated at each point,
@@ -15,18 +15,18 @@ Here $x(t; \theta)$ is the configuration at {term}`path parameter` $t$ (0
 at the reactant, 1 at the product; not physical time), and $\theta$ are the
 {term}`trainable parameters` of the path (the weights of its neural
 network). $\ell$ is the {term}`integrand`. It is set by
-{confval}`integrator_params.path_integrand_names`: a single name (the
+{confval}`integrator_params.loss_names`: a single name (the
 common case), or a list of names whose sum, weighted by
-{confval}`integrator_params.path_integrand_scales`, is integrated. The names
+{confval}`integrator_params.loss_scales`, is integrated. The names
 are the built-in integrands below, or {ref}`your own <custom-integrands>`.
 Constructor arguments of an integrand, such as `delta`, go in
-{confval}`integrator_params.path_integrand_kwargs`, keyed by name.
+{confval}`integrator_params.loss_kwargs`, keyed by name.
 
 The example configurations use `pvre`:
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre
+  loss_names: pvre
   rtol: 1.0
 ```
 
@@ -34,8 +34,8 @@ A weighted sum of two integrands (from `examples/configs/loss_example.yaml`):
 
 ```yaml
 integrator_params:
-  path_integrand_names: [pvre, vre]
-  path_integrand_scales: [1.0, 0.1]
+  loss_names: [pvre, vre]
+  loss_scales: [1.0, 0.1]
 ```
 
 ## Picking a loss
@@ -66,7 +66,7 @@ but neither has a tested convergence threshold:
   an untested idea.
 
 To change the weights during a stage, for example to add `vre` near its
-end, use {confval}`integrator_params.path_integrand_schedulers`; to weight
+end, use {confval}`integrator_params.loss_schedulers`; to weight
 the integral in `t`, for example to work on the ends of the path first, use
 {confval}`integrator_params.integration_envelope`. See {ref}`schedulers` and
 {ref}`integration-envelope`.
@@ -120,7 +120,7 @@ A smooth version of `pvre` ({class}`~popcornn.tools.integrand.pVREPseudoHuber`),
 with no corner at the peaks and dips of the energy. It behaves like
 $s^2/2$ for $|s| \ll \delta$ and like $\delta\,|s|$ (pVRE scaled by
 $\delta$) for $|s| \gg \delta$. Set $\delta$, in the units of $s$, with
-`path_integrand_kwargs: {pvre_pseudo_huber: {delta: 0.05}}`. Not
+`loss_kwargs: {pvre_pseudo_huber: {delta: 0.05}}`. Not
 recommended: no convergence threshold for it is validated. Popcornn's own
 estimate (a gradient about $\delta$ times pVRE's) holds only when
 $|s| \gg \delta$ along most of the path, and failed at the default $\delta$

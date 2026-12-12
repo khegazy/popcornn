@@ -58,7 +58,7 @@ converged = run.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
             "max_batch": 1000,  # on a CPU, cap the points per call
             "trade_speed_for_memory": False,  # saves nothing on a CPU
         },

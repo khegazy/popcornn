@@ -34,7 +34,7 @@ RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"
 def _no_ts_stage(integrator_params: dict) -> dict:
     return {
         "potential_params": {"name": "sphere"},
-        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
+        "integrator_params": {**integrator_params, "loss_names": "pvre"},
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
         "num_optimizer_iterations": 2,
     }
@@ -57,7 +57,7 @@ def test_optimize_path_returns_ts_image(cheap_integrator_params):
             "potential_params": {"name": "muller_brown"},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
             },
             "optimizer_params": {
                 "optimizer": {"name": "adam", "lr": 1e-3},
@@ -112,7 +112,7 @@ def test_stage_end_search_tolerances(
             "potential_params": {"name": "muller_brown"},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
             "num_optimizer_iterations": 2,

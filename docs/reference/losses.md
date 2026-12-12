@@ -2,7 +2,7 @@
 
 An integrand is a quantity evaluated at each point of the path; the loss of a
 stage is the integral over the path parameter `t` of a weighted sum of
-integrands, chosen with {confval}`integrator_params.path_integrand_names`.
+integrands, chosen with {confval}`integrator_params.loss_names`.
 {ref}`loss-functions` explains when to use which.
 
 ## Built-in integrands

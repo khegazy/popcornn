@@ -157,7 +157,7 @@ If you still run out of memory, cap the number of points per call with
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre
+  loss_names: pvre
   max_batch: 32
 ```
 

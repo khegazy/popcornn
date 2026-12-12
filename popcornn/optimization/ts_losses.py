@@ -77,11 +77,11 @@ class _TSLoss:
             The starting weight of each name; default all 1.
         kwargs : dict, optional
             Constructor arguments per name, as the path integral's
-            ``path_integrand_kwargs``, for example
+            ``loss_kwargs``, for example
             ``{"pvre_huber": {"delta": 0.5}}``.
         schedulers : dict, optional
             A scheduler of the weight per name, as the path integral's
-            ``path_integrand_schedulers``; each starts from the name's
+            ``loss_schedulers``; each starts from the name's
             scale. ``PathOptimizer`` advances them once per optimizer step,
             also on steps where the loss is skipped.
 

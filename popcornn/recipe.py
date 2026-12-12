@@ -123,7 +123,7 @@ def default_stages(
 
     interpolation = {
         "potential_params": {"name": "repel"},
-        "integrator_params": {"path_integrand_names": "geodesic", "rtol": 1.0},
+        "integrator_params": {"loss_names": "geodesic", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -133,7 +133,7 @@ def default_stages(
     }
     ts_stage = {
         "potential_params": dict(potential_params),
-        "integrator_params": {"path_integrand_names": "pvre", "rtol": 1.0},
+        "integrator_params": {"loss_names": "pvre", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,

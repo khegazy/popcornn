@@ -268,8 +268,8 @@ def test_pvre_pseudo_huber_is_smooth():
     assert abs(fd_left - fd_right) < 1e-5
 
 
-def test_path_integrand_kwargs_reach_constructor():
-    """``path_integrand_kwargs`` plumbed through ``build_integrand_terms``
+def test_loss_kwargs_reach_constructor():
+    """``loss_kwargs`` plumbed through ``build_integrand_terms``
     reaches the integrand constructor, and the term evaluates with the
     supplied parameter end-to-end via ``evaluate_integrand_sum``."""
     T = 50

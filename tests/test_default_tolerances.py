@@ -50,7 +50,7 @@ MESH_SEEDS = range(10)
 # - max_batch=4000: every node of every integration here fits in one batch, and
 #   memory grows linearly in the batch with integrate_gradient=False.
 COMMON = {
-    "path_integrand_names": "pvre",
+    "loss_names": "pvre",
     "integrate_gradient": False,
     "max_batch": 4000,
     "runtime_checks": True,  # tests raise on NaN/Inf (popcornn's default is False)

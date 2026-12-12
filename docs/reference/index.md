@@ -42,7 +42,7 @@ io
 
 {doc}`Losses and integrands <losses>`
 : The integrands, the quantities along the path whose integral is the loss,
-  with their names in `path_integrand_names`, and how to register your own.
+  with their names in `loss_names`, and how to register your own.
 
 {doc}`Optimization and TS losses <optimization>`
 : The optimizer of one stage, the losses it reports at each step, the TS

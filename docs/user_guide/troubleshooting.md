@@ -112,7 +112,7 @@ entry is a short diagnosis; follow its link for the details and the fix.
   parameters`.** The `linear` path cannot be optimized or fitted to
   intermediate images. See {ref}`linear`.
 - **`ValueError: The integrator has no integrands`.** Set
-  {confval}`integrator_params.path_integrand_names`.
+  {confval}`integrator_params.loss_names`.
 - **`ValueError` about periodic boundary conditions "some True and some
   False".** UMA with slab `pbc` such as `[True, True, False]`, on a
   fairchem-core older than 2.21.0. Upgrade it, or set `pbc` True on all

@@ -36,7 +36,7 @@ def test_track_ts_aligned_with_quadrature_mesh(
     integrator = PathIntegrator(
         **cheap_integrator_params,
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_ts=True,
         device=device,
         dtype=dtype,
@@ -72,7 +72,7 @@ def test_track_ts_off_yields_none(muller_brown_setup, cheap_integrator_params):
     integrator = PathIntegrator(
         **cheap_integrator_params,
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_ts=False,
         device=device,
         dtype=dtype,
@@ -106,7 +106,7 @@ def _record_integrate_calls(monkeypatch, integrator):
 # padaquad's batch-size search.
 _WARM_START_PARAMS = {
     "method": "gk21",
-    "path_integrand_names": "pvre",
+    "loss_names": "pvre",
     **CHEAP_TOLERANCES,
     "max_batch": 400,
     "track_loss": True,
@@ -164,7 +164,7 @@ def test_initial_mesh_is_used_without_random_draws(
     integrator = PathIntegrator(
         **{**cheap_integrator_params, "initial_mesh": mesh},
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_loss=True,
         device=device,
         dtype=dtype,
@@ -267,7 +267,7 @@ def test_oom_batch_reduction_persists(
     batch_sizes = _simulate_oom(monkeypatch, limit, integrand)
     integrator = PathIntegrator(
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         **CHEAP_TOLERANCES,
         max_batch=400,
         integrate_gradient=integrate_gradient,
@@ -325,7 +325,7 @@ def test_memory_options_leave_results_unchanged(muller_brown_setup, memory_optio
     path, device, dtype = muller_brown_setup
     params = {
         "method": "gk21",
-        "path_integrand_names": "pvre",
+        "loss_names": "pvre",
         **CHEAP_TOLERANCES,
         "max_batch": 46,
         "track_loss": True,
@@ -373,7 +373,7 @@ def test_device_and_runtime_checks_reach_padaquad(monkeypatch, runtime_checks):
     monkeypatch.setattr("popcornn.tools.integrator.adaptive_quadrature", record_options)
     given = {} if runtime_checks is None else {"runtime_checks": runtime_checks}
     PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         max_batch=500,  # never integrates; pinned only for the conftest guard
         # runtime_checks is not given here: the test checks popcornn's default.
         device=torch.device("cuda", 1),
@@ -389,9 +389,9 @@ def test_init_arguments_keep_their_0_4_0_positions():
     released_0_4_0 = [
         "method",
         "integrate_gradient",
-        "path_integrand_names",
-        "path_integrand_scales",
-        "path_integrand_kwargs",
+        "loss_names",
+        "loss_scales",
+        "loss_kwargs",
         "rtol",
         "atol",
         "norm",
@@ -413,7 +413,7 @@ def test_init_arguments_keep_their_0_4_0_positions():
     assert names == [
         *released_0_4_0,
         "initial_mesh",
-        "path_integrand_schedulers",
+        "loss_schedulers",
         "integration_envelope",
     ]
 
@@ -434,7 +434,7 @@ def test_initial_mesh_follows_the_default_dtype_when_dtype_is_none(mesh):
         torch.float32,
     )
     integrator = PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         **CHEAP_TOLERANCES,
         max_batch=500,
         runtime_checks=True,
@@ -451,7 +451,7 @@ def test_initial_mesh_is_copied():
     mesh = starting_mesh(0)
     original = mesh.clone()
     integrator = PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         max_batch=500,
         initial_mesh=mesh,
         device=torch.device("cpu"),

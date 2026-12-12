@@ -381,7 +381,7 @@ def test_repel_geodesic_stage_runs_on_a_periodic_slab(cheap_integrator_params):
             "integrator_params": {
                 **cheap_integrator_params,
                 "integrate_gradient": False,
-                "path_integrand_names": ["geodesic"],
+                "loss_names": ["geodesic"],
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             "num_optimizer_iterations": 2,

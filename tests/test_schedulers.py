@@ -537,7 +537,7 @@ def test_registered_scheduler_is_used_by_name(
     integrator = ts_integrator(
         CPU,
         False,
-        path_integrand_schedulers={
+        loss_schedulers={
             "pvre": {"name": "Exponential_Ramp", "target": 0.2, "rate": 0.5}
         },
         **cheap_integrator_params,
@@ -667,7 +667,7 @@ def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradien
     integrator = ts_integrator(
         CPU,
         integrate_gradient,
-        path_integrand_names=["E"],
+        loss_names=["E"],
         integration_envelope=envelope_settings,
         track_ts=False,
         **ENVELOPE_TOLERANCES,
@@ -888,10 +888,8 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
     integrator = ts_integrator(
         CPU,
         False,  # the loss comes with the gradient
-        path_integrand_names=["E"],
-        path_integrand_schedulers={
-            "E": {"name": "anneal", "end_value": 0.5, "total_iters": 2}
-        },
+        loss_names=["E"],
+        loss_schedulers={"E": {"name": "anneal", "end_value": 0.5, "total_iters": 2}},
         integration_envelope={
             "name": "sine",
             "strength": 10.0,
@@ -956,7 +954,7 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
     integrator = ts_integrator(
         CPU,
         False,
-        path_integrand_schedulers={"pvre": anneal},
+        loss_schedulers={"pvre": anneal},
         integration_envelope={
             "name": "sine",
             "strength": 8.0,
@@ -1024,9 +1022,9 @@ def test_two_scheduled_terms_reach_the_integrand(potential, shape):
     integrator = ts_integrator(
         CPU,
         False,  # the recorded values are the loss, not its gradient
-        path_integrand_names=["pvre", "vre"],
-        path_integrand_scales=[1.0, 0.0],
-        path_integrand_schedulers={
+        loss_names=["pvre", "vre"],
+        loss_scales=[1.0, 0.0],
+        loss_schedulers={
             "pvre": {**ramp, "end_value": 0.0},
             "vre": {**ramp, "end_value": 1.0},
         },
@@ -1082,9 +1080,7 @@ def test_threshold_starts_after_the_schedules(
     integrator = ts_integrator(
         CPU,
         False,
-        path_integrand_schedulers={"pvre": anneal("pvre")}
-        if "pvre" in schedules
-        else None,
+        loss_schedulers={"pvre": anneal("pvre")} if "pvre" in schedules else None,
         integration_envelope={
             "name": "sine",
             "strength": 1.0,
@@ -1152,7 +1148,7 @@ def test_threshold_that_can_never_fire_warns(
     only when a threshold is set."""
     integrator_params = {**cheap_integrator_params, "integrate_gradient": False}
     if "start_threshold_after" not in keys:
-        integrator_params["path_integrand_schedulers"] = {
+        integrator_params["loss_schedulers"] = {
             "pvre": {"name": "anneal", "end_value": 0.5, "total_iters": 3}
         }
     stage = mb_stage(integrator_params, n_iter=3, track_ts=False, optimizer=keys)
@@ -1195,7 +1191,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     stage = mb_stage(
         {
             **cheap_integrator_params,
-            "path_integrand_schedulers": {"pvre": anneal},
+            "loss_schedulers": {"pvre": anneal},
             "integration_envelope": {
                 "name": "sine",
                 "strength": 10.0,
@@ -1213,7 +1209,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     )
     schedules = (stage["integrator_params"], stage["optimizer_params"])
     keys = (
-        "path_integrand_schedulers",
+        "loss_schedulers",
         "integration_envelope",
         "lr_scheduler",
         "ts_time_loss",
@@ -1263,7 +1259,7 @@ def test_start_threshold_after_from_a_config(
         {
             **cheap_integrator_params,
             "integrate_gradient": False,
-            "path_integrand_schedulers": {
+            "loss_schedulers": {
                 "pvre": {"name": "anneal", "end_value": 0.5, "total_iters": 2}
             },
         },
@@ -1369,9 +1365,9 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
         mb_stage(
             {
                 **cheap_integrator_settings(),
-                "path_integrand_names": ["pvre", "vre"],
-                "path_integrand_scales": [1.0, 0.0],
-                "path_integrand_schedulers": {
+                "loss_names": ["pvre", "vre"],
+                "loss_scales": [1.0, 0.0],
+                "loss_schedulers": {
                     "pvre": {**ramp, "end_value": 0.0},
                     "vre": {**ramp, "end_value": 1.0},
                 },

@@ -21,7 +21,7 @@ run.optimize_path(
     {
         "potential_params": {"name": "repel"},
         "track_ts": False,
-        "integrator_params": {"path_integrand_names": "geodesic"},
+        "integrator_params": {"loss_names": "geodesic"},
         "optimizer_params": adam,
     },
     # Stage 2: move the path across the lowest barrier on the MLIP. In Python,
@@ -32,7 +32,7 @@ run.optimize_path(
             "model_name": "uma-s-1p1",
             "task_name": "omol",
         },
-        "integrator_params": {"path_integrand_names": "pvre"},
+        "integrator_params": {"loss_names": "pvre"},
         "optimizer_params": adam,
     },
 )

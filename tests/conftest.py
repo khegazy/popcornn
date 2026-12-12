@@ -159,7 +159,7 @@ def cheap_integrator_params():
 
     A new dict on every call, so no test can change another test's settings.
     Extend it by merging into a new dict,
-    ``PathIntegrator(**{**cheap_integrator_params, "path_integrand_names": "pvre"})``;
+    ``PathIntegrator(**{**cheap_integrator_params, "loss_names": "pvre"})``;
     passing it next to a keyword it already holds raises ``TypeError``.
 
     - ``CHEAP_TOLERANCES`` (``rtol=atol=1e-2``): explicit, so these tests do not depend on

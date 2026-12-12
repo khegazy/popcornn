@@ -61,7 +61,7 @@ class PathIntegrand(ABC):
     names from ``INTEGRAND_VARIABLES`` (plus ``reactant_energy`` and
     ``product_energy`` in the TS loss), and implements ``evaluate``.
     popcornn computes those variables from the path and passes only them; an integrand never reads the path itself. The
-    constructor's arguments come from ``path_integrand_kwargs``, or from a
+    constructor's arguments come from ``loss_kwargs``, or from a
     TS loss's ``kwargs``. See :ref:`Custom integrands <custom-integrands>` for how
     to write one, and the variables' shapes and units.
     """
@@ -382,9 +382,9 @@ BUILTIN_INTEGRANDS = frozenset(PATH_INTEGRANDS)
 def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     r"""Make a user-defined integrand usable by name.
 
-    After registration, ``name`` works in ``path_integrand_names`` and in the
+    After registration, ``name`` works in ``loss_names`` and in the
     ``names`` of the ``ts_time_loss`` and ``ts_region_loss`` settings, with
-    constructor arguments in ``path_integrand_kwargs`` or ``kwargs``. Call
+    constructor arguments in ``loss_kwargs`` or ``kwargs``. Call
     it before building the ``PathIntegrator`` or ``PathOptimizer`` that uses
     the name, since names are looked up then (with ``Popcornn``, before
     ``optimize_path``). Registering a user name again
@@ -421,7 +421,7 @@ def register_integrand(name: str, integrand_class: type[PathIntegrand]) -> None:
     ...         return torch.linalg.norm(variables["velocities"], dim=-1, keepdim=True)
     >>> register_integrand("speed", Speed)
     >>> integrator = PathIntegrator(
-    ...     path_integrand_names=["pvre", "speed"], path_integrand_scales=[1.0, 0.1]
+    ...     loss_names=["pvre", "speed"], loss_scales=[1.0, 0.1]
     ... )
     >>> [term.name for term in integrator.terms]
     ['pvre', 'speed']

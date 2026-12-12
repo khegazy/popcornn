@@ -20,7 +20,7 @@ change during a stage:
 | Value | Where its schedulers go |
 | --- | --- |
 | The learning rate | {confval}`optimizer_params.lr_scheduler` |
-| The scale of each path-integral term | {confval}`integrator_params.path_integrand_schedulers`, keyed by integrand name |
+| The scale of each path-integral term | {confval}`integrator_params.loss_schedulers`, keyed by integrand name |
 | The scale of each TS-loss term | `schedulers` inside {confval}`optimizer_params.ts_time_loss`, keyed by name |
 | The scale of each TS-region-loss term | `schedulers` inside {confval}`optimizer_params.ts_region_loss`, keyed by name |
 | The integration envelope's parameters | `schedulers` inside {confval}`integrator_params.integration_envelope`, keyed by parameter |
@@ -46,7 +46,7 @@ every torch class can drive it.
 Details:
 
 - **When values change.** The first iteration of a stage uses the
-  configured values (for example `path_integrand_scales`). At the end of
+  configured values (for example `loss_scales`). At the end of
   every iteration, after the path's parameters are updated, each scheduler
   advances by one step, so the next iteration uses the next value. With a
   scale of 1.0 and `{name: anneal, end_value: 0.0, total_iters: 4}`, the
@@ -149,9 +149,9 @@ fewer could never stop early. With `vre` in the loss, the `threshold` of
 
 ```yaml
 integrator_params:
-  path_integrand_names: [pvre, vre]
-  path_integrand_scales: [1.0, 0.0]
-  path_integrand_schedulers:
+  loss_names: [pvre, vre]
+  loss_scales: [1.0, 0.0]
+  loss_schedulers:
     vre:
       name: sequentiallr
       milestones: [400]
@@ -261,7 +261,7 @@ path integral, not the TS losses. Set it in `integrator_params`:
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre
+  loss_names: pvre
   integration_envelope:
     name: sine
     strength: 1000.0

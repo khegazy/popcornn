@@ -58,7 +58,7 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
         "potential_params": {"name": "repel"},
         "integrator_params": {
             **integrator_params,
-            "path_integrand_names": ["geodesic"],
+            "loss_names": ["geodesic"],
         },
         "optimizer_params": OPTIMIZER_PARAMS,
         "num_optimizer_iterations": N_ITERATIONS,
@@ -67,8 +67,8 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
         "potential_params": {"name": "morse"},
         "integrator_params": {
             **integrator_params,
-            "path_integrand_names": ["pvre", "geodesic"],
-            "path_integrand_scales": [1.0, 0.05],
+            "loss_names": ["pvre", "geodesic"],
+            "loss_scales": [1.0, 0.05],
         },
         "optimizer_params": OPTIMIZER_PARAMS,
         "num_optimizer_iterations": N_ITERATIONS,

@@ -14,11 +14,11 @@ initialization_params:      # passed to Popcornn(...)
   path_params: {name: mlp}
 optimization_params:        # passed to Popcornn.optimize_path(*stages)
   - potential_params: {name: repel}        # stage 0
-    integrator_params: {path_integrand_names: geodesic}
+    integrator_params: {loss_names: geodesic}
     optimizer_params: {optimizer: {name: adam, lr: 0.01}, threshold: 0.1}
     track_ts: false
   - potential_params: {name: uma, model_name: uma-s-1p1, task_name: omol}
-    integrator_params: {path_integrand_names: pvre}
+    integrator_params: {loss_names: pvre}
     optimizer_params: {optimizer: {name: adam, lr: 0.01}, threshold: 0.1}
 ```
 
@@ -126,12 +126,12 @@ transition-state (TS) losses.
 
 A *scheduler* changes a value once per iteration. Every value popcornn can
 schedule (the learning rate {confval}`optimizer_params.lr_scheduler`, the
-weight of each integrand {confval}`integrator_params.path_integrand_schedulers`,
+weight of each integrand {confval}`integrator_params.loss_schedulers`,
 and the parameters of the {confval}`integrator_params.integration_envelope`)
 takes a dict of the same form:
 
 ```yaml
-path_integrand_schedulers:
+loss_schedulers:
   vre:
     name: anneal        # popcornn's anneal, or a torch.optim.lr_scheduler class
     end_value: 0.0

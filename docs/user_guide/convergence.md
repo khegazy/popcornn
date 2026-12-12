@@ -66,7 +66,7 @@ recipe:
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre
+  loss_names: pvre
   rtol: 1.0          # atol keeps its default, 0.0
 optimizer_params:
   optimizer: {name: adam, lr: 0.01}
@@ -273,7 +273,7 @@ must be chosen anew; Eq. (2) does not give it.
 ## When Eq. (2) does not apply
 
 The check reads the gradient of the whole path integral: every term of
-`path_integrand_names`, times its weight, and times the integration
+`loss_names`, times its weight, and times the integration
 envelope if there is one. Eq. (2) is derived for `pvre` alone, with weight
 1 and no envelope. Otherwise:
 

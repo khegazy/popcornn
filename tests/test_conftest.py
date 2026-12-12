@@ -30,7 +30,7 @@ def test_unpinned_max_batch_is_refused(cheap_integrator_params):
             **{
                 **cheap_integrator_params,
                 "max_batch": None,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
             }
         )
 
@@ -39,7 +39,7 @@ def test_unpinned_max_batch_is_refused(cheap_integrator_params):
 def test_unpinned_max_batch_allowed_when_marked(cheap_integrator_params):
     """A test that tests padaquad's batch-size search opts out with the marker."""
     PathIntegrator(
-        **{**cheap_integrator_params, "max_batch": None, "path_integrand_names": "pvre"}
+        **{**cheap_integrator_params, "max_batch": None, "loss_names": "pvre"}
     )
 
 
@@ -54,7 +54,7 @@ def test_cheap_integrator_params_build_a_guarded_integrator(cheap_integrator_par
     padaquad's runtime checks, which popcornn leaves off by default."""
     assert cheap_integrator_params["max_batch"] is not None
     assert cheap_integrator_params["runtime_checks"] is True
-    PathIntegrator(**{**cheap_integrator_params, "path_integrand_names": "pvre"})
+    PathIntegrator(**{**cheap_integrator_params, "loss_names": "pvre"})
 
 
 @pytest.mark.parametrize("seed", [0, 3])
@@ -115,7 +115,7 @@ def test_unpinned_max_batch_is_refused_through_popcornn(cheap_integrator_params)
         dtype="float64",
         quiet=True,
     )
-    integrator_params = {**cheap_integrator_params, "path_integrand_names": "pvre"}
+    integrator_params = {**cheap_integrator_params, "loss_names": "pvre"}
     del integrator_params["max_batch"]
     with pytest.raises(RuntimeError, match="unpinned_max_batch"):
         mep.optimize_path(

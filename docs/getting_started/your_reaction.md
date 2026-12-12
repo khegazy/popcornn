@@ -114,7 +114,7 @@ initialization_params:
 optimization_params:
   - potential_params: {name: repel}
     integrator_params:
-      path_integrand_names: geodesic
+      loss_names: geodesic
       rtol: 1.0
     optimizer_params:
       optimizer: {name: adam, lr: 0.01}
@@ -126,7 +126,7 @@ optimization_params:
       model_name: uma-s-1p1
       task_name: omol
     integrator_params:
-      path_integrand_names: pvre
+      loss_names: pvre
       rtol: 1.0                 # relative error tolerance of the integral
     optimizer_params:
       optimizer:

@@ -28,7 +28,7 @@ converged = mep.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
             "max_batch": 1000,  # CPU: cap the points per call
             "trade_speed_for_memory": False,  # CPU: this option saves nothing there
         },
@@ -78,7 +78,7 @@ converged = mep.optimize_path(
             "model_name": "uma-s-1p1",
             "task_name": "omol",
         },
-        "integrator_params": {"path_integrand_names": "pvre"},
+        "integrator_params": {"loss_names": "pvre"},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -100,11 +100,11 @@ initialization_params:
   path_params: {name: mlp}
 optimization_params:
   - potential_params: {name: repel}                 # optional clash-removal stage
-    integrator_params: {path_integrand_names: geodesic}
+    integrator_params: {loss_names: geodesic}
     optimizer_params: {optimizer: {name: adam, lr: 0.01}, threshold: 0.1}
     track_ts: false
   - potential_params: {name: uma, model_name: uma-s-1p1, task_name: omol}
-    integrator_params: {path_integrand_names: pvre}
+    integrator_params: {loss_names: pvre}
     optimizer_params: {optimizer: {name: adam, lr: 0.01}, threshold: 0.1}
 ```
 
@@ -120,7 +120,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | {confval}`initialization_params.images` | The reactant, optional intermediates, and the product ({ref}`accepted-inputs`). |
 | {confval}`path_params.name` | No default; `mlp` for every real run ({ref}`available-representations`). |
 | {confval}`potential_params.name` | Per stage; plus that potential's own required keys, for example `model_name` and `task_name` for `uma` ({doc}`../user_guide/potentials`). In Python, {confval}`potential_params.calculator` (your ASE calculator) can replace them ({ref}`your-own-ase-calculator`). |
-| {confval}`integrator_params.path_integrand_names` | Per stage; without it the stage raises `ValueError` ({ref}`loss-functions`). |
+| {confval}`integrator_params.loss_names` | Per stage; without it the stage raises `ValueError` ({ref}`loss-functions`). |
 | {confval}`optimizer_params.optimizer` | Per stage: a `torch.optim` class name and its arguments. |
 
 ## Keys you will change most
@@ -135,7 +135,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | {confval}`initialization_params.device`, {confval}`initialization_params.dtype` | CPU runs (with `max_batch` and {confval}`integrator_params.trade_speed_for_memory` `false` in every stage); precision. | {ref}`first-run-cpu` |
 | {confval}`initialization_params.track_loss`, {confval}`initialization_params.log_path` | To see the loss, or to get a metrics file. | {ref}`logging-per-iteration-state` |
 | {confval}`optimizer_params.lr_scheduler` | To decay the learning rate toward the end of a stage. | {ref}`schedulers` |
-| {confval}`integrator_params.path_integrand_schedulers`, {confval}`integrator_params.integration_envelope` | To change the loss during a stage. | {doc}`../user_guide/schedules` |
+| {confval}`integrator_params.loss_schedulers`, {confval}`integrator_params.integration_envelope` | To change the loss during a stage. | {doc}`../user_guide/schedules` |
 | {confval}`optimizer_params.ts_time_loss`, {confval}`optimizer_params.ts_region_loss` | To act on the TS directly (the paper did not use them). | {ref}`transition-state-losses` |
 | `width`, `depth`, `activation`, `kappa` in `path_params` | Rarely; each changes the threshold. | {ref}`sigma-min-other-settings` |
 

@@ -16,7 +16,7 @@ the times were measured with `OMP_NUM_THREADS=4` on a NERSC Perlmutter
 login node and vary from run to run):
 
 ```text
-── stage 0 ──  integrand: pvre×1   lr=1.0e-02   threshold=1.0e-01   n_iter=1000   n_params=514
+── stage 0 ──  loss: pvre×1   lr=1.0e-02   threshold=1.0e-01   n_iter=1000   n_params=514
     iter      step_s            loss            grad   ...     barrier       force     ts_time       peaks
        0      0.1039      2.8275e+02      1.0847e+02   ...    157.1626     77.8467        0.29           2
        ...

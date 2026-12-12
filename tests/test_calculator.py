@@ -35,7 +35,7 @@ def _stage(cheap_integrator_params, potential_params, **integrator_params):
         "potential_params": potential_params,
         "integrator_params": {
             **cheap_integrator_params,
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
             **integrator_params,
         },
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
@@ -187,7 +187,7 @@ def test_stage_needs_name_or_calculator(potential_params):
         mep.optimize_path(
             {
                 "potential_params": potential_params,
-                "integrator_params": {"path_integrand_names": "pvre"},
+                "integrator_params": {"loss_names": "pvre"},
                 "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             }
         )
@@ -532,7 +532,7 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
             "potential_params": {"calculator": calc},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
                 "integrate_gradient": False,
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
@@ -576,7 +576,7 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
             "potential_params": {"calculator": calc},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
                 "integrate_gradient": False,  # .backward() must not reach the weights
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},

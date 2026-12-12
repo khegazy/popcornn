@@ -436,7 +436,7 @@ def test_example_interpolation_stages_turn_track_ts_off():
         config = yaml.safe_load(config_path.read_text())
         stages = config.get("optimization_params", [])
         for stage in stages:
-            names = stage["integrator_params"]["path_integrand_names"]
+            names = stage["integrator_params"]["loss_names"]
             if "geodesic" in ([names] if isinstance(names, str) else names):
                 n_interpolation_stages += 1
                 assert stage.get("track_ts") is False, config_path.name

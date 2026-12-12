@@ -91,9 +91,9 @@ class PathIntegrator:
         self,
         method="gk7",
         integrate_gradient=True,
-        path_integrand_names=None,
-        path_integrand_scales=None,
-        path_integrand_kwargs=None,
+        loss_names=None,
+        loss_scales=None,
+        loss_kwargs=None,
         rtol=1.0,
         atol=0.0,
         norm="2",
@@ -111,7 +111,7 @@ class PathIntegrator:
         device=None,
         dtype=None,
         initial_mesh=None,
-        path_integrand_schedulers=None,
+        loss_schedulers=None,
         integration_envelope=None,
     ):
         r"""Build the quadrature solvers and the weighted integrands.
@@ -147,7 +147,7 @@ class PathIntegrator:
               per call, but ``rtol`` and ``atol`` then bound the error of
               the loss, not of the gradient; see
               :ref:`What one call costs <what-one-call-costs>`.
-        path_integrand_names : str or list of str, optional
+        loss_names : str or list of str, optional
             The integrand of the loss, or a list of integrands whose weighted
             sum is integrated, by their names in
             :data:`~popcornn.tools.integrand.PATH_INTEGRANDS`: the built-in
@@ -161,14 +161,14 @@ class PathIntegrator:
             them is accepted, but its ``integrate_path`` raises
             ``ValueError``, so a stage without them fails at its first
             iteration.
-        path_integrand_scales : float or list of float, optional
+        loss_scales : float or list of float, optional
             The starting weight of each integrand, one per name; None gives
             all 1.
-        path_integrand_kwargs : dict, optional
+        loss_kwargs : dict, optional
             Constructor arguments per integrand name, for example
             ``{"pvre_pseudo_huber": {"delta": 0.05}}``. Only integrands that
             take arguments need an entry. A key that is not in
-            ``path_integrand_names`` raises ``ValueError``.
+            ``loss_names`` raises ``ValueError``.
         rtol : float, default 1.0
             The relative tolerance of the gradient integral. Each panel is
             accepted on its own once the norm of its error estimate is below
@@ -313,12 +313,12 @@ class PathIntegrator:
             then depend on its state; a fixed mesh removes that dependence.
             padaquad raises ``ValueError`` for a malformed mesh. It is
             copied, in ``dtype``.
-        path_integrand_schedulers : dict, optional
+        loss_schedulers : dict, optional
             A scheduler of the weight per integrand name, for example
             ``{"vre": {"name": "anneal", "end_value": 1.0, "total_iters":
             100}}``, each a :ref:`scheduler dict <scheduler-dict>`; each
             starts from the integrand's scale. A key that is not in
-            ``path_integrand_names`` raises ``ValueError``. See
+            ``loss_names`` raises ``ValueError``. See
             :ref:`Schedulers <schedulers>`.
         integration_envelope : dict, optional
             The integration envelope, a weight :math:`w(t)` on the path
@@ -344,7 +344,7 @@ class PathIntegrator:
             finite number >= 0, or if padaquad rejects a setting.
         TypeError
             If an integrand does not take an argument given for it in
-            ``path_integrand_kwargs`` (for example ``{"pvre": {"delta":
+            ``loss_kwargs`` (for example ``{"pvre": {"delta":
             1.0}}``), or ``integration_envelope`` lacks ``name`` or
             ``strength``.
         """
@@ -407,14 +407,14 @@ class PathIntegrator:
 
         # The weighted integrand terms. Public, because the TS region loss sets
         # its integrator's terms to its own (see TSRegionLoss.__init__).
-        if path_integrand_names is None:
+        if loss_names is None:
             self.terms = []
         else:
             self.terms = build_integrand_terms(
-                path_integrand_names,
-                path_integrand_scales,
-                path_integrand_kwargs,
-                schedulers=path_integrand_schedulers,
+                loss_names,
+                loss_scales,
+                loss_kwargs,
+                schedulers=loss_schedulers,
             )
         self.integration_envelope = (
             None
@@ -529,7 +529,7 @@ class PathIntegrator:
         ------
         ValueError
             If the integrator has no integrands (it was built without
-            ``path_integrand_names``), if the path is not on this
+            ``loss_names``), if the path is not on this
             integrator's ``device`` or not in its ``dtype``, if the bounds do
             not satisfy ``0 <= t_init < t_final <= 1``, if an integrand
             returns the wrong shape, or if padaquad rejects the integral (for
@@ -537,7 +537,7 @@ class PathIntegrator:
         """
         if not self.terms:
             raise ValueError(
-                "The integrator has no integrands: set path_integrand_names, "
+                "The integrator has no integrands: set loss_names, "
                 "for example to 'pvre', in integrator_params."
             )
         # padaquad resolves device=None to a device with an index (cuda:0), as

@@ -611,7 +611,7 @@ def test_integrator_reports_its_own_gradient(mb_path_cpu, integrate_gradient):
 
     def integrate():
         return PathIntegrator(
-            path_integrand_names=["F_mag"],
+            loss_names=["F_mag"],
             rtol=1e-2,
             atol=0.0,
             max_batch=500,
@@ -651,7 +651,7 @@ def test_integrator_keeps_the_earlier_gradient_when_padaquad_raises(
     path = mb_path_cpu
     params = trainable_params(path)
     integrator = PathIntegrator(
-        path_integrand_names=["F_mag"],
+        loss_names=["F_mag"],
         rtol=1e-2,
         atol=0.0,
         max_batch=7,

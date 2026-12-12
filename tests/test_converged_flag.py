@@ -20,7 +20,7 @@ from popcornn import Popcornn
 def _stage(integrator_params, num_optimizer_iterations, threshold=None):
     return {
         "potential_params": {"name": "muller_brown"},
-        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
+        "integrator_params": {**integrator_params, "loss_names": "pvre"},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 1e-3},
             "threshold": threshold,

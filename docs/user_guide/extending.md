@@ -36,7 +36,7 @@ with weights $w_j$, constant unless {ref}`scheduled <schedulers>`:
 
 | Place | Setting | What it computes |
 | --- | --- | --- |
-| The path integral | {confval}`integrator_params.path_integrand_names` | $\displaystyle\sum_j w_j \int_0^1 \ell_j\big(x(t)\big)\,\mathrm{d}t$ |
+| The path integral | {confval}`integrator_params.loss_names` | $\displaystyle\sum_j w_j \int_0^1 \ell_j\big(x(t)\big)\,\mathrm{d}t$ |
 | The TS loss | `names` of {confval}`optimizer_params.ts_time_loss` | $\displaystyle\sum_j w_j\, \ell_j\big(x(t_\text{TS})\big)$ |
 | The TS region loss | `names` of {confval}`optimizer_params.ts_region_loss` | $\displaystyle\sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,\mathrm{d}t$ |
 
@@ -166,12 +166,12 @@ variables, because each one is already available:
 ### Registering and using it
 
 Once registered, the name works in all three places, with constructor
-arguments under {confval}`integrator_params.path_integrand_kwargs` (the
+arguments under {confval}`integrator_params.loss_kwargs` (the
 path integral) or `kwargs` (the TS losses):
 
 ```yaml
 integrator_params:
-  path_integrand_names: [pvre]
+  loss_names: [pvre]
 optimizer_params:
   optimizer: {name: adam, lr: 5.0e-3}
   ts_time_loss:
@@ -219,7 +219,7 @@ A restraint such as `BondLength` can go in any of the three places, with
 different effects on convergence and on what you can read in the metrics
 file (see {ref}`logging-per-iteration-state`):
 
-- **The path integral** (`path_integrand_names`) restrains the whole path.
+- **The path integral** (`loss_names`) restrains the whole path.
   Its gradient adds to the gradient that `threshold` is compared with, so
   the recipe of {ref}`convergence` no longer gives `threshold` (see
   {ref}`when-eq-2-does-not-apply`); choose it from a run with
@@ -354,9 +354,9 @@ so the check starts there:
 
 ```yaml
 integrator_params:
-  path_integrand_names: [pvre, vre]
-  path_integrand_scales: [1.0, 0.0]
-  path_integrand_schedulers:
+  loss_names: [pvre, vre]
+  loss_scales: [1.0, 0.0]
+  loss_schedulers:
     vre: {name: exponential_ramp, target: 0.1, rate: 0.05}
 optimizer_params:
   optimizer: {name: adam, lr: 0.01}
@@ -484,7 +484,7 @@ mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
 mep.optimize_path(
     {
         "potential_params": {"name": "double_well", "height": 2.0},
-        "integrator_params": {"path_integrand_names": "pvre"},
+        "integrator_params": {"loss_names": "pvre"},
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
         "num_optimizer_iterations": 100,
     }
@@ -566,7 +566,7 @@ mep.optimize_path(
         "potential_params": {"name": "muller_brown"},
         # max_batch caps the points per call of the path and potential; on a
         # CPU, set it, since the automatic batch-size search can exhaust memory.
-        "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
+        "integrator_params": {"loss_names": "pvre", "max_batch": 1000},
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
         "num_optimizer_iterations": 5,
     }

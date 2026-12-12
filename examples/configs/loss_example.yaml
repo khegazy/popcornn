@@ -11,8 +11,8 @@ optimization_params:
     integrator_params:
       rtol: 1.0e-2
       atol: 1.0e-2
-      path_integrand_names: ['pvre', 'vre']
-      path_integrand_scales: [1.0, 0.1]
+      loss_names: ['pvre', 'vre']
+      loss_scales: [1.0, 0.1]
     num_optimizer_iterations: 500
     optimizer_params:
       optimizer:

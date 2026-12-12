@@ -453,7 +453,7 @@ def test_pvre_loss_and_gradient_match_exact(
     path = make_path(*SYSTEMS[system], device, dtype)
     path.load_state_dict(ref.state_dict)  # copies cast to the path's dtype and device
     out = PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_loss=True,
         max_batch=MAX_BATCH,
         runtime_checks=True,

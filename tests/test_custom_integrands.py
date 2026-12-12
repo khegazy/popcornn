@@ -167,8 +167,8 @@ def test_registered_integrand_works_in_all_three_places(
         integrator = ts_integrator(
             CPU,
             integrate_gradient,
-            path_integrand_names=[name],
-            path_integrand_scales=[1.0],
+            loss_names=[name],
+            loss_scales=[1.0],
             track_loss=True,
         )
         losses, grad = step_without_update(
@@ -220,9 +220,9 @@ def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
     reference = ts_integrator(
         CPU,
         integrate_gradient,
-        path_integrand_names=["scaled_E"],
-        path_integrand_scales=[1.0],
-        path_integrand_kwargs={"scaled_E": {"factor": 3.0}},
+        loss_names=["scaled_E"],
+        loss_scales=[1.0],
+        loss_kwargs={"scaled_E": {"factor": 3.0}},
         **REGION_TOLERANCES,
         track_ts=False,
         track_loss=True,
@@ -285,9 +285,7 @@ def test_ts_loss_variables_only_in_the_ts_loss(mb_path_cpu):
     kwargs = {"barrier": {"endpoint": "reactant_energy"}}
     match = "requires 'reactant_energy', which is not available here"
     with pytest.raises(ValueError, match=match):
-        ts_integrator(
-            CPU, True, path_integrand_names=["barrier"], path_integrand_kwargs=kwargs
-        )
+        ts_integrator(CPU, True, loss_names=["barrier"], loss_kwargs=kwargs)
     with pytest.raises(ValueError, match=match):
         step_without_update(
             mb_path_cpu,

@@ -144,8 +144,8 @@ Loss
 
 Loss term
   One {term}`integrand` with its weight (its scale) in the {term}`loss`. A
-  stage lists its terms with {confval}`integrator_params.path_integrand_names`
-  and weights them with {confval}`integrator_params.path_integrand_scales`.
+  stage lists its terms with {confval}`integrator_params.loss_names`
+  and weights them with {confval}`integrator_params.loss_scales`.
 
 Minimum-energy path
 MEP
