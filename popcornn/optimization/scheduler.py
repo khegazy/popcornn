@@ -18,7 +18,6 @@ rate. See :ref:`Schedulers <schedulers>`.
 
 from __future__ import annotations
 
-import contextlib
 import inspect
 import logging
 import math
@@ -44,6 +43,15 @@ BUILTIN_SCHEDULERS: dict[str, str] = {}
 Filled once, when this module has registered ``Anneal`` and the torch classes,
 from ``SCHEDULERS``, so a new built-in needs no entry here. Until then the dict
 is empty, which is how the built-ins register themselves."""
+
+
+def _is_scheduler(value) -> bool:
+    """Return whether ``value`` is a scheduler class popcornn can step: an ``LRScheduler`` subclass other than ``ReduceLROnPlateau``, which steps on a measured loss."""
+    return (
+        isinstance(value, type)
+        and issubclass(value, lr_scheduler.LRScheduler)
+        and not issubclass(value, lr_scheduler.ReduceLROnPlateau)
+    )
 
 
 def register_scheduler(name: str):
@@ -115,11 +123,7 @@ def register_scheduler(name: str):
         kind="scheduler",
         registry=SCHEDULERS,
         builtins=BUILTIN_SCHEDULERS,
-        valid=lambda value: (
-            isinstance(value, type)
-            and issubclass(value, lr_scheduler.LRScheduler)
-            and not issubclass(value, lr_scheduler.ReduceLROnPlateau)
-        ),
+        valid=_is_scheduler,
         expected="the decorated class must be a subclass of "
         "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
         "steps on a measured loss)",
@@ -207,12 +211,14 @@ class Anneal(lr_scheduler.LRScheduler):
         return [base + (self.end_value - base) * f for base in self.base_lrs]
 
 
-# The torch schedulers register through the same check as a user's. It refuses
-# the classes of this module that are not schedulers, and ReduceLROnPlateau.
+# The torch schedulers, chosen by the same check as a user's.
 for _name, _cls in vars(lr_scheduler).items():
-    if not _name.startswith("_") and _cls is not lr_scheduler.LRScheduler:
-        with contextlib.suppress(TypeError):
-            register_scheduler(_name.lower())(_cls)
+    if (
+        not _name.startswith("_")
+        and _cls is not lr_scheduler.LRScheduler
+        and _is_scheduler(_cls)
+    ):
+        register_scheduler(_name.lower())(_cls)
 BUILTIN_SCHEDULERS.update(
     {name: f"{cls.__module__}.{cls.__qualname__}" for name, cls in SCHEDULERS.items()}
 )
