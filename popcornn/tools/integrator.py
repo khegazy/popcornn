@@ -10,11 +10,9 @@ from dataclasses import dataclass
 import torch
 from padaquad import adaptive_quadrature
 
-from .integrand import (
-    IntegrationEnvelope,
-    build_integrand_terms,
-    evaluate_integrand_sum,
-)
+from popcornn.integrator.envelopes import IntegrationEnvelope
+
+from .integrand import build_integrand_terms, evaluate_integrand_sum
 
 
 @dataclass(frozen=True)
@@ -324,9 +322,9 @@ class PathIntegrator:
             The integration envelope, a weight :math:`w(t)` on the path
             integral that depends on ``t``, used to emphasize the ends of the
             path early in a stage. Its keys are the arguments of
-            :class:`~popcornn.tools.integrand.IntegrationEnvelope`: ``name``
+            :class:`~popcornn.integrator.envelopes.IntegrationEnvelope`: ``name``
             (``"sine"``, ``"poly"``, ``"gauss"``, ``"sine_gauss"``, or a
-            name added with :func:`~popcornn.tools.register_integration_envelope`),
+            name added with :func:`~popcornn.integrator.envelopes.register_envelope`),
             ``strength``, the envelope's own parameters (``order`` for
             ``"poly"``, ``variance`` for ``"gauss"`` and ``"sine_gauss"``)
             and ``schedulers`` of these, keyed by parameter; for example

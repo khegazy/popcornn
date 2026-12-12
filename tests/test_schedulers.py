@@ -44,10 +44,13 @@ import pytest
 import torch
 from torch.optim import SGD, lr_scheduler
 
-from popcornn.tools import integrand as integrand_module
+from popcornn.integrator.envelopes import (
+    ENVELOPES,
+    IntegrationEnvelope,
+    register_envelope,
+)
 from popcornn.tools import scheduler as scheduler_module
 from popcornn.tools.configs import import_run_config
-from popcornn.tools.integrand import IntegrationEnvelope, register_integration_envelope
 from popcornn.tools.scheduler import (
     BUILTIN_SCHEDULERS,
     ScheduledValue,
@@ -739,22 +742,13 @@ def smoothstep_envelope(s, sharpness=1.0):
     return (3 * s**2 - 2 * s**3) ** sharpness
 
 
-@pytest.fixture
-def envelope_registry():
-    """Undo the test's registrations, so no test sees another's envelopes."""
-    saved = dict(integrand_module.INTEGRATION_ENVELOPES)
-    yield
-    integrand_module.INTEGRATION_ENVELOPES.clear()
-    integrand_module.INTEGRATION_ENVELOPES.update(saved)
-
-
 def test_registered_envelope_is_used_by_name(
     envelope_registry, mb_path_cpu, cheap_integrator_params
 ):
     """Test 3. A registered envelope works by name from the integrator's
     settings, its parameter has its default unless given, can be scheduled,
     and is logged in ``scheduled_values``."""
-    register_integration_envelope("smoothstep", smoothstep_envelope)
+    register_envelope("smoothstep")(smoothstep_envelope)
     integrator = ts_integrator(
         CPU,
         False,
@@ -786,13 +780,6 @@ def test_registered_envelope_is_used_by_name(
 @pytest.mark.parametrize(
     ("name", "envelope", "error", "match"),
     [
-        (
-            "sine",
-            smoothstep_envelope,
-            ValueError,
-            "built-in integration envelope's name",
-        ),
-        (3, smoothstep_envelope, TypeError, "name must be a str"),
         ("mine", "smoothstep", TypeError, "must be a Python function"),
         ("mine", lambda: 1.0, TypeError, "must be a Python function"),
         ("mine", lambda s, strength: s, TypeError, "none named name, strength"),
@@ -802,8 +789,6 @@ def test_registered_envelope_is_used_by_name(
         ("mine", lambda *, s: s, TypeError, "must be a Python function"),
     ],
     ids=[
-        "builtin",
-        "name-not-str",
         "a-str",
         "no-s",
         "strength",
@@ -818,7 +803,7 @@ def test_bad_envelope_registration_raises(
 ):
     """Test 3."""
     with pytest.raises(error, match=match):
-        register_integration_envelope(name, envelope)
+        register_envelope(name)(envelope)
 
 
 @pytest.mark.parametrize(
@@ -845,7 +830,7 @@ def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, m
     does not return a tensor of the shape of ``s`` (one of shape [N] would
     broadcast the weighted integrand to [N, N]), or whose parameters are
     wrong, raises when the weight is built."""
-    register_integration_envelope("mine", envelope)
+    register_envelope("mine")(envelope)
     with pytest.raises(ValueError, match=match):
         IntegrationEnvelope("mine", 1.0, **settings)
 
@@ -856,24 +841,8 @@ def test_an_envelope_without_a_module_name_registers(envelope_registry):
     namespace = {}
     exec("def envelope(s):\n    return s", namespace)
     assert namespace["envelope"].__module__ is None
-    register_integration_envelope("mine", namespace["envelope"])
-    assert integrand_module.INTEGRATION_ENVELOPES["mine"] is namespace["envelope"]
-
-
-def test_registering_an_envelope_again_warns(envelope_registry, caplog):
-    """Test 3."""
-    register_integration_envelope("mine", smoothstep_envelope)
-    register_integration_envelope("mine", integrand_module.sine_envelope)
-    assert caplog.record_tuples == [
-        (
-            "popcornn.tools.integrand",
-            logging.WARNING,
-            (
-                "register_integration_envelope: 'mine' named smoothstep_envelope; "
-                "it now names sine_envelope."
-            ),
-        )
-    ]
+    register_envelope("mine")(namespace["envelope"])
+    assert ENVELOPES["mine"] is namespace["envelope"]
 
 
 # ---------------------------------------------------------------------------

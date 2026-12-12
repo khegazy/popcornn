@@ -21,6 +21,12 @@ from typing import TYPE_CHECKING
 import pytest
 import torch
 
+from popcornn.integrator.envelopes import (
+    BUILTIN_ENVELOPES,
+    ENVELOPES,
+    register_envelope,
+    sine_envelope,
+)
 from popcornn.paths import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
 from popcornn.paths.base_path import BasePath
 from popcornn.potentials import (
@@ -65,6 +71,15 @@ class Kind:
 def _subclass(base):
     """Return a function that makes a new subclass of ``base``."""
     return lambda: type("UserClass", (base,), {})
+
+
+def _make_envelope():
+    """A new envelope function, which is the identity."""
+
+    def user_envelope(s):
+        return s
+
+    return user_envelope
 
 
 def _lookup_potential(name):
@@ -125,6 +140,20 @@ KINDS = [
         foreign=("mlp", Linear),
         reload_module="popcornn.paths.linear",
         lookup=_lookup_path,
+    ),
+    Kind(
+        name="envelope",
+        register=register_envelope,
+        registry=ENVELOPES,
+        builtins=BUILTIN_ENVELOPES,
+        expected_builtins=frozenset({"gauss", "poly", "sine", "sine_gauss"}),
+        folds_case=False,
+        expected="must be a Python function",
+        make_value=_make_envelope,
+        other_case="SINE",
+        foreign=("gauss", sine_envelope),
+        reload_module="popcornn.integrator.envelopes.sine",
+        lookup=None,
     ),
 ]
 
@@ -195,12 +224,16 @@ def test_a_built_in_value_cannot_take_another_built_in_name(kind, monkeypatch):
 def test_registering_a_user_name_again_replaces_it_with_a_warning(kind, caplog):
     """Registering a user name again (a notebook cell run twice) replaces the
     value and warns."""
-    kind.register("test_user")(kind.make_value())
-    replacement = kind.make_value()
+    first, replacement = kind.make_value(), kind.make_value()
+    kind.register("test_user")(first)
     with caplog.at_level(logging.WARNING, logger="popcornn"):
         kind.register("test_user")(replacement)
     assert kind.registry["test_user"] is replacement
-    assert any("'test_user'" in r.getMessage() for r in caplog.records)
+    expected = (
+        f"register_{kind.name}: 'test_user' named {first.__name__}; "
+        f"it now names {replacement.__name__}."
+    )
+    assert [r.getMessage() for r in caplog.records] == [expected]
 
 
 def test_bad_input_raises_a_type_error(kind):

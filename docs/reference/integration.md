@@ -18,20 +18,29 @@ stage from the stage's `integrator_params`.
 
 An optional weight on the path integral that depends on the path parameter
 `t`, set with {confval}`integrator_params.integration_envelope` (see
-{ref}`integration-envelope`). The envelope functions below give its shape by
-name; {func}`~popcornn.tools.register_integration_envelope` adds your own
-(see {ref}`custom-envelopes`).
+{ref}`integration-envelope`). Its `name` picks the envelope function below,
+which is the name of its module in `popcornn/integrator/envelopes/`:
+
+| Name | Function |
+| --- | --- |
+| `sine` | {func}`~popcornn.integrator.envelopes.sine_envelope` |
+| `poly` | {func}`~popcornn.integrator.envelopes.poly_envelope` |
+| `gauss` | {func}`~popcornn.integrator.envelopes.gauss_envelope` |
+| `sine_gauss` | {func}`~popcornn.integrator.envelopes.sine_gauss_envelope` |
+
+Decorate a function with {func}`~popcornn.integrator.envelopes.register_envelope`
+to add your own (see {ref}`custom-envelopes`).
 
 ```{eval-rst}
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.tools.integrand.IntegrationEnvelope
-   ~popcornn.tools.integrand.sine_envelope
-   ~popcornn.tools.integrand.poly_envelope
-   ~popcornn.tools.integrand.gauss_envelope
-   ~popcornn.tools.integrand.sine_gauss_envelope
-   ~popcornn.tools.register_integration_envelope
-   ~popcornn.tools.integrand.INTEGRATION_ENVELOPES
-   ~popcornn.tools.integrand.BUILTIN_INTEGRATION_ENVELOPES
+   ~popcornn.integrator.envelopes.IntegrationEnvelope
+   ~popcornn.integrator.envelopes.sine_envelope
+   ~popcornn.integrator.envelopes.poly_envelope
+   ~popcornn.integrator.envelopes.gauss_envelope
+   ~popcornn.integrator.envelopes.sine_gauss_envelope
+   ~popcornn.integrator.envelopes.register_envelope
+   ~popcornn.integrator.envelopes.base_envelope.ENVELOPES
+   ~popcornn.integrator.envelopes.base_envelope.BUILTIN_ENVELOPES
 ```

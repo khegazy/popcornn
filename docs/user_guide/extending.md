@@ -9,7 +9,7 @@ restraint on a bond length or a potential popcornn does not wrap.
 | --- | --- | --- |
 | An integrand (a loss term or TS loss) | {func}`~popcornn.tools.register_integrand` | {ref}`custom-integrands` |
 | A scheduler | {func}`~popcornn.tools.register_scheduler` | {ref}`custom-schedulers` |
-| An integration envelope | {func}`~popcornn.tools.register_integration_envelope` | {ref}`custom-envelopes` |
+| An integration envelope | {func}`~popcornn.integrator.envelopes.register_envelope` (a decorator) | {ref}`custom-envelopes` |
 | A potential | {func}`~popcornn.potentials.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
 | A path representation | {func}`~popcornn.paths.register_path` (a decorator) | {ref}`adding-your-own-path-representation` |
 
@@ -378,20 +378,19 @@ and $e(1) = 1$, returning a tensor of the shape of `s`. Its arguments after
 `s` are its parameters: each is set in `integration_envelope` by name, can
 be scheduled, and is logged as `integration_envelope_<parameter>`; one
 without a default is required. Raise `ValueError` to reject a parameter
-value. Register it under a name:
+value. Register it under a name with the decorator
+{func}`~popcornn.integrator.envelopes.register_envelope`:
 
 ```python
-from popcornn.tools import register_integration_envelope
+from popcornn.integrator.envelopes import register_envelope
 
 
+@register_envelope("smoothstep")
 def smoothstep(s, sharpness=1.0):
     """3 s^2 - 2 s^3, raised to sharpness."""
     if sharpness <= 0:
         raise ValueError(f"sharpness must be > 0; it is {sharpness}.")
     return (3 * s**2 - 2 * s**3) ** sharpness
-
-
-register_integration_envelope("smoothstep", smoothstep)
 ```
 
 ```yaml
@@ -411,7 +410,9 @@ own `ValueError` for a parameter value, scheduled values included, reaches
 you the same way. A parameter cannot be named `name`, `strength` or
 `schedulers`, and an envelope cannot take `*args` or `**kwargs`. The
 built-in envelopes are the functions `sine_envelope`, `poly_envelope`,
-`gauss_envelope` and `sine_gauss_envelope` in `popcornn.tools.integrand`.
+`gauss_envelope` and `sine_gauss_envelope`, one per file of
+`popcornn/integrator/envelopes/`, and the name of the file is the name of the
+envelope in a configuration. Envelope names are case-sensitive.
 
 (adding-your-own-potential)=
 ## Your own potential
