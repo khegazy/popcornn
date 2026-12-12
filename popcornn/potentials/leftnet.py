@@ -27,9 +27,8 @@ class LeftNetPotential(BasePotential):
     passed to the model, so it raises ``ValueError`` for images that are
     periodic along any cell vector (see
     :ref:`what the potentials do with the cell <potentials-and-the-cell>`).
-    It is selected with ``name: leftnet`` (or
-    ``name: left``) and needs the LEFTNet code to be importable for
-    unpickling, plus images given as ``ase.Atoms``. Energies and forces are
+    It is selected with ``name: leftnet`` and needs the LEFTNet code to be
+    importable for unpickling, plus images given as ``ase.Atoms``. Energies and forces are
     in the units of the model's training data.
 
     References

@@ -296,8 +296,9 @@ def register_potential(name: str):
     Raises
     ------
     TypeError
-        If ``name`` is not a str, or the decorated class is not a subclass of
-        ``BasePotential``.
+        If ``name`` is not a str (also when the decorator is written without
+        the name, ``@register_potential``), or the decorated class is not a
+        subclass of ``BasePotential``.
     ValueError
         If ``name`` is a built-in potential's name.
 
@@ -329,6 +330,11 @@ def register_potential(name: str):
     >>> potential(images.positions.clone().requires_grad_(True)).energies.squeeze().tolist()
     [0.0, 0.0]
     """
+    if isinstance(name, type):  # @register_potential without a name
+        raise TypeError(
+            "register_potential: give the potential's name, "
+            f"@register_potential('name'); got the class {name.__name__}."
+        )
 
     def decorator(potential_class: type[BasePotential]) -> type[BasePotential]:
         _register(

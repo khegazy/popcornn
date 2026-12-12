@@ -850,6 +850,16 @@ def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, m
         IntegrationEnvelope("mine", 1.0, **settings)
 
 
+def test_an_envelope_without_a_module_name_registers(envelope_registry):
+    """Test 3. A function made by ``exec`` in a namespace without ``__name__``
+    has ``__module__`` None, and is registered like any other."""
+    namespace = {}
+    exec("def envelope(s):\n    return s", namespace)
+    assert namespace["envelope"].__module__ is None
+    register_integration_envelope("mine", namespace["envelope"])
+    assert integrand_module.INTEGRATION_ENVELOPES["mine"] is namespace["envelope"]
+
+
 def test_registering_an_envelope_again_warns(envelope_registry, caplog):
     """Test 3."""
     register_integration_envelope("mine", smoothstep_envelope)

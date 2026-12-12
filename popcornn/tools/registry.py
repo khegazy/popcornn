@@ -7,9 +7,10 @@ function usable by name in a config. They differ only in what they accept.
 This module holds what they share: the name must be a str that is not a
 built-in name, and registering a user name again replaces the earlier entry
 and logs a warning. A built-in registers itself through the same function
-when its module is first imported: a value defined in popcornn's own package
-under a name that is not registered yet skips those two checks. Users call
-the four functions; this module has nothing to call directly.
+when its module is imported: a value defined in popcornn's own package
+under a name that is not registered yet, or that names an earlier copy of it
+(after a reload), skips those two checks. Users call the four functions; this
+module has nothing to call directly.
 """
 
 from __future__ import annotations
@@ -36,12 +37,14 @@ def _register(
     """Check ``name`` and ``value``, then add ``value`` to ``registry`` under ``name``.
 
     Replacing a name that a user registered earlier logs a warning. A
-    ``value`` defined in popcornn's own package, under a name that is not
-    registered yet, is a built-in registering itself on the first import of
-    its module (for example ``@register_potential("uma")`` above
-    ``UMAPotential``), so it is stored without the built-in-name check. Every
-    other call, including a popcornn value under a built-in name already
-    registered or under a user's name, goes through both checks.
+    ``value`` defined in popcornn's own package is a built-in registering
+    itself when its module is imported (for example
+    ``@register_potential("uma")`` above ``UMAPotential``), so it is stored
+    without the built-in-name check, if the name is not registered yet or
+    names an earlier copy of the class (same module and name), as after a
+    reload of the module. Every other call, including a popcornn value under a
+    built-in name registered to another class or to that same class, or under
+    a user's name, goes through both checks.
 
     Parameters
     ----------
@@ -76,15 +79,24 @@ def _register(
         If ``name`` is not a str, or ``valid`` is False.
     ValueError
         If ``name`` is a built-in name, unless ``value`` is defined in
-        popcornn's own package and ``name`` is not registered yet (a
-        built-in registering itself).
+        popcornn's own package and ``name`` is not registered yet or names an
+        earlier copy of that class (a built-in registering itself).
     """
     if not isinstance(name, str):
         raise TypeError(f"{caller}: name must be a str; got {name!r}.")
     if not valid:
         raise TypeError(f"{caller}: {expected}; got {value!r}.")
     key = name.lower() if fold_case else name
-    if key not in registry and value.__module__.split(".")[0] == "popcornn":
+    registered = registry.get(key)
+    # A function made by ``exec`` can have ``__module__`` None.
+    if (value.__module__ or "").split(".")[0] == "popcornn" and (
+        registered is None
+        or (
+            registered is not value
+            and (registered.__module__, registered.__qualname__)
+            == (value.__module__, value.__qualname__)
+        )
+    ):
         registry[key] = value
         return
     if key in builtins:

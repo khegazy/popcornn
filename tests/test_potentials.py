@@ -1062,6 +1062,8 @@ def test_register_potential_rejects_bad_input(potential_registry):
     """A name that is not a str, and anything but a ``BasePotential`` subclass, raise."""
     with pytest.raises(TypeError, match="name must be a str"):
         register_potential(3)(Bowl)
+    with pytest.raises(TypeError, match=r"@register_potential\('name'\)"):
+        register_potential(Bowl)  # the decorator written without its name
     for not_a_potential in (object, int, "Bowl"):
         with pytest.raises(TypeError, match="subclass of BasePotential"):
             register_potential("test_bad")(not_a_potential)
@@ -1083,6 +1085,21 @@ def test_unknown_potential_name_raises(name):
         )
     assert "muller_brown" in str(error.value)
     assert "register_potential" in str(error.value)
+
+
+def test_reloading_a_built_in_module_registers_its_class_again(potential_registry):
+    """``importlib.reload`` of a built-in's module (as autoreload does) is not
+    refused as a registration under a built-in name; the registry then holds the
+    reloaded class. The module's names are put back, since other tests hold its
+    original class."""
+    module = importlib.import_module("popcornn.potentials.sphere")
+    original = dict(vars(module))
+    try:
+        importlib.reload(module)
+        assert module.Sphere is not original["Sphere"]
+        assert potential_registry["sphere"] is module.Sphere
+    finally:
+        vars(module).update(original)
 
 
 def test_builtin_potentials_are_the_modules_of_the_potentials_folder():
