@@ -2,8 +2,8 @@
 
 ``register_potential``, ``register_path``, ``register_loss``,
 ``register_envelope`` and ``register_scheduler`` are one decorator
-(``popcornn.tools.registry``) bound to five registries, so one set of tests, parametrized over the kinds, checks all
-of them. Each ``KINDS`` row holds what differs between the kinds: the
+(``popcornn.tools.registry``) bound to five registries, so one set of tests,
+parametrized over the kinds, checks all of them. Each ``KINDS`` row holds what differs between the kinds: the
 registration function, the registry, the built-in names, whether names fold
 case, and a few values to register. Tests of one kind alone (a registered
 class running in a ``Popcornn`` stage) are in the tests of that kind, except
@@ -300,12 +300,16 @@ def test_names_fold_case_as_the_kind_does(kind):
         assert kind.registry[kind.other_case] is value
 
 
-@pytest.mark.parametrize(("kind", "name"), BUILTIN_CASES)
+# Only the potentials import their built-ins when first used.
+LAZY_CASES = [case for case in BUILTIN_CASES if case.values[0].name == "potential"]
+
+
+@pytest.mark.parametrize(("kind", "name"), LAZY_CASES)
 def test_a_built_in_name_is_refused_without_importing_its_module(
     kind, name, monkeypatch
 ):
-    """A user class cannot take a built-in name, also while the built-in's module is
-    not imported yet, which is when only the built-in names know it; the
+    """A user class cannot take a built-in potential's name, also while its module
+    is not imported yet, which is when only the built-in names know it; the
     refusal does not import the module."""
     module = kind.module(name)
     monkeypatch.delitem(kind.registry, name, raising=False)
@@ -322,14 +326,26 @@ def test_a_built_in_value_cannot_take_another_built_in_name(
 ):
     """Only a built-in's own value registers under its name: another built-in's
     is refused, whether it is defined in another module or in the same one
-    (``pVRE`` as ``pvre_mag``, ``LinearLR`` as ``steplr``), also while the
-    module of the name is not imported yet and the name would otherwise be
-    free to take."""
+    (``pVRE`` as ``pvre_mag``, ``LinearLR`` as ``steplr``), also, for the
+    potentials, while the module of the name is not imported yet and the name
+    would otherwise be free to take."""
     monkeypatch.delitem(kind.registry, name, raising=False)
-    monkeypatch.delitem(sys.modules, kind.module(name), raising=False)
+    if kind.name == "potential":
+        monkeypatch.delitem(sys.modules, kind.module(name), raising=False)
     with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
         kind.register(name)(other_builtin)
     assert name not in kind.registry
+
+
+def test_a_reduce_lr_on_plateau_scheduler_is_refused(scheduler_registry):
+    """``ReduceLROnPlateau`` and its subclasses are ``LRScheduler`` subclasses that
+    step on a measured loss, not once per iteration, so they are refused with
+    that reason."""
+    subclass = type("Plateau", (lr_scheduler.ReduceLROnPlateau,), {})
+    for plateau in (lr_scheduler.ReduceLROnPlateau, subclass):
+        with pytest.raises(TypeError, match="not ReduceLROnPlateau"):
+            register_scheduler("mine")(plateau)
+    assert "mine" not in SCHEDULERS
 
 
 def test_registering_a_user_name_again_replaces_it_with_a_warning(kind, caplog):

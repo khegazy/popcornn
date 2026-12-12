@@ -53,7 +53,7 @@ Subclass {class}`~popcornn.loss.PathLoss` and register it with the decorator
    ~popcornn.loss.register_loss
    ~popcornn.loss.base_loss.LOSSES
    ~popcornn.loss.base_loss.BUILTIN_LOSSES
-   ~popcornn.loss.LOSS_VARIABLES
+   ~popcornn.loss.terms.LOSS_VARIABLES
 ```
 
 ## Weighted sums of losses

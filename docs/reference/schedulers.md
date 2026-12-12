@@ -3,7 +3,7 @@
 A scheduler changes a value once per iteration: the learning rate, the
 weight of a path loss, or a parameter of the integration envelope. Each is
 set with a {ref}`scheduler dict <scheduler-dict>`, whose `name` is a key of
-{data}`~popcornn.optimization.SCHEDULERS`; see {ref}`schedulers` for
+{data}`~popcornn.optimization.scheduler.SCHEDULERS`; see {ref}`schedulers` for
 examples and {ref}`custom-schedulers` for adding your own.
 
 ## Built-in schedulers
@@ -44,8 +44,8 @@ name (see {ref}`custom-schedulers`).
 
    ~popcornn.optimization.Anneal
    ~popcornn.optimization.register_scheduler
-   ~popcornn.optimization.SCHEDULERS
-   ~popcornn.optimization.BUILTIN_SCHEDULERS
+   ~popcornn.optimization.scheduler.SCHEDULERS
+   ~popcornn.optimization.scheduler.BUILTIN_SCHEDULERS
    ~popcornn.optimization.ScheduledValue
    ~popcornn.optimization.build_scheduler
 ```

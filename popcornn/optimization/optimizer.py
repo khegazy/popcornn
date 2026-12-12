@@ -6,16 +6,13 @@ import logging
 import math
 import numbers
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import torch
 from torch import optim
 
+import popcornn.loss
 from popcornn.optimization.scheduler import build_scheduler
 from popcornn.paths import PATHS
-
-if TYPE_CHECKING:
-    from popcornn.loss import TSLossResult
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +74,8 @@ class StepLosses:
 
     path: torch.Tensor | None
     path_grad_norm: torch.Tensor
-    ts_time_loss: TSLossResult | None = None
-    ts_region_loss: TSLossResult | None = None
+    ts_time_loss: popcornn.loss.TSLossResult | None = None
+    ts_region_loss: popcornn.loss.TSLossResult | None = None
 
     @property
     def total(self) -> torch.Tensor | None:
@@ -358,16 +355,12 @@ class PathOptimizer:
         # stage supplies (the region loss builds its integrator from the
         # stage's). Both are evaluated at the TS of this stage's ts_search, so
         # each needs track_ts.
-        # Imported here: popcornn.loss imports popcornn.optimization.scheduler,
-        # which imports this package.
-        from popcornn.loss import TSRegionLoss, TSTimeLoss  # noqa: PLC0415
-
         losses = {}
         for key, loss_class, settings, arguments in (
-            ("ts_time_loss", TSTimeLoss, ts_time_loss, {}),
+            ("ts_time_loss", popcornn.loss.TSTimeLoss, ts_time_loss, {}),
             (
                 "ts_region_loss",
-                TSRegionLoss,
+                popcornn.loss.TSRegionLoss,
                 ts_region_loss,
                 {"integrator": integrator},
             ),

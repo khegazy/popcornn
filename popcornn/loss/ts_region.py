@@ -7,6 +7,8 @@ from typing import ClassVar
 
 import torch
 
+import popcornn.integrator
+
 from .terms import TSLossResult, _TSLoss
 
 
@@ -154,10 +156,7 @@ class TSRegionLoss(_TSLoss):
         self.window = window
         # The region integrator: the stage integrator's settings, with no
         # loss names, since its terms are this loss's own (set below).
-        # Imported here: the integrator module imports this package.
-        from popcornn.integrator import PathIntegrator  # noqa: PLC0415
-
-        self.integrator = PathIntegrator(
+        self.integrator = popcornn.integrator.PathIntegrator(
             method=integrator.method,
             integrate_gradient=integrator.integrate_gradient,
             rtol=rtol,

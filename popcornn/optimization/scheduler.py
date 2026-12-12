@@ -18,6 +18,7 @@ rate. See :ref:`Schedulers <schedulers>`.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import logging
 import math
@@ -40,9 +41,9 @@ popcornn's ``Anneal`` (``"anneal"``), every class of
 BUILTIN_SCHEDULERS: dict[str, str] = {}
 """The built-in schedulers, each name with the module and qualified name of its class, which ``register_scheduler`` cannot replace.
 
-Empty until the end of this module, which fills it from ``SCHEDULERS``, so a
-new built-in needs no entry here. ``Anneal`` registers itself while the dict is
-empty."""
+Filled once, when this module has registered ``Anneal`` and the torch classes,
+from ``SCHEDULERS``, so a new built-in needs no entry here. Until then the dict
+is empty, which is how the built-ins register themselves."""
 
 
 def register_scheduler(name: str):
@@ -206,16 +207,12 @@ class Anneal(lr_scheduler.LRScheduler):
         return [base + (self.end_value - base) * f for base in self.base_lrs]
 
 
-SCHEDULERS.update(
-    {
-        name.lower(): cls
-        for name, cls in vars(lr_scheduler).items()
-        if not name.startswith("_")
-        and inspect.isclass(cls)
-        and issubclass(cls, lr_scheduler.LRScheduler)
-        and cls not in (lr_scheduler.LRScheduler, lr_scheduler.ReduceLROnPlateau)
-    }
-)
+# The torch schedulers register through the same check as a user's. It refuses
+# the classes of this module that are not schedulers, and ReduceLROnPlateau.
+for _name, _cls in vars(lr_scheduler).items():
+    if not _name.startswith("_") and _cls is not lr_scheduler.LRScheduler:
+        with contextlib.suppress(TypeError):
+            register_scheduler(_name.lower())(_cls)
 BUILTIN_SCHEDULERS.update(
     {name: f"{cls.__module__}.{cls.__qualname__}" for name, cls in SCHEDULERS.items()}
 )

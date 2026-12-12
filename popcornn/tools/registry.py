@@ -221,7 +221,8 @@ def _register_by_decorator(
     expected : str, optional
         What the value must be, for the error when ``valid`` returns False.
     fold_case : bool, default False
-        Store and look up the name in lower case, as potentials and paths do.
+        Store and look up the name in lower case, as potentials, paths and
+        schedulers do.
 
     Raises
     ------

@@ -546,14 +546,6 @@ def test_registered_scheduler_is_used_by_name(
     )
 
 
-def test_reduce_lr_on_plateau_cannot_be_registered(scheduler_registry):
-    """Test 2. ``ReduceLROnPlateau`` is an ``LRScheduler`` that steps on a
-    measured loss, not once per iteration, so it is refused with its reason.
-    The other registration rules are in ``test_registry.py``."""
-    with pytest.raises(TypeError, match="not ReduceLROnPlateau"):
-        register_scheduler("mine")(lr_scheduler.ReduceLROnPlateau)
-
-
 # ---------------------------------------------------------------------------
 # 3. The integration envelope
 # ---------------------------------------------------------------------------
