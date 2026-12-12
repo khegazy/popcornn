@@ -9,7 +9,7 @@ from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
 @register_potential("harmonic")
-class HarmonicPotential(BasePotential):
+class Harmonic(BasePotential):
     r"""A harmonic spring between every pair of atoms, smoothly switched off beyond ``r_max``.
 
     The energy is a sum over all atom pairs :math:`i < j`,

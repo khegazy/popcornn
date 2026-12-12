@@ -9,7 +9,7 @@ from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
 @register_potential("morse")
-class MorsePotential(BasePotential):
+class Morse(BasePotential):
     r"""A Morse potential between every pair of atoms, with unit well depth.
 
     The energy is a sum over all atom pairs :math:`i < j`,

@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 @register_potential("repel")
-class RepelPotential(BasePotential):
+class Repel(BasePotential):
     r"""Soft pairwise repulsion for geodesic interpolation, a clash-free first guess of the path.
 
     Each atom pair :math:`i < j` contributes the term

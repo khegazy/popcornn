@@ -9,7 +9,7 @@ from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
 @register_potential("ani")
-class AniPotential(BasePotential):
+class ANI(BasePotential):
     """An ANI neural-network potential for small organic molecules, loaded from a saved model file.
 
     ANI predicts the energy of a molecule as a sum of atomic contributions,

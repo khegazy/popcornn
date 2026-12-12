@@ -25,15 +25,15 @@ its module in `popcornn/potentials/`:
 | `sphere` | {class}`~popcornn.potentials.sphere.Sphere` |
 | `constant` | {class}`~popcornn.potentials.constant.Constant` |
 | `lennard_jones` | {class}`~popcornn.potentials.lennard_jones.LennardJones` |
-| `morse` | {class}`~popcornn.potentials.morse.MorsePotential` |
-| `harmonic` | {class}`~popcornn.potentials.harmonic.HarmonicPotential` |
-| `repel` | {class}`~popcornn.potentials.repel.RepelPotential` |
-| `uma` | {class}`~popcornn.potentials.uma.UMAPotential` |
-| `mace` | {class}`~popcornn.potentials.mace.MacePotential` |
-| `orb` | {class}`~popcornn.potentials.orb.OrbPotential` |
-| `newtonnet` | {class}`~popcornn.potentials.newtonnet.NewtonNetPotential` |
-| `leftnet` | {class}`~popcornn.potentials.leftnet.LeftNetPotential` |
-| `ani` | {class}`~popcornn.potentials.ani.AniPotential` |
+| `morse` | {class}`~popcornn.potentials.morse.Morse` |
+| `harmonic` | {class}`~popcornn.potentials.harmonic.Harmonic` |
+| `repel` | {class}`~popcornn.potentials.repel.Repel` |
+| `uma` | {class}`~popcornn.potentials.uma.UMA` |
+| `mace` | {class}`~popcornn.potentials.mace.MACE` |
+| `orb` | {class}`~popcornn.potentials.orb.Orb` |
+| `newtonnet` | {class}`~popcornn.potentials.newtonnet.NewtonNet` |
+| `leftnet` | {class}`~popcornn.potentials.leftnet.LeftNet` |
+| `ani` | {class}`~popcornn.potentials.ani.ANI` |
 
 ## Analytic surfaces
 
@@ -62,9 +62,9 @@ usual first stage uses to remove atom clashes.
    :toctree: generated
 
    ~popcornn.potentials.lennard_jones.LennardJones
-   ~popcornn.potentials.morse.MorsePotential
-   ~popcornn.potentials.harmonic.HarmonicPotential
-   ~popcornn.potentials.repel.RepelPotential
+   ~popcornn.potentials.morse.Morse
+   ~popcornn.potentials.harmonic.Harmonic
+   ~popcornn.potentials.repel.Repel
 ```
 
 ## Machine-learned interatomic potentials
@@ -76,12 +76,12 @@ Wrappers of MLIPs, which need their own package installed (see
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potentials.uma.UMAPotential
-   ~popcornn.potentials.mace.MacePotential
-   ~popcornn.potentials.orb.OrbPotential
-   ~popcornn.potentials.newtonnet.NewtonNetPotential
-   ~popcornn.potentials.leftnet.LeftNetPotential
-   ~popcornn.potentials.ani.AniPotential
+   ~popcornn.potentials.uma.UMA
+   ~popcornn.potentials.mace.MACE
+   ~popcornn.potentials.orb.Orb
+   ~popcornn.potentials.newtonnet.NewtonNet
+   ~popcornn.potentials.leftnet.LeftNet
+   ~popcornn.potentials.ani.ANI
 ```
 
 ## Your own potential

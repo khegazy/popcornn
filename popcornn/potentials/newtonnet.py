@@ -18,7 +18,7 @@ from .base_potential import (
 
 
 @register_potential("newtonnet")
-class NewtonNetPotential(BasePotential):
+class NewtonNet(BasePotential):
     """A NewtonNet message-passing potential for molecules, loaded from a NewtonNet checkpoint.
 
     NewtonNet is a Newtonian message-passing network (message passing: a

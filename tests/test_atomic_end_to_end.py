@@ -21,7 +21,7 @@ from ase.constraints import FixAtoms
 from ase.io import read, write
 
 from popcornn import Popcornn
-from popcornn.potentials.morse import MorsePotential
+from popcornn.potentials.morse import Morse
 from tests import IMAGES_DIR
 
 XYZ = str(IMAGES_DIR / "hard.xyz")  # process_images needs a str
@@ -109,7 +109,7 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     converged = mep.optimize_path(stage_morse)
     assert converged == [False], f"stage 2 returned {converged}"
     # [2] Stage 2 trained the parameters stage 1 left, with Morse attached.
-    assert isinstance(mep.path.potential, MorsePotential)
+    assert isinstance(mep.path.potential, Morse)
     params_split = {name: p.detach().clone() for name, p in mep.path.named_parameters()}
     for name, after in params_split.items():
         assert not torch.equal(params_after_repel[name], after), (

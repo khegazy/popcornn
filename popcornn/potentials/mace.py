@@ -17,7 +17,7 @@ from .base_potential import (
 
 
 @register_potential("mace")
-class MacePotential(BasePotential):
+class MACE(BasePotential):
     """A MACE equivariant message-passing potential, loaded from a saved model file.
 
     MACE builds each atom's energy from many-body descriptions of its

@@ -14,7 +14,7 @@ _SUPPORTED_ATOMIC_NUMBERS = (1, 6, 7, 8)
 
 
 @register_potential("leftnet")
-class LeftNetPotential(BasePotential):
+class LeftNet(BasePotential):
     """A LEFTNet equivariant graph neural network potential for molecules of H, C, N and O, loaded from a saved model file.
 
     LEFTNet is an equivariant message-passing network: it passes information

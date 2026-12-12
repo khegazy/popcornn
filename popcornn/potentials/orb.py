@@ -28,7 +28,7 @@ def _default_dtype(dtype):
 
 
 @register_potential("orb")
-class OrbPotential(BasePotential):
+class Orb(BasePotential):
     """An Orb graph neural network potential, loaded by name through ``orb-models``.
 
     Orb is a family of graph neural network interatomic potentials from

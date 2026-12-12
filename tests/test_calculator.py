@@ -434,7 +434,7 @@ def _check_name_route(frames, calc, dtype, tol, name, **keys):
 def test_uma_calculator_runs_natively():
     """A FAIRChemCalculator runs its UMA model natively, with fairchem's default (compiled, merged) settings."""
     fairchem = pytest.importorskip("fairchem.core")
-    from popcornn.potentials.uma import UMAPotential  # noqa: PLC0415
+    from popcornn.potentials.uma import UMA  # noqa: PLC0415
 
     try:
         predictor = fairchem.pretrained_mlip.get_predict_unit("uma-s-1p1", device="cpu")
@@ -452,12 +452,12 @@ def test_uma_calculator_runs_natively():
     # A stage is not run: on a CPU one UMA iteration takes minutes. The TS
     # attachment is the same for every calculator (see the tests above).
     # fairchem-core before about 2.2x leaves the weights trainable, and popcornn
-    # leaves them as they are (see UMAPotential.forward); only frozen weights
+    # leaves them as they are (see UMA.forward); only frozen weights
     # are checked.
     frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
-        UMAPotential,
+        UMA,
         torch.float32,
         1e-3,
         [weight for weight in model.parameters() if not weight.requires_grad],
@@ -482,7 +482,7 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
     from mace import modules  # noqa: PLC0415
     from mace.calculators import MACECalculator  # noqa: PLC0415
 
-    from popcornn.potentials.mace import MacePotential  # noqa: PLC0415
+    from popcornn.potentials.mace import MACE  # noqa: PLC0415
 
     torch.manual_seed(0)
     model = modules.ScaleShiftMACE(
@@ -514,7 +514,7 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
     frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
-        MacePotential,
+        MACE,
         torch.float64,
         1e-8,
         list(calc.models[0].parameters()),
@@ -548,7 +548,7 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
     from newtonnet.utils.ase_interface import MLAseCalculator  # noqa: PLC0415
     from newtonnet.utils.pretrained_models import download_checkpoint  # noqa: PLC0415
 
-    from popcornn.potentials.newtonnet import NewtonNetPotential  # noqa: PLC0415
+    from popcornn.potentials.newtonnet import NewtonNet  # noqa: PLC0415
 
     try:
         model_path = download_checkpoint("t1x")  # on first use only
@@ -560,7 +560,7 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
     frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
-        NewtonNetPotential,
+        NewtonNet,
         torch.float32,
         1e-3,
         weights,

@@ -53,7 +53,7 @@ def _check_mixed_pbc(pbc):
 
 
 @register_potential("uma")
-class UMAPotential(BasePotential):
+class UMA(BasePotential):
     """A UMA (Universal Model for Atoms) potential from Meta, run through fairchem: loaded by name, or taken from your own ``FAIRChemCalculator``.
 
     UMA is a family of machine-learned interatomic potentials trained on molecules, materials, catalysts and other systems. One model serves several chemical domains, chosen by ``task_name``. Selected with ``name: uma`` and ``model_name``, this wrapper downloads the named checkpoint through ``fairchem-core`` (a popcornn dependency) from Hugging Face, which needs a Hugging Face account with access to the UMA models and a login token; see :ref:`machine-learned interatomic potentials <machine-learned-interatomic-potentials>` and :ref:`the uma keys <uma>`. Given a ``FAIRChemCalculator`` as ``potential_params: {calculator: calc}``, it runs that calculator's model instead, with the calculator's task, precision, device and inference settings, and without changing the calculator (see :ref:`your-own-ase-calculator`); this covers every fairchem model with conservative forces, not only UMA.

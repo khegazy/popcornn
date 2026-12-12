@@ -93,9 +93,9 @@ eV, except `repel`, whose energy is unitless.
 | `sphere` | A quadratic bowl ({class}`~popcornn.potentials.sphere.Sphere`), $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
 | `constant` | A flat surface ({class}`~popcornn.potentials.constant.Constant`): the energy `scale` (default 1.0) and zero force everywhere, in any number of dimensions. Every path has the same energy on it; it checks the machinery, not a reaction. |
 | `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potentials.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell it sums over every periodic copy within `cutoff`, which it then needs (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
-| `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potentials.morse.MorsePotential`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
-| `harmonic` | A test surface, like `morse` ({class}`~popcornn.potentials.harmonic.HarmonicPotential`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
-| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.RepelPotential`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
+| `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potentials.morse.Morse`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
+| `harmonic` | A test surface, like `morse` ({class}`~popcornn.potentials.harmonic.Harmonic`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
+| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.Repel`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
 
 The analytic surfaces take no keys besides `name`, except `scale` for
 `constant`. For the pair potentials, distances are in Å and energies in eV
@@ -183,7 +183,7 @@ Keys: `model_name`, a UMA checkpoint name such as `uma-s-1p1`, and
 `task_name`, the chemical domain whose output the model uses: `omol`
 (molecules), `omat` (inorganic materials), `oc20` (catalysis on surfaces),
 `odac` (metal-organic frameworks) or `omc` (molecular crystals). Both are
-required; see {class}`~popcornn.potentials.uma.UMAPotential`. In Python, your own `FAIRChemCalculator` as `{"calculator": calc}` replaces both, with its own task, precision, device and inference settings (see {ref}`your-own-ase-calculator`).
+required; see {class}`~popcornn.potentials.uma.UMA`. In Python, your own `FAIRChemCalculator` as `{"calculator": calc}` replaces both, with its own task, precision, device and inference settings (see {ref}`your-own-ase-calculator`).
 
 The wrapper also passes the total charge, the spin and the tags from the
 images to the model. Only `omol` uses the charge and the spin; a charge or
@@ -212,7 +212,7 @@ version, popcornn raises `ValueError` when it builds the potential, and
 ### `mace`
 
 Key: `model_path`, a MACE model saved whole with `torch.save` (not a state
-dictionary); see {class}`~popcornn.potentials.mace.MacePotential`.
+dictionary); see {class}`~popcornn.potentials.mace.MACE`.
 
 In Python, passing your `MACECalculator` (for example from `mace_off()` or `mace_mp()`) as `{"calculator": calc}` avoids the limits below: popcornn then builds each configuration's input as the calculator does, with periodic copies and the calculator's precision, head and units (see {ref}`your-own-ase-calculator`). The rest of this section is about `name: mace`.
 
@@ -254,7 +254,7 @@ such as `orb-v3-conservative-inf-omat` (materials),
 own weights for that model's architecture, such as fine-tuned ones (a
 checkpoint of the model's `state_dict`, local path or URL), by default the
 published weights; and `use_autograd`; see
-{class}`~popcornn.potentials.orb.OrbPotential`. `orb-models` 0.6 or later
+{class}`~popcornn.potentials.orb.Orb`. `orb-models` 0.6 or later
 is needed; the wrapper was tested with 0.6.2 and 0.7.0.
 
 ```yaml
@@ -328,7 +328,7 @@ leave a margin.
 
 Key: `model_path`, a NewtonNet checkpoint as accepted by NewtonNet's
 `MLAseCalculator`, so no conversion is needed; see
-{class}`~popcornn.potentials.newtonnet.NewtonNetPotential`.
+{class}`~popcornn.potentials.newtonnet.NewtonNet`.
 
 ### `leftnet`
 
@@ -336,7 +336,7 @@ Keys: `model_path`, a LEFTNet model saved whole with `torch.save`, with
 `forward` and `forward_autograd` methods that return
 `(energies, forces)`, and `use_autograd`, which picks `forward_autograd`
 (true) or `forward` (false); see
-{class}`~popcornn.potentials.leftnet.LeftNetPotential`. There is no
+{class}`~popcornn.potentials.leftnet.LeftNet`. There is no
 published file of this form: build the model with the LEFTNet code, load
 your trained weights, and save the whole model with
 `torch.save(model, path)`.
@@ -349,7 +349,7 @@ images that contain any other element.
 
 Key: `model_path`, a TorchANI model saved whole with `torch.save`, which
 accepts `(atomic_numbers, positions)`; see
-{class}`~popcornn.potentials.ani.AniPotential`.
+{class}`~popcornn.potentials.ani.ANI`.
 
 TorchANI's pretrained models, such as `torchani.models.ANI2x()`, take
 atomic numbers by default (`periodic_table_index=True` in their signature)

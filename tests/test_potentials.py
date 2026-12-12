@@ -26,7 +26,7 @@ from popcornn.potentials.base_potential import (
     BasePotential,
     PotentialOutput,
 )
-from popcornn.potentials.morse import MorsePotential as PopcornnMorse
+from popcornn.potentials.morse import Morse
 from popcornn.tools import process_images
 from tests import (
     CPU,
@@ -1049,13 +1049,13 @@ def test_register_potential_refuses_a_built_in_name(
 def test_a_built_in_class_cannot_take_another_built_in_name(
     potential_registry, monkeypatch
 ):
-    """Only a built-in's own class registers under its name: ``PopcornnMorse``
+    """Only a built-in's own class registers under its name: ``Morse``
     under ``"harmonic"`` is refused, also while ``harmonic`` is not imported
     yet and so would otherwise be free to take."""
     monkeypatch.delitem(potential_registry, "harmonic", raising=False)
     monkeypatch.delitem(sys.modules, "popcornn.potentials.harmonic", raising=False)
     with pytest.raises(ValueError, match="built-in potential's name"):
-        register_potential("harmonic")(PopcornnMorse)
+        register_potential("harmonic")(Morse)
     assert "harmonic" not in potential_registry
 
 
