@@ -1,0 +1,263 @@
+"""The registration of your own potential, path, loss and envelope.
+
+``register_potential``, ``register_path``, ``register_loss`` and
+``register_envelope`` are one decorator (``popcornn.tools.registry``) bound to
+four registries, so one set of tests, parametrized over the kinds, checks all
+of them. Each ``KINDS`` row holds what differs between the kinds: the
+registration function, the registry, the built-in names, whether names fold
+case, and a few values to register. Tests of one kind alone (a registered
+class running in a ``Popcornn`` stage, the laziness of the potentials) are in
+the tests of that kind.
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pytest
+import torch
+
+from popcornn.paths import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
+from popcornn.paths.base_path import BasePath
+from popcornn.potentials import (
+    BUILTIN_POTENTIALS,
+    POTENTIALS,
+    get_potential,
+    register_potential,
+)
+from popcornn.potentials.base_potential import BasePotential
+from popcornn.potentials.morse import Morse
+from popcornn.tools import process_images
+from tests import CPU, MB_ENDPOINTS
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+@dataclass(frozen=True)
+class Kind:
+    """What one kind of registrable thing contributes to the shared tests."""
+
+    name: str
+    register: Callable
+    registry: dict
+    builtins: dict
+    expected_builtins: frozenset
+    folds_case: bool
+    # What a registered value must be, as the error words it.
+    expected: str
+    # A fresh valid value to register under a user name.
+    make_value: Callable
+    # A built-in name, spelled in the other case, and a built-in's own
+    # value to register under the name of another built-in.
+    other_case: str
+    foreign: tuple[str, object]
+    # A built-in module that can be reloaded, as autoreload does.
+    reload_module: str
+    # Builds one by an unknown name, for the kinds that have a lookup.
+    lookup: Callable | None
+
+
+def _subclass(base):
+    """Return a function that makes a new subclass of ``base``."""
+    return lambda: type("UserClass", (base,), {})
+
+
+def _lookup_potential(name):
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    return get_potential(name, images=images, device=CPU, dtype=torch.float64)
+
+
+def _lookup_path(name):
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    return get_path(name, images=images, device=CPU, dtype=torch.float64)
+
+
+KINDS = [
+    Kind(
+        name="potential",
+        register=register_potential,
+        registry=POTENTIALS,
+        builtins=BUILTIN_POTENTIALS,
+        expected_builtins=frozenset(
+            {
+                "ani",
+                "constant",
+                "harmonic",
+                "leftnet",
+                "lennard_jones",
+                "mace",
+                "morse",
+                "muller_brown",
+                "newtonnet",
+                "orb",
+                "repel",
+                "schwefel",
+                "sphere",
+                "uma",
+                "wolfe_schlegel",
+            }
+        ),
+        folds_case=True,
+        expected="subclass of BasePotential",
+        make_value=_subclass(BasePotential),
+        other_case="UMA",
+        foreign=("harmonic", Morse),
+        reload_module="popcornn.potentials.sphere",
+        lookup=_lookup_potential,
+    ),
+    Kind(
+        name="path",
+        register=register_path,
+        registry=PATHS,
+        builtins=BUILTIN_PATHS,
+        expected_builtins=frozenset(
+            {"linear", "mlp", "planted_softmax", "soft_one_hot"}
+        ),
+        folds_case=True,
+        expected="subclass of BasePath",
+        make_value=_subclass(BasePath),
+        other_case="MLP",
+        foreign=("mlp", Linear),
+        reload_module="popcornn.paths.linear",
+        lookup=_lookup_path,
+    ),
+]
+
+
+@pytest.fixture(params=KINDS, ids=lambda kind: kind.name)
+def kind(request):
+    """Each kind in turn, with its registry restored after the test so that no
+    registration outlives it."""
+    request.getfixturevalue(f"{request.param.name}_registry")
+    return request.param
+
+
+def test_the_decorator_registers_and_returns_the_value(kind):
+    """The decorator stores the value under the name and returns it unchanged,
+    so the class or function still works under its own name."""
+    value = kind.make_value()
+    assert kind.register("test_user")(value) is value
+    assert kind.registry["test_user"] is value
+
+
+def test_names_fold_case_as_the_kind_does(kind):
+    """Potentials and paths are matched case-insensitively and stored in lower
+    case, so a built-in is refused in any case. Losses and envelopes are
+    matched exactly: a name that differs from a built-in's only in case is a
+    different name and is accepted."""
+    value = kind.make_value()
+    kind.register("Test_User")(value)
+    assert ("test_user" in kind.registry) == kind.folds_case
+    assert ("Test_User" in kind.registry) == (not kind.folds_case)
+    assert kind.other_case.lower() in kind.builtins
+    if kind.folds_case:
+        with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
+            kind.register(kind.other_case)(kind.make_value())
+    else:
+        kind.register(kind.other_case)(value)
+        assert kind.registry[kind.other_case] is value
+
+
+@pytest.mark.parametrize("position", [0, -1])
+def test_a_built_in_name_is_refused_without_importing_its_module(
+    kind, position, monkeypatch
+):
+    """A user class cannot take a built-in name, also while the built-in's module is
+    not imported yet, which is when only the built-in names know it; the
+    refusal does not import the module."""
+    name = sorted(kind.builtins)[position]
+    module = kind.builtins[name]
+    monkeypatch.delitem(kind.registry, name, raising=False)
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
+        kind.register(name)(kind.make_value())
+    assert name not in kind.registry
+    assert module not in sys.modules
+
+
+def test_a_built_in_value_cannot_take_another_built_in_name(kind, monkeypatch):
+    """Only a built-in's own value registers under its name: another built-in's
+    is refused, also while the module of the name is not imported yet and the
+    name would otherwise be free to take."""
+    name, other_builtin = kind.foreign
+    monkeypatch.delitem(kind.registry, name, raising=False)
+    monkeypatch.delitem(sys.modules, kind.builtins[name], raising=False)
+    with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
+        kind.register(name)(other_builtin)
+    assert name not in kind.registry
+
+
+def test_registering_a_user_name_again_replaces_it_with_a_warning(kind, caplog):
+    """Registering a user name again (a notebook cell run twice) replaces the
+    value and warns."""
+    kind.register("test_user")(kind.make_value())
+    replacement = kind.make_value()
+    with caplog.at_level(logging.WARNING, logger="popcornn"):
+        kind.register("test_user")(replacement)
+    assert kind.registry["test_user"] is replacement
+    assert any("'test_user'" in r.getMessage() for r in caplog.records)
+
+
+def test_bad_input_raises_a_type_error(kind):
+    """A name that is not a str, the decorator written without its name, and a
+    value of the wrong kind raise ``TypeError`` and register nothing."""
+    with pytest.raises(TypeError, match="name must be a str"):
+        kind.register(3)(kind.make_value())
+    with pytest.raises(TypeError, match=rf"@register_{kind.name}\('name'\)"):
+        kind.register(kind.make_value())
+    for not_valid in (object, int, "a string"):
+        with pytest.raises(TypeError, match=kind.expected):
+            kind.register("test_bad")(not_valid)
+    assert "test_bad" not in kind.registry
+
+
+@pytest.mark.parametrize("kind_name", [k.name for k in KINDS if k.lookup])
+def test_an_unknown_name_raises_and_lists_the_available_ones(kind_name):
+    """A name popcornn does not provide raises a clear ``ValueError`` that lists
+    the available names and points to the decorator."""
+    kind = next(k for k in KINDS if k.name == kind_name)
+    with pytest.raises(ValueError, match=f"Unknown {kind.name} 'not_a_name'") as error:
+        kind.lookup("not_a_name")
+    assert sorted(kind.builtins)[0] in str(error.value)
+    assert f"register_{kind.name}" in str(error.value)
+
+
+def test_the_built_in_names_are_the_expected_ones(kind):
+    """The built-in names are exactly the expected ones, which is what a new
+    built-in must be added to."""
+    assert set(kind.builtins) == kind.expected_builtins
+
+
+def test_each_built_in_is_registered_by_its_own_module(kind):
+    """Importing the module of a built-in registers a value defined in that
+    module under the built-in's name; a module that needs a package that is
+    not installed is skipped."""
+    for name, module in kind.builtins.items():
+        try:
+            importlib.import_module(module)
+        except ImportError as error:
+            pytest.skip(f"{name}: {error}")
+        assert kind.registry[name].__module__ == module
+
+
+def test_reloading_a_built_in_module_registers_its_value_again(kind):
+    """``importlib.reload`` of a built-in's module (as autoreload does) is not
+    refused as a registration under a built-in name; the registry then holds the
+    reloaded value. The module's names are put back, since other tests hold its
+    original values."""
+    module = importlib.import_module(kind.reload_module)
+    original = dict(vars(module))
+    names = [n for n, m in kind.builtins.items() if m == kind.reload_module]
+    try:
+        importlib.reload(module)
+        for name in names:
+            reloaded = kind.registry[name]
+            assert reloaded is vars(module)[reloaded.__name__]
+            assert reloaded is not original[reloaded.__name__]
+    finally:
+        vars(module).update(original)

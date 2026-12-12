@@ -1,19 +1,21 @@
-"""The shared part of popcornn's five registration functions.
+"""The shared part of popcornn's registration functions.
 
-``register_integrand`` (integrands), ``register_scheduler`` (schedulers),
-``register_integration_envelope`` (integration envelopes),
-``register_potential`` (potentials) and ``register_path`` (paths) each make a
+``register_potential``, ``register_path``, ``register_loss`` and
+``register_envelope`` (decorators) and ``register_scheduler`` each make a
 user-defined class or function usable by name in a config. They differ only
 in what they accept. This module holds what they share: the name must be a
 str that is not a built-in name, and registering a user name again replaces
 the earlier entry and logs a warning.
 
-Potentials and paths also have built-ins that sit one per file in their
-package. This module finds their names from the files
-(``_builtin_names``), registers a built-in class when it is defined in the
-file of its name (``_register`` with ``package``), and looks a name up,
-importing a built-in's file on first use (``_lookup``). Users call the five
-registration functions; this module has nothing to call directly.
+A registry's ``builtins`` is a dict from each built-in name to the module that
+defines it. A built-in registers itself with its own decorator when its module
+is imported, and nothing else can take its name: not a user's class, and not
+another built-in, which is defined in another module. Potentials, paths and
+envelopes sit one per file, so ``_builtin_names`` finds their names from the
+files; the losses sit several per file, so ``BUILTIN_LOSSES`` lists them.
+Potentials are imported when first used (``_lookup``), because some need
+optional packages. Users call the registration functions; this module has
+nothing to call directly.
 """
 
 from __future__ import annotations
@@ -25,10 +27,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import logging
+    from collections.abc import Callable
 
 
-def _builtin_names(package: str, exclude: set[str]) -> frozenset[str]:
-    """Return the names of the modules of ``package``, except ``exclude``: the built-in components that sit one per file.
+def _builtin_names(package: str, exclude: set[str]) -> dict[str, str]:
+    """Return the built-in components of ``package``, which sit one per file: each module's name, with its dotted module name.
 
     Parameters
     ----------
@@ -40,29 +43,30 @@ def _builtin_names(package: str, exclude: set[str]) -> frozenset[str]:
 
     Returns
     -------
-    frozenset of str
-        The module names, which are the config names of the built-ins:
-        ``uma.py`` is ``"uma"``.
+    dict of str to str
+        The config name of each built-in, which is its module's name
+        (``uma.py`` is ``"uma"``), and the dotted name of that module
+        (``"popcornn.potentials.uma"``).
     """
     folders = importlib.util.find_spec(package).submodule_search_locations
-    return frozenset(module.name for module in pkgutil.iter_modules(folders)) - exclude
+    return {
+        module.name: f"{package}.{module.name}"
+        for module in pkgutil.iter_modules(folders)
+        if module.name not in exclude
+    }
 
 
-def _lookup(
-    registry: dict, builtins: frozenset, name: str, package: str, kind: str
-) -> type:
+def _lookup(registry: dict, builtins: dict, name: str, kind: str) -> type:
     """Return the class registered under ``name`` (case-insensitive), importing its module first if it is a built-in not yet imported.
 
     Parameters
     ----------
     registry : dict
         The registry, from lower-case name to class.
-    builtins : frozenset
-        The built-in names, which are the modules of ``package``.
+    builtins : dict of str to str
+        The built-in names, each with the module that defines it.
     name : str
         The name to look up.
-    package : str
-        The dotted name of the package whose modules are the built-ins.
     kind : str
         What the registry holds, ``"potential"`` or ``"path"``; the error
         names it, and the ``register_<kind>`` decorator and the user guide
@@ -78,11 +82,11 @@ def _lookup(
     if name not in registry and name in builtins:
         # The module's decorator registers the class. It is imported only now
         # because some built-ins need optional packages.
-        importlib.import_module(f"{package}.{name}")
+        importlib.import_module(builtins[name])
     if name not in registry:
         raise ValueError(
             f"Unknown {kind} {name!r}. Available: "
-            f"{', '.join(sorted(registry.keys() | builtins))}. To use your own, "
+            f"{', '.join(sorted(registry.keys() | builtins.keys()))}. To use your own, "
             f"register it with @register_{kind} (see 'Your own {kind}' in the "
             "user guide)."
         )
@@ -91,7 +95,7 @@ def _lookup(
 
 def _register(
     registry: dict,
-    builtins: frozenset,
+    builtins: dict[str, str] | frozenset[str],
     name: str,
     value,
     *,
@@ -101,7 +105,6 @@ def _register(
     kind: str,
     logger: logging.Logger,
     fold_case: bool = False,
-    package: str | None = None,
 ) -> None:
     """Check ``name`` and ``value``, then add ``value`` to ``registry`` under ``name``.
 
@@ -111,8 +114,12 @@ def _register(
     ----------
     registry : dict
         The registry, from name to class or function.
-    builtins : frozenset
-        The built-in names, which cannot be replaced.
+    builtins : dict of str to str, or frozenset of str
+        The built-in names, which cannot be replaced. A dict gives the module
+        that defines each built-in: a ``value`` defined in that module is the
+        built-in registering itself when its module is imported, and it is
+        stored without the built-in-name check and without the warning on
+        replacement. A frozenset, as for the schedulers, has no such modules.
     name : str
         The name to register.
     value : type or callable
@@ -122,23 +129,17 @@ def _register(
         Whether ``value`` is of the kind the caller accepts.
     expected : str
         What ``value`` must be, for the error when it is not, for example
-        ``"integrand_class must be a subclass of PathIntegrand"``.
+        ``"the decorated class must be a subclass of PathLoss"``.
     caller : str
         The name of the calling registration function, which starts every
         message.
     kind : str
-        What the registry holds, for example ``"integrand"``.
+        What the registry holds, for example ``"loss"``.
     logger : logging.Logger
         The caller's logger, for the warning on replacing a user name.
     fold_case : bool, default False
         Store and look up the name in lower case, as for schedulers, whose
         names are matched case-insensitively.
-    package : str, optional
-        The package whose modules are the built-ins, for potentials and
-        paths. A ``value`` defined in the module of that name,
-        ``<package>.<name>``, is a built-in registering itself when its
-        module is imported; it is stored without the built-in-name check and
-        without the warning on replacement.
 
     Raises
     ------
@@ -152,7 +153,8 @@ def _register(
     if not valid:
         raise TypeError(f"{caller}: {expected}; got {value!r}.")
     key = name.lower() if fold_case else name
-    if package is not None and getattr(value, "__module__", None) == f"{package}.{key}":
+    home = builtins.get(key) if isinstance(builtins, dict) else None
+    if home is not None and getattr(value, "__module__", None) == home:
         registry[key] = value
         return
     if key in builtins:
@@ -165,3 +167,70 @@ def _register(
             f"it now names {value.__name__}."
         )
     registry[key] = value
+
+
+def _register_by_decorator(
+    name: str,
+    *,
+    kind: str,
+    registry: dict,
+    builtins: dict[str, str],
+    valid: Callable[[object], bool],
+    expected: str,
+    logger: logging.Logger,
+    fold_case: bool = False,
+) -> Callable:
+    """Return the decorator that registers a class or function under ``name``, for ``register_<kind>``.
+
+    The decorator checks the value with ``valid``, adds it to ``registry``
+    with ``_register`` and returns it unchanged.
+
+    Parameters
+    ----------
+    name : str
+        The name to register, as the caller was given it.
+    kind : str
+        What the registry holds, ``"potential"`` for example; the caller is
+        ``register_<kind>``, which starts every message.
+    registry : dict
+        The registry, from name to class or function.
+    builtins : dict of str to str
+        The built-in names, each with the module that defines it.
+    valid : callable
+        Returns whether the decorated value is of the kind the caller accepts.
+    expected : str
+        What the value must be, for the error when ``valid`` returns False.
+    logger : logging.Logger
+        The caller's logger, for the warning on replacing a user name.
+    fold_case : bool, default False
+        Store and look up the name in lower case, as potentials and paths do.
+
+    Raises
+    ------
+    TypeError
+        If ``name`` is a class or function, which is the decorator written
+        without its name, ``@register_<kind>``. ``name`` that is not a str
+        and a value that is not ``valid`` raise when the decorator is applied.
+    """
+    caller = f"register_{kind}"
+    if callable(name):
+        raise TypeError(
+            f"{caller}: give the {kind}'s name, @{caller}('name'); got {name!r}."
+        )
+
+    def decorator(value):
+        _register(
+            registry,
+            builtins,
+            name,
+            value,
+            valid=valid(value),
+            expected=expected,
+            caller=caller,
+            kind=kind,
+            logger=logger,
+            fold_case=fold_case,
+        )
+        return value
+
+    return decorator

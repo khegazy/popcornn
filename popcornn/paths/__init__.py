@@ -82,6 +82,6 @@ def get_path(name, **config):
     >>> torch.allclose(output.positions[[0, -1]], images.positions)
     True
     """
-    path = _lookup(PATHS, BUILTIN_PATHS, name, __package__, "path")(**config)
+    path = _lookup(PATHS, BUILTIN_PATHS, name, "path")(**config)
     logger.debug("Built path:\n%s", path)
     return path

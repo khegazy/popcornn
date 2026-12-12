@@ -100,9 +100,7 @@ def get_potential(name=None, calculator=None, **kwargs):
             f"not {'both' if name is not None else 'neither'}."
         )
     if calculator is None:
-        return _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, __package__, "potential")(
-            **kwargs
-        )
+        return _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, "potential")(**kwargs)
     extra = set(kwargs) - {"images", "device", "dtype"}
     if extra:
         raise TypeError(
@@ -111,9 +109,9 @@ def get_potential(name=None, calculator=None, **kwargs):
         )
     native = _native_name(calculator)
     try:
-        potential = _lookup(
-            POTENTIALS, BUILTIN_POTENTIALS, native, __package__, "potential"
-        )(calculator=calculator, **kwargs)
+        potential = _lookup(POTENTIALS, BUILTIN_POTENTIALS, native, "potential")(
+            calculator=calculator, **kwargs
+        )
         problem = potential._native_problem() or _check_native(
             potential, calculator, kwargs["images"]
         )

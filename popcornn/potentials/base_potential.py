@@ -17,7 +17,7 @@ import torch
 from ase import Atoms
 from torch import nn
 
-from popcornn.tools.registry import _builtin_names, _register
+from popcornn.tools.registry import _builtin_names, _register_by_decorator
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +260,7 @@ class BasePotential(nn.Module):
 POTENTIALS: dict[str, type[BasePotential]] = {}
 """Every potential class by its lower-case name in a config: the built-in ones, each added when its module is first imported, and those added with ``register_potential``."""
 BUILTIN_POTENTIALS = _builtin_names(__package__, {"base_potential", "calculator"})
-"""The names of the built-in potentials, which ``register_potential`` cannot replace.
+"""The built-in potentials, each name with the module that defines it, which ``register_potential`` cannot replace.
 
 A built-in potential is named by its module in ``popcornn/potentials/``: ``uma.py`` is ``"uma"``."""
 
@@ -329,27 +329,15 @@ def register_potential(name: str):
     >>> potential(images.positions.clone().requires_grad_(True)).energies.squeeze().tolist()
     [0.0, 0.0]
     """
-    if isinstance(name, type):  # @register_potential without a name
-        raise TypeError(
-            "register_potential: give the potential's name, "
-            f"@register_potential('name'); got the class {name.__name__}."
-        )
-
-    def decorator(potential_class: type[BasePotential]) -> type[BasePotential]:
-        _register(
-            POTENTIALS,
-            BUILTIN_POTENTIALS,
-            name,
-            potential_class,
-            valid=isinstance(potential_class, type)
-            and issubclass(potential_class, BasePotential),
-            expected="the decorated class must be a subclass of BasePotential",
-            caller="register_potential",
-            kind="potential",
-            logger=logger,
-            fold_case=True,
-            package=__package__,
-        )
-        return potential_class
-
-    return decorator
+    return _register_by_decorator(
+        name,
+        kind="potential",
+        registry=POTENTIALS,
+        builtins=BUILTIN_POTENTIALS,
+        valid=lambda value: (
+            isinstance(value, type) and issubclass(value, BasePotential)
+        ),
+        expected="the decorated class must be a subclass of BasePotential",
+        logger=logger,
+        fold_case=True,
+    )

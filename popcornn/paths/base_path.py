@@ -17,7 +17,7 @@ import torch
 
 from popcornn.potentials.base_potential import BasePotential, PotentialOutput
 from popcornn.tools import Images, SamplesCache, wrap_positions
-from popcornn.tools.registry import _builtin_names, _register
+from popcornn.tools.registry import _builtin_names, _register_by_decorator
 
 logger = logging.getLogger(__name__)
 
@@ -648,7 +648,7 @@ class BasePath(torch.nn.Module):
 PATHS: dict[str, type[BasePath]] = {}
 """Every path class by its lower-case name in a config: the built-in ones, each added when its module is imported, and those added with ``register_path``."""
 BUILTIN_PATHS = _builtin_names(__package__, {"base_path"})
-"""The names of the built-in paths, which ``register_path`` cannot replace.
+"""The built-in paths, each name with the module that defines it, which ``register_path`` cannot replace.
 
 A built-in path is named by its module in ``popcornn/paths/``: ``mlp.py`` is ``"mlp"``."""
 
@@ -710,26 +710,13 @@ def register_path(name: str):
     >>> path.get_positions(torch.tensor([[0.0], [0.5], [1.0]], dtype=dtype)).tolist()
     [[0.0, 0.0], [1.5, 1.0], [1.0, 0.0]]
     """
-    if isinstance(name, type):  # @register_path without a name
-        raise TypeError(
-            "register_path: give the path's name, "
-            f"@register_path('name'); got the class {name.__name__}."
-        )
-
-    def decorator(path_class: type[BasePath]) -> type[BasePath]:
-        _register(
-            PATHS,
-            BUILTIN_PATHS,
-            name,
-            path_class,
-            valid=isinstance(path_class, type) and issubclass(path_class, BasePath),
-            expected="the decorated class must be a subclass of BasePath",
-            caller="register_path",
-            kind="path",
-            logger=logger,
-            fold_case=True,
-            package=__package__,
-        )
-        return path_class
-
-    return decorator
+    return _register_by_decorator(
+        name,
+        kind="path",
+        registry=PATHS,
+        builtins=BUILTIN_PATHS,
+        valid=lambda value: isinstance(value, type) and issubclass(value, BasePath),
+        expected="the decorated class must be a subclass of BasePath",
+        logger=logger,
+        fold_case=True,
+    )
