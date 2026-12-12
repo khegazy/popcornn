@@ -41,6 +41,7 @@ A stage can take your own ASE calculator as its potential, and the TS comes back
 ### Removed
 
 - **Breaking:** the `escaip` and `chgnet` potentials. `escaip` could not be imported with any fairchem-core 2.x, and `chgnet` was an unregistered placeholder. EScAIP now ships with fairchem-core itself.
+- `tests_ongoing/`: its test plans, now carried out in `tests/`, and its old configs and NewtonNet checkpoints, which used settings from before 0.2.0 and no longer ran.
 
 ### Fixed
 
@@ -114,7 +115,7 @@ The TS loss and the TS region loss move into their own classes and take their se
 - **Breaking:** `MinimaUpdate`, which nothing in popcornn used.
 - The `find_ts` argument of `BasePath`, which nothing read; `track_ts` sets whether the TS search runs.
 - The evaluation counters of the paths and potentials, which nothing read, and `MLPpath`'s list of layers, which repeated `MLPpath.mlp`.
-- `popcornn/tools/tests.py` (#92), whose helpers used the API before 0.2.0, and the old scheduler and time-weighted-loss tests in `tests_ongoing`. `tests/test_schedulers.py` remakes them for the current code, with new stored trajectory benchmarks in `tests/benchmarks`.
+- `popcornn/tools/tests.py` (#92), whose helpers used the API before 0.2.0, and the old scheduler and time-weighted-loss tests. `tests/test_schedulers.py` remakes them for the current code, with new stored trajectory benchmarks in `tests/benchmarks`.
 
 ### Fixed
 
@@ -238,7 +239,6 @@ Code is linted and formatted with ruff, on every commit through a pre-commit hoo
 - The whole repository, including the Python examples in `docs/`, is formatted with `ruff format`. Formatting only: no code changes.
 - Ruff replaces black and isort: their `pyproject.toml` sections are removed, and the VS Code formatter setting points to the Ruff extension. Ruff's default keeps a bracketed list that ends in a trailing comma one item per line (black was configured to join it).
 - The ruff version is set in one place, `.pre-commit-config.yaml` (0.17.4).
-- `tests_ongoing/` is excluded from linting.
 - `os.path` calls are replaced with `pathlib.Path`.
 - `Popcornn` and `MinimaUpdate` default their dictionary and list arguments to `None` and `()` instead of mutable `{}` and `[]`.
 - **Breaking:** `BasePotential.__init__` no longer accepts and ignores unknown keyword arguments; an unexpected key in a potential's configuration raises `TypeError`.

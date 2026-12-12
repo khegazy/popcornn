@@ -5,43 +5,45 @@ What is compared
     and its gradient with respect to every path parameter. Both are compared with
     exact values that use no quadrature: L is the total variation of E along the
     path, and its gradient is a sum over the turning points t_c of E(t), where
-    dE/dt changes sign (plan 01, eqs. 1 and 3; the spec's eqs. 2 and 4 at zero
-    weights):
+    dE/dt changes sign:
 
-        L = Σ_k |E(t_{k+1}) - E(t_k)|,
-        ∂L/∂θ = Σ_c (s⁻_c - s⁺_c) ∇E(x(t_c)) · ∂x/∂θ(t_c),
+        L = Σ_k |E(t_{k+1}) - E(t_k)|,                          (1)
+        ∂L/∂θ = Σ_c (s⁻_c - s⁺_c) ∇E(x(t_c)) · ∂x/∂θ(t_c),      (2)
 
-    with s⁻_c and s⁺_c the signs of dE/dt just before and after t_c. The turning
+    with s⁻_c and s⁺_c the signs of dE/dt just before and after t_c. Eq. (2) was
+    derived for this test, not taken from a paper: ∂(dE/dt)/∂θ = d/dt g(t) with
+    g = ∇E(x(t)) · ∂x/∂θ, so ∂L/∂θ = ∫ sgn(dE/dt) dg/dt dt, integrated piece by
+    piece between turning points; g = 0 at the pinned endpoints. The turning
     points are found with a root-finder on a dense grid.
 
 Why two weight sets
     - Zero weights: the path is the straight line and only the last-layer bias b
-      has a gradient (the spec's eq. 4). The sphere's closed form and the
-      pre-0.2.0 Müller-Brown numbers fix ∂L/∂b independently of popcornn's path.
+      has a gradient (eq. (2) with ∂x/∂b = t(1 - t)). The sphere's closed form
+      and the pre-0.2.0 Müller-Brown numbers fix ∂L/∂b independently of
+      popcornn's path.
     - Random weights (PyTorch's default initialization, seeded with TEST_SEED,
       rounded to float32): every parameter has a gradient, so the check covers
       the hidden layers, the scatter of the gradient into ``.grad`` and
-      ``grad_norm``. Central finite differences of L confirm eq. 3 there.
+      ``grad_norm``. Central finite differences of L confirm eq. (2) there.
 
 Where the limits come from
     Each case has its own limits, 10x its worst error over starting_mesh(0..9) on
-    CPU and CUDA (plan 01, "Tolerance design" and Fact 2). Two padaquad failure
+    CPU and CUDA (dates and exceptions at ``SETTINGS``). Two padaquad failure
     modes set the largest ones: a turning point in a panel's unsampled edge gap
-    (#104; Fact 4) and, in float32, a rounding floor that accepts a panel holding
-    a turning point (Fact 5). Plan:
-    tests_ongoing/test_plans/01_integral_and_gradient_implementation_plan.md.
+    (#104) and, in float32, padaquad's rounding floor (a panel's tolerance is at
+    least 50·eps·|panel integral|), which can accept a panel holding a turning
+    point.
     The 10x margin holds only on these 10 meshes. On other starting meshes a
     turning point in an edge gap gave errors up to 1.7e-4, in every setting
     including rtol=1e-12, with padaquad reporting convergence (sphere at random
-    weights, starting_mesh(23); plan 01, Fact 4). Do not add meshes without
-    re-measuring.
+    weights, starting_mesh(23)). Do not add meshes without re-measuring.
 
 What no case here can see
     - A sign error in the velocity, since |F·(-v)| = |F·v|.
     - A bug in ``MLPpath`` that keeps the endpoints pinned (for example a wrong
       hidden layer) in the integration cases, because the reference uses the same
       path; the zero-weight reference checks catch bugs in ∂x/∂b. A bug that
-      unpins an endpoint is caught: eq. 3 assumes ∂x/∂θ = 0 there.
+      unpins an endpoint is caught: eq. (2) assumes ∂x/∂θ = 0 there.
     - Confusing the main and loss solvers of ``PathIntegrator``.
     - Other random weights: the random-weight cases are one draw (seed TEST_SEED,
       PyTorch's default initialization, width 128). A more strongly curved path,
@@ -81,11 +83,11 @@ SYSTEMS = {
 WEIGHTS = ("zero", "random")
 
 # (L - grid total variation) / L. Measured at most 4.4e-9 (wolfe, zero weights,
-# 2026-12-07); the lower bound allows rounding (LJ13 +2.3e-15). Plan 01, Fact 1.
+# 2026-12-07); the lower bound allows rounding (LJ13 +2.3e-15).
 GRID_TV_LIMITS = (-1e-12, 1e-8)
 # Values at zero weights from outside popcornn's path integrator. muller_brown and
-# LJ13: pre-0.2.0 values from tests_ongoing/test_integrators.py (removed after
-# 0.6.0; see the git history), which carry the old integrator's error, including
+# LJ13: pre-0.2.0 values from the old integrator test (removed after 0.6.0; see
+# the git history), which carry the old integrator's error, including
 # the edge-gap blind spot (#104): measured 3.8e-8 and below 1e-10 for L, and 1.2e-6
 # for the muller_brown gradient. wolfe: the total variation of E along the straight
 # line, a quartic in t, from its one turning point (t = 0.494374) found with mpmath
@@ -102,9 +104,8 @@ LEGACY = {
     "wolfe": (131.16500905543605, None),
     "LJ13": (18.8414107735614, None),
 }
-# Central differences of eq. 1 against eq. 3, relative to |∂L/∂θ|: worst 7.2e-12
-# (wolfe, 2026-12-07) at h = 1e-4, which minimizes truncation plus rounding. Plan 01,
-# Fact 3.
+# Central differences of eq. (1) against eq. (2), relative to |∂L/∂θ|: worst 7.2e-12
+# (wolfe, 2026-12-07) at h = 1e-4, which minimizes truncation plus rounding.
 FD_STEP = 1e-4
 FD_GRAD_TOL = 1e-9
 FD_DIRECTIONS = 3
@@ -112,7 +113,7 @@ GRID_POINTS = 20001  # brackets the turning points; LJ13's lie within 1e-9 of th
 
 
 class ExactReference(NamedTuple):
-    """Exact ``pvre`` loss and gradient of one path (plan 01, eqs. 1 and 3)."""
+    """Exact ``pvre`` loss and gradient of one path (eqs. (1) and (2))."""
 
     loss: float
     grad: torch.Tensor  # [D], float64, CPU, in path.parameters() order
@@ -122,14 +123,14 @@ class ExactReference(NamedTuple):
 
 
 def _turning_point_terms(path: MLPpath) -> ExactReference:
-    """L from eq. (1) and ∂L/∂θ from eq. (3) for a float64 CPU path, without quadrature.
+    """L from eq. (1) and ∂L/∂θ from eq. (2) for a float64 CPU path, without quadrature.
 
     Turning points are bracketed by sign changes of dE/dt on a grid and refined
     with ``brentq``. Every turning point is kept, dips as well as peaks, unlike
     ``BasePath.ts_search``, which keeps only peaks.
 
     Preconditions, not all checkable here: the path is float64 on the CPU
-    (checked); its endpoints are pinned, so ∂x/∂θ = 0 at t = 0 and 1 (eq. 3
+    (checked); its endpoints are pinned, so ∂x/∂θ = 0 at t = 0 and 1 (eq. (2)
     drops endpoint terms); and its turning points are simple sign changes more
     than one grid step (1 / (GRID_POINTS - 1)) apart. Two turning points inside
     one grid cell are missed, and the grid total variation cannot reveal it,
@@ -169,7 +170,7 @@ def _turning_point_terms(path: MLPpath) -> ExactReference:
             rtol=4 * np.finfo(float).eps,  # scipy's minimum
         )
         turning_times.append(t_c)
-        # Plan 01, eq. (3); the spec's eq. (4) at zero weights:
+        # Eq. (2):
         # (s⁻ - s⁺) ∇E(x(t_c)) · ∂x/∂θ(t_c), with ∇E = -F held fixed.
         positions = path.get_positions(torch.tensor([[t_c]], dtype=torch.float64))
         grad_energy = -evaluate(t_c)[2]
@@ -203,8 +204,8 @@ def _exact_reference(system: str, weights: str) -> ExactReference:
         raise ValueError(msg)
     # Cached, so first computed inside whichever test runs first: seed a forked
     # CPU generator so the weights do not depend on test order, and leave every
-    # global generator as the conftest set it (plan 01, deviation 11). MLPpath
-    # creates its layers on the CPU, so only the CPU generator is seeded;
+    # global generator as the conftest set it. MLPpath creates its layers on the
+    # CPU, so only the CPU generator is seeded;
     # torch.manual_seed would also reseed the CUDA generators, which fork_rng
     # (devices=[]) does not restore.
     with torch.random.fork_rng(devices=[]):
@@ -239,7 +240,7 @@ def test_exact_reference(system: str, weights: str) -> None:
     assert low * ref.loss <= ref.loss - ref.grid_total_variation <= high * ref.loss
     if weights == "zero":
         bias_grad = ref.grad[-ref.state_dict["mlp.2.bias"].numel() :]
-        # Spec eq. (4): only b has a gradient.
+        # Zero weights: only b has a gradient (module docstring).
         assert not ref.grad[: -bias_grad.numel()].any()
         # Sphere: E = |x|^2 from (-1, 1) to (1, 1), one minimum at t = 1/2.
         if system == "sphere":
@@ -262,7 +263,7 @@ def test_exact_reference(system: str, weights: str) -> None:
                     <= LEGACY_GRAD_RTOL
                 )
     else:
-        # Eq. (3) is the derivative of eq. (1): central differences along random directions.
+        # Eq. (2) is the derivative of eq. (1): central differences along random directions.
         path = make_path(*SYSTEMS[system], torch.device("cpu"), torch.float64)
         path.load_state_dict(ref.state_dict)
         theta = parameters_to_vector(path.parameters()).detach()
@@ -280,17 +281,18 @@ def test_exact_reference(system: str, weights: str) -> None:
             assert fd_error <= FD_GRAD_TOL * float(ref.grad.norm()), f"{fd_error:.2e}"
 
 
-# Largest single call is 231 points; 500**2 * 128 = 3.2e7 (plan 00 memory rule).
+# Largest single call is 231 points; 500**2 * 128 = 3.2e7, the limit of
+# max_batch**2 * width that keeps the per-point gradient near 2 GiB (#89).
 MAX_BATCH = 500
 MESH_SEEDS = range(10)  # CI runs TEST_SEED; the other meshes are slow cases
 # The float64 loss of muller_brown has one error source, a turning point next to
-# an endpoint (plan 01, Fact 4; #104). Its worst case is the same in both float64
+# an endpoint (#104). Its worst case is the same in both float64
 # settings (zero weights 3.8e-8, random weights 3.3e-8), so the limit is the same in
 # both settings, at both weights.
 FLOAT64_ENDPOINT_GAP_LOSS_LIMIT = {"muller_brown": 5e-7}
 # Limits on the relative gradient and loss errors, [weights][system]: smallest
 # {1,2,5}x10^k >= 10x that case's worst error over starting_mesh(0..9), CPU and CUDA,
-# padaquad 2.0.0, 2026-11-27 (plan 01, Fact 2). wolfe's were re-measured on the 0.3x
+# padaquad 2.0.0, 2026-11-27. wolfe's were re-measured on the 0.3x
 # surface (Quapp 2005, Eq. 11) on the CPU only, 2026-12-07: its turning point no
 # longer falls in a panel's edge gap (#104), so its errors are smaller than before.
 SETTINGS = {
@@ -362,7 +364,7 @@ SETTINGS = {
         },
     },
     # padaquad controls the error of the loss here, not of the gradient, whose integrand
-    # jumps at every turning point (plan 01, deviation 5). No separate loss solver.
+    # jumps at every turning point. No separate loss solver.
     "grad_of_integral-float64": {
         "dtype": torch.float64,
         "integrator": {
@@ -435,7 +437,7 @@ def test_pvre_loss_and_gradient_match_exact(
     One case integrates ``system``'s MLP path at zero or random weights with one
     gradient mode and dtype (``setting``) from ``starting_mesh(mesh_seed)``. It checks
     the relative gradient error over all parameters and the relative loss error
-    against that case's own limits (plan 01, "Tolerance design"; #104), the device and
+    against that case's own limits (#104), the device and
     dtype of the outputs, exact zeros off the last-layer bias at zero weights, and that
     ``grad_norm`` is the L2 norm of the whole gradient.
     """
@@ -476,7 +478,7 @@ def test_pvre_loss_and_gradient_match_exact(
     assert loss_error <= s["max_loss_error"][weights][system], (
         f"relative loss error {loss_error:.2e}"
     )
-    # Spec eq. (4): exactly zero through a zero weight or GELU(0) = 0.
+    # Zero weights: exactly zero through a zero weight or GELU(0) = 0.
     if weights == "zero":
         bias = path.mlp[-1].bias
         for name, p in path.named_parameters():
