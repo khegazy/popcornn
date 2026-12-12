@@ -1,21 +1,35 @@
-r"""Weighted sums of path losses: the terms of a loss, and their evaluation.
+r"""Weighted sums of path losses: the terms of a loss, their evaluation, and what the TS losses share.
 
 ``build_loss_terms`` turns the names, weights and arguments of a configuration
 into weighted ``LossTerm`` objects, and ``evaluate_loss_sum`` computes the path
 quantities that the path losses read (``LOSS_VARIABLES``) and sums the
 weighted terms. The path integrator and the TS losses call them.
+
+The TS losses, ``TSTimeLoss`` and ``TSRegionLoss``, are extra losses added to
+the path integral at the TS that each optimizer step's TS search
+(``path.ts_search``) finds. They are Eqs. B47 and B48 of Hegazy et al., 2026,
+`arXiv:2611.22272 <https://arxiv.org/abs/2611.22272>`__, Supplementary Note
+B.5, where each is written with a single path loss :math:`\ell_\mathrm{TS}`;
+popcornn allows a weighted sum of path losses. ``_TSLoss`` and ``TSLossResult``
+are what the two share. See
+:ref:`Transition-state losses <transition-state-losses>` for how to set them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, ClassVar
 
 import torch
 
 from popcornn.tools.scheduler import ScheduledValue
 
 from .base_loss import LOSSES, PathLoss
+
+if TYPE_CHECKING:
+    from popcornn.integrator import PathIntegrator, SamplesCache
+    from popcornn.paths.base_path import BasePath
 
 # _resolve_variables returns exactly these keys.
 LOSS_VARIABLES = (
@@ -107,7 +121,7 @@ def build_loss_terms(
         it in ``kwargs`` (for example ``{"pvre": {"delta": 1.0}}``).
     """
     if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
-        raise ValueError("Must supply at least one loss name.")
+        raise ValueError("Must supply at least one path loss name.")
     if isinstance(names, str):
         names = [names]
 
@@ -120,7 +134,7 @@ def build_loss_terms(
 
     if len(names) != len(scales):
         raise ValueError(
-            f"Number of loss names ({len(names)}) does not match "
+            f"Number of path loss names ({len(names)}) does not match "
             f"number of scales ({len(scales)})."
         )
 
@@ -139,9 +153,11 @@ def build_loss_terms(
     terms: list[LossTerm] = []
     for name, scale in zip(names, scales, strict=True):
         if name not in LOSSES:
-            raise ValueError(f"Unknown loss {name!r}; choose from {sorted(LOSSES)}.")
+            raise ValueError(
+                f"Unknown path loss {name!r}; choose from {sorted(LOSSES)}."
+            )
         if name in seen:
-            raise ValueError(f"Cannot use the same loss twice: {name!r}.")
+            raise ValueError(f"Cannot use the same path loss twice: {name!r}.")
         seen.add(name)
         loss = LOSSES[name](**kwargs.get(name, {}))
         # Check the instance's requires, which its constructor may set: it is
@@ -149,13 +165,13 @@ def build_loss_terms(
         # requires = ("positions"), which is a string, not a tuple.
         if isinstance(loss.requires, str):
             raise ValueError(
-                f"Loss {name!r}: requires must be a tuple of variable names, "
+                f"Path loss {name!r}: requires must be a tuple of variable names, "
                 f"such as ({loss.requires!r},); got a string."
             )
         for variable in loss.requires:
             if variable not in available:
                 raise ValueError(
-                    f"Loss {name!r} requires {variable!r}, which is not "
+                    f"Path loss {name!r} requires {variable!r}, which is not "
                     f"available here. The variables available here are "
                     f"{list(available)}; the docs page 'Custom losses' "
                     "says where each variable is available."
@@ -351,11 +367,112 @@ def evaluate_loss_sum(
         )
         if tuple(value.shape) != expected:
             raise ValueError(
-                f"Loss {term.name!r} returned shape {tuple(value.shape)}; "
-                f"losses must return shape {expected} here, one value per time."
+                f"Path loss {term.name!r} returned shape {tuple(value.shape)}; "
+                f"path losses must return shape {expected} here, one value per time."
             )
         total = total + term.scale.value * value
     if weight is not None:
         total = total * weight(eval_time)
 
     return total, variables
+
+
+@dataclass(frozen=True)
+class TSLossResult:
+    """The result of one TS loss on one optimizer step, as detached 0-d tensors.
+
+    Parameters
+    ----------
+    value : torch.Tensor or None
+        The loss, with its weights applied. None for the TS region loss when
+        the integrator's ``track_loss`` is off.
+    grad_norm : torch.Tensor
+        The norm, taken with the integrator's ``norm``, of the gradient that
+        this loss added to the parameters' ``.grad``.
+    bounds : tuple of torch.Tensor or None, optional
+        The TS region loss's window ``(t_i, t_f)`` in the path parameter
+        ``t``; None for the TS loss.
+    """
+
+    value: torch.Tensor | None
+    grad_norm: torch.Tensor
+    bounds: tuple[torch.Tensor, torch.Tensor] | None = None
+
+
+class _TSLoss:
+    """The part the two TS losses share: a weighted sum of path losses.
+
+    Not used directly: ``PathOptimizer`` builds a ``TSTimeLoss`` or a
+    ``TSRegionLoss``.
+    """
+
+    # The variables this loss gives its path losses beyond LOSS_VARIABLES.
+    EXTRA_VARIABLES: ClassVar[tuple[str, ...]] = ()
+
+    def __init__(self, names, scales=None, kwargs=None, schedulers=None):
+        """Build the loss's weighted path losses.
+
+        Parameters
+        ----------
+        names : str or list of str
+            The path losses, by their names in ``LOSSES``: built-in
+            names (for example ``"E"`` or ``"F_mag"``, see
+            :ref:`Loss functions <loss-functions>`) or names added with
+            :func:`~popcornn.loss.register_loss`.
+        scales : float or list of float, optional
+            The starting weight of each name; default all 1.
+        kwargs : dict, optional
+            Constructor arguments per name, as the path integral's
+            ``loss_kwargs``, for example
+            ``{"pvre_huber": {"delta": 0.5}}``.
+        schedulers : dict, optional
+            A scheduler of the weight per name, as the path integral's
+            ``loss_schedulers``; each starts from the name's
+            scale. ``PathOptimizer`` advances them once per optimizer step,
+            also on steps where the loss is skipped.
+
+        Raises
+        ------
+        ValueError
+            If ``build_loss_terms`` rejects the names, scales, kwargs
+            or schedulers, or a path loss requires a variable this loss
+            does not provide.
+        """
+        self.terms = build_loss_terms(
+            names,
+            scales,
+            kwargs,
+            extra_variables=self.EXTRA_VARIABLES,
+            schedulers=schedulers,
+        )
+
+    @property
+    def is_used(self) -> bool:
+        """Whether some weight is not 0 at the current step.
+
+        A loss whose weights are all 0 is skipped: it adds no gradient and
+        reports no result.
+        """
+        return any(term.scale.value != 0 for term in self.terms)
+
+    def add_gradient(
+        self, path: BasePath, integrator: PathIntegrator, samples: SamplesCache
+    ) -> TSLossResult:
+        """Add this loss's gradient to the parameters' ``.grad`` and return its result.
+
+        Parameters
+        ----------
+        path : BasePath
+            The path, with a TS (``path.ts_time`` is not None) found by this
+            step's ``ts_search``.
+        integrator : PathIntegrator
+            The integrator of this step's path integral.
+        samples : SamplesCache
+            This step's samples, sorted by ``t``.
+
+        Returns
+        -------
+        TSLossResult
+            The loss's value and the norm of the gradient it added.
+        """
+        raise NotImplementedError

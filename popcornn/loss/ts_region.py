@@ -7,7 +7,7 @@ from typing import ClassVar
 
 import torch
 
-from .base_loss import TSLossResult, _TSLoss
+from .terms import TSLossResult, _TSLoss
 
 
 class TSRegionLoss(_TSLoss):

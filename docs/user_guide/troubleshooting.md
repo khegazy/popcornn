@@ -122,7 +122,7 @@ entry is a short diagnosis; follow its link for the details and the fix.
 - **`mace` fails on its first evaluation** with `ImportError:
   'radius_graph' requires 'pyg-lib>=0.6.0'`. `pyg-lib` is missing
   (`torch-cluster` with `torch_geometric` 2.7 or earlier). Same section.
-- **`Unknown loss 'name'` or another error about your own
+- **`Unknown path loss 'name'` or another error about your own
   loss.** See the error table in {ref}`custom-losses`.
 - **`ValueError` when images are read.** The images differ in atoms, cell,
   `pbc`, constraints, tags, charge or spin (including a charge or spin set

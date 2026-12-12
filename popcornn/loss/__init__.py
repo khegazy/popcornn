@@ -14,12 +14,21 @@ in ``from popcornn.loss import pVRE``.
 
 from __future__ import annotations
 
-from .base_loss import BUILTIN_LOSSES, LOSSES, PathLoss, TSLossResult, register_loss
+from .base_loss import BUILTIN_LOSSES, LOSSES, PathLoss, register_loss
 from .energy import Energy
 from .force import ForceMagnitude
 from .geodesic import Geodesic
 from .pvre import pVRE, pVREHuber, pVREMag, pVREPseudoHuber, pVRESquared
-from .terms import LOSS_VARIABLES, LossTerm, build_loss_terms, evaluate_loss_sum
+from .terms import (
+    LOSS_VARIABLES,
+    LossTerm,
+    TSLossResult,
+    build_loss_terms,
+    evaluate_loss_sum,
+)
 from .ts_region import TSRegionLoss
 from .ts_time import TSTimeLoss
 from .vre import VRE, VREError
+
+# Every loss has registered itself by now, so the built-in names are those of LOSSES.
+BUILTIN_LOSSES.update({name: loss.__module__ for name, loss in LOSSES.items()})

@@ -201,16 +201,16 @@ Path integral
   $\int_0^1 \ell\big(x(t)\big)\,\mathrm{d}t$. It is the main part of the
   {term}`loss`. Popcornn computes it by {term}`adaptive quadrature`.
 
-Path parameter
-  The number `t`, from 0 (reactant) to 1 (product), that labels points
-  along the path. It is not physical time, and equal steps in `t` are not
-  equal distances along the path. The code calls it `time`.
-
 Path loss
   The quantity evaluated at each point of the {term}`path` whose integral
   over the {term}`path parameter` `t` is the {term}`loss`, for example
   `pvre`, $|\mathbf{v} \cdot \mathbf{F}|$. See {ref}`loss-functions` for the
   built-in path losses and {ref}`custom-losses` to write your own.
+
+Path parameter
+  The number `t`, from 0 (reactant) to 1 (product), that labels points
+  along the path. It is not physical time, and equal steps in `t` are not
+  equal distances along the path. The code calls it `time`.
 
 Peak
   A local maximum of the energy along the path, found by the TS search (see

@@ -12,8 +12,9 @@ defines it. A built-in registers itself with its own decorator when its module
 is imported, and nothing else can take its name: not a user's class, and not
 another built-in, which is defined in another module. Potentials, paths and
 envelopes sit one per file, so ``_builtin_names`` finds their names from the
-files; the losses sit several per file, so ``BUILTIN_LOSSES`` lists them, and
-the check, which compares modules, cannot tell apart two losses of one file.
+files; the losses sit several per file, so ``popcornn.loss`` fills
+``BUILTIN_LOSSES`` from the losses that its modules register, and the check,
+which compares modules, cannot tell apart two losses of one file.
 Potentials are imported when first used (``_lookup``), because some need
 optional packages. Users call the registration functions; this module has
 nothing to call directly.
@@ -176,15 +177,17 @@ def _register_by_decorator(
     kind: str,
     registry: dict,
     builtins: dict[str, str],
-    valid: Callable[[object], bool],
-    expected: str,
     logger: logging.Logger,
+    base: type | None = None,
+    valid: Callable[[object], bool] | None = None,
+    expected: str | None = None,
     fold_case: bool = False,
 ) -> Callable:
     """Return the decorator that registers a class or function under ``name``, for ``register_<kind>``.
 
-    The decorator checks the value with ``valid``, adds it to ``registry``
-    with ``_register`` and returns it unchanged.
+    The decorator checks the value, adds it to ``registry`` with ``_register``
+    and returns it unchanged. The value must be a subclass of ``base`` or, for
+    a kind that is not a class, satisfy ``valid``.
 
     Parameters
     ----------
@@ -197,12 +200,16 @@ def _register_by_decorator(
         The registry, from name to class or function.
     builtins : dict of str to str
         The built-in names, each with the module that defines it.
-    valid : callable
-        Returns whether the decorated value is of the kind the caller accepts.
-    expected : str
-        What the value must be, for the error when ``valid`` returns False.
     logger : logging.Logger
         The caller's logger, for the warning on replacing a user name.
+    base : type, optional
+        The base class that the decorated class must subclass; the error
+        names it. Give it, or ``valid`` and ``expected``.
+    valid : callable, optional
+        Returns whether the decorated value is of the kind the caller
+        accepts, when that is not a subclass of one class.
+    expected : str, optional
+        What the value must be, for the error when ``valid`` returns False.
     fold_case : bool, default False
         Store and look up the name in lower case, as potentials and paths do.
 
@@ -211,8 +218,14 @@ def _register_by_decorator(
     TypeError
         If ``name`` is a class or function, which is the decorator written
         without its name, ``@register_<kind>``. ``name`` that is not a str
-        and a value that is not ``valid`` raise when the decorator is applied.
+        and a value that is not valid raise when the decorator is applied.
+    ValueError
+        If neither ``base`` nor both ``valid`` and ``expected`` are given.
     """
+    if base is not None:
+        expected = f"the decorated class must be a subclass of {base.__name__}"
+    elif valid is None or expected is None:
+        raise ValueError("Give base, or both valid and expected.")
     caller = f"register_{kind}"
     if callable(name):
         raise TypeError(
@@ -225,7 +238,11 @@ def _register_by_decorator(
             builtins,
             name,
             value,
-            valid=valid(value),
+            valid=(
+                isinstance(value, type) and issubclass(value, base)
+                if base is not None
+                else valid(value)
+            ),
             expected=expected,
             caller=caller,
             kind=kind,

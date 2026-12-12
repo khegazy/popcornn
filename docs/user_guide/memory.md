@@ -58,8 +58,8 @@ to the path's $P$ parameters at each of its $N$ points, in one vectorized
 backward pass (automatic differentiation of all $N$ points at once). The
 working memory of that pass grows with the square of $N$ and in proportion
 to the size of the network. Measured for this page on a CPU (the increase
-of the process's peak memory during one call of popcornn's integrated
-gradient function; LJ13, `lennard_jones`, `pvre`, float32; GPU memory was not
+of the process's peak memory during one call of the function that padaquad
+integrates (popcornn's gradient of the loss); LJ13, `lennard_jones`, `pvre`, float32; GPU memory was not
 measured):
 
 | Points per call $N$ | `width` | $P$ | Peak memory of the call |
@@ -115,7 +115,7 @@ following, which the end of the traceback tells apart:
 4. **An evaluation outside the integrals.** The TS search evaluates the
    path at $t = 0$, $t = 1$ and each energy peak (`ts_search` in the
    traceback), the TS loss evaluates the path and its gradient at the TS
-   (`ts_losses.py`), and each stage loads its potential. padaquad does not
+   (`popcornn/loss/ts_time.py`), and each stage loads its potential. padaquad does not
    protect these. The TS search splits its points into calls no larger
    than the batch size padaquad found to fit for the stage's integrals, and
    the TS loss uses one point, so they run out of memory only when the GPU

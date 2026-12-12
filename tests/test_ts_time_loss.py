@@ -241,7 +241,7 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
     ("kwargs", "error", "match"),
     [
         ({"scales": [1.0]}, TypeError, "missing 1 required positional argument"),
-        ({"names": ["nope"]}, ValueError, "Unknown loss"),
+        ({"names": ["nope"]}, ValueError, "Unknown path loss"),
         ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
         ({"names": ["F_mag"], "scheduler": {}}, TypeError, "unexpected keyword"),
         (

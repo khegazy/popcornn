@@ -183,7 +183,7 @@ optimizer_params:
 ```
 
 `examples/run.py` imports no file of yours, so a YAML file that names your
-loss fails there with `Unknown loss 'bond_length'`. Use a copy of it that
+loss fails there with `Unknown path loss 'bond_length'`. Use a copy of it that
 imports the file that defines your class first, which registers it. With the
 `BondLength` class saved in `my_losses.py` next to it, this `my_run.py` runs
 a YAML file as `run.py` does (`python my_run.py --config my.yaml`) and writes
@@ -254,11 +254,11 @@ optimizer_params:
 | `register_loss: 'E' is a built-in loss's name` | The name is taken by a built-in loss. | Choose another name. |
 | `register_loss: the decorated class must be a subclass of PathLoss` | An instance, or a class that does not subclass `PathLoss`, was decorated. | Decorate the class itself, `@register_loss("name")`. |
 | `register_loss: give the loss's name, @register_loss('name')` | The decorator was written without the name, as `@register_loss`. | Write `@register_loss("name")`. |
-| `Unknown loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
-| `Loss 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
-| `Loss 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
+| `Unknown path loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
+| `Path loss 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
+| `Path loss 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
 | `KeyError: 'x'` inside `evaluate` | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
-| `Loss 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
+| `Path loss 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
 
 ### Checking your loss
 

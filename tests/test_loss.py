@@ -295,7 +295,7 @@ def test_stray_kwargs_key_raises():
 
 
 def test_unknown_name_raises():
-    with pytest.raises(ValueError, match="Unknown loss"):
+    with pytest.raises(ValueError, match="Unknown path loss"):
         build_loss_terms(["not_a_real_loss"])
 
 

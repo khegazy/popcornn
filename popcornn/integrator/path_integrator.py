@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import torch
 from padaquad import adaptive_quadrature
 
-from popcornn.loss import build_loss_terms, evaluate_loss_sum
+from popcornn.loss.terms import build_loss_terms, evaluate_loss_sum
 
 from .envelopes import IntegrationEnvelope
 

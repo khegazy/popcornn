@@ -6,8 +6,9 @@ four registries, so one set of tests, parametrized over the kinds, checks all
 of them. Each ``KINDS`` row holds what differs between the kinds: the
 registration function, the registry, the built-in names, whether names fold
 case, and a few values to register. Tests of one kind alone (a registered
-class running in a ``Popcornn`` stage, the laziness of the potentials) are in
-the tests of that kind.
+class running in a ``Popcornn`` stage) are in the tests of that kind, except
+the import of a potential when it is first used, which is at the end of this
+file.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 import torch
 
+from popcornn import potentials
 from popcornn.integrator.envelopes import (
     BUILTIN_ENVELOPES,
     ENVELOPES,
@@ -186,6 +188,13 @@ KINDS = [
 ]
 
 
+BUILTIN_CASES = [
+    pytest.param(kind, name, id=f"{kind.name}-{name}")
+    for kind in KINDS
+    for name in sorted(kind.expected_builtins)
+]
+
+
 @pytest.fixture(params=KINDS, ids=lambda kind: kind.name)
 def kind(request):
     """Each kind in turn, with its registry restored after the test so that no
@@ -220,14 +229,13 @@ def test_names_fold_case_as_the_kind_does(kind):
         assert kind.registry[kind.other_case] is value
 
 
-@pytest.mark.parametrize("position", [0, -1])
+@pytest.mark.parametrize(("kind", "name"), BUILTIN_CASES)
 def test_a_built_in_name_is_refused_without_importing_its_module(
-    kind, position, monkeypatch
+    kind, name, monkeypatch
 ):
     """A user class cannot take a built-in name, also while the built-in's module is
     not imported yet, which is when only the built-in names know it; the
     refusal does not import the module."""
-    name = sorted(kind.builtins)[position]
     module = kind.builtins[name]
     monkeypatch.delitem(kind.registry, name, raising=False)
     monkeypatch.delitem(sys.modules, module, raising=False)
@@ -261,7 +269,11 @@ def test_registering_a_user_name_again_replaces_it_with_a_warning(kind, caplog):
         f"register_{kind.name}: 'test_user' named {first.__name__}; "
         f"it now names {replacement.__name__}."
     )
-    assert [r.getMessage() for r in caplog.records] == [expected]
+    # Each kind's warning comes from the logger of the module that defines its
+    # registration function.
+    assert caplog.record_tuples == [
+        (kind.register.__module__, logging.WARNING, expected)
+    ]
 
 
 def test_bad_input_raises_a_type_error(kind):
@@ -294,16 +306,17 @@ def test_the_built_in_names_are_the_expected_ones(kind):
     assert set(kind.builtins) == kind.expected_builtins
 
 
-def test_each_built_in_is_registered_by_its_own_module(kind):
+@pytest.mark.parametrize(("kind", "name"), BUILTIN_CASES)
+def test_each_built_in_is_registered_by_its_own_module(kind, name):
     """Importing the module of a built-in registers a value defined in that
     module under the built-in's name; a module that needs a package that is
     not installed is skipped."""
-    for name, module in kind.builtins.items():
-        try:
-            importlib.import_module(module)
-        except ImportError as error:
-            pytest.skip(f"{name}: {error}")
-        assert kind.registry[name].__module__ == module
+    module = kind.builtins[name]
+    try:
+        importlib.import_module(module)
+    except ImportError as error:
+        pytest.skip(f"{name}: {error}")
+    assert kind.registry[name].__module__ == module
 
 
 def test_reloading_a_built_in_module_registers_its_value_again(kind):
@@ -322,3 +335,19 @@ def test_reloading_a_built_in_module_registers_its_value_again(kind):
             assert reloaded is not original[reloaded.__name__]
     finally:
         vars(module).update(original)
+
+
+def test_a_built_in_potential_is_imported_when_first_used(monkeypatch):
+    """``get_potential`` imports the module of a built-in that is not imported yet,
+    and returns the class that module registers. The module, its registration
+    and its attribute of the package are put back after the test, since other
+    tests hold the original class."""
+    module = "popcornn.potentials.sphere"
+    original = importlib.import_module(module)
+    monkeypatch.delitem(sys.modules, module)
+    monkeypatch.delitem(POTENTIALS, "sphere")
+    monkeypatch.setattr(potentials, "sphere", original)
+    potential = _lookup_potential("sphere")
+    assert sys.modules[module] is not original
+    assert type(potential) is sys.modules[module].Sphere
+    assert POTENTIALS["sphere"] is sys.modules[module].Sphere

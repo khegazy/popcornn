@@ -334,10 +334,7 @@ def register_potential(name: str):
         kind="potential",
         registry=POTENTIALS,
         builtins=BUILTIN_POTENTIALS,
-        valid=lambda value: (
-            isinstance(value, type) and issubclass(value, BasePotential)
-        ),
-        expected="the decorated class must be a subclass of BasePotential",
+        base=BasePotential,
         logger=logger,
         fold_case=True,
     )

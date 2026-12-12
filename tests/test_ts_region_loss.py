@@ -720,7 +720,7 @@ _FORMS = r"ts_region_loss\.window must be one of"
 @pytest.mark.parametrize(
     ("keys", "error", "match"),
     [
-        ({"names": ["nope"]}, ValueError, "Unknown loss"),
+        ({"names": ["nope"]}, ValueError, "Unknown path loss"),
         ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
         ({"window": {"name": "nope"}}, ValueError, _FORMS),
         ({"window": {"name": ["fixed"]}}, ValueError, _FORMS),

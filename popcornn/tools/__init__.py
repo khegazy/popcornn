@@ -2,8 +2,8 @@
 
 The schedulers have their own page; this package re-exports their public
 names so that they can be imported from ``popcornn.tools``. The path
-integrator and the losses are in :mod:`popcornn.integrator` and
-:mod:`popcornn.loss`.
+integrator and the losses are in ``popcornn.integrator`` and
+``popcornn.loss``.
 """
 
 from __future__ import annotations

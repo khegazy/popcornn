@@ -719,8 +719,7 @@ def register_path(name: str):
         kind="path",
         registry=PATHS,
         builtins=BUILTIN_PATHS,
-        valid=lambda value: isinstance(value, type) and issubclass(value, BasePath),
-        expected="the decorated class must be a subclass of BasePath",
+        base=BasePath,
         logger=logger,
         fold_case=True,
     )

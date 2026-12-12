@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from .base_loss import TSLossResult, _TSLoss
-from .terms import evaluate_loss_sum
+from .terms import TSLossResult, _TSLoss, evaluate_loss_sum
 
 
 class TSTimeLoss(_TSLoss):
