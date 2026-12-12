@@ -6,11 +6,10 @@
 function usable by name in a config. They differ only in what they accept.
 This module holds what they share: the name must be a str that is not a
 built-in name, and registering a user name again replaces the earlier entry
-and logs a warning. A built-in registers itself through the same function
-when its module is imported: a value defined in popcornn's own package
-under a name that is not registered yet, or that names an earlier copy of it
-(after a reload), skips those two checks. Users call the four functions; this
-module has nothing to call directly.
+and logs a warning. A built-in potential registers itself through the same
+function, which its caller marks with ``builtin=True`` to skip those two
+checks. Users call the four functions; this module has nothing to call
+directly.
 """
 
 from __future__ import annotations
@@ -33,18 +32,11 @@ def _register(
     kind: str,
     logger: logging.Logger,
     fold_case: bool = False,
+    builtin: bool = False,
 ) -> None:
     """Check ``name`` and ``value``, then add ``value`` to ``registry`` under ``name``.
 
-    Replacing a name that a user registered earlier logs a warning. A
-    ``value`` defined in popcornn's own package is a built-in registering
-    itself when its module is imported (for example
-    ``@register_potential("uma")`` above ``UMAPotential``), so it is stored
-    without the built-in-name check, if the name is not registered yet or
-    names an earlier copy of the class (same module and name), as after a
-    reload of the module. Every other call, including a popcornn value under a
-    built-in name registered to another class or to that same class, or under
-    a user's name, goes through both checks.
+    Replacing a name that a user registered earlier logs a warning.
 
     Parameters
     ----------
@@ -72,31 +64,25 @@ def _register(
     fold_case : bool, default False
         Store and look up the name in lower case, as for schedulers, whose
         names are matched case-insensitively.
+    builtin : bool, default False
+        The caller has decided that ``value`` is a built-in registering
+        itself, as the built-in potentials do when their module is imported.
+        It is then stored without the built-in-name check and without the
+        warning on replacement.
 
     Raises
     ------
     TypeError
         If ``name`` is not a str, or ``valid`` is False.
     ValueError
-        If ``name`` is a built-in name, unless ``value`` is defined in
-        popcornn's own package and ``name`` is not registered yet or names an
-        earlier copy of that class (a built-in registering itself).
+        If ``name`` is a built-in name and ``builtin`` is False.
     """
     if not isinstance(name, str):
         raise TypeError(f"{caller}: name must be a str; got {name!r}.")
     if not valid:
         raise TypeError(f"{caller}: {expected}; got {value!r}.")
     key = name.lower() if fold_case else name
-    registered = registry.get(key)
-    # A function made by ``exec`` can have ``__module__`` None.
-    if (value.__module__ or "").split(".")[0] == "popcornn" and (
-        registered is None
-        or (
-            registered is not value
-            and (registered.__module__, registered.__qualname__)
-            == (value.__module__, value.__qualname__)
-        )
-    ):
+    if builtin:
         registry[key] = value
         return
     if key in builtins:

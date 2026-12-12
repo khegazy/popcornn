@@ -285,7 +285,9 @@ def register_potential(name: str):
     ----------
     name : str
         The potential's name. It cannot be a built-in name
-        (``BUILTIN_POTENTIALS``).
+        (``BUILTIN_POTENTIALS``), unless the class is that built-in's own,
+        defined in the module of that name in ``popcornn/potentials/``; this is
+        how the built-in potentials register themselves.
 
     Returns
     -------
@@ -300,7 +302,8 @@ def register_potential(name: str):
         the name, ``@register_potential``), or the decorated class is not a
         subclass of ``BasePotential``.
     ValueError
-        If ``name`` is a built-in potential's name.
+        If ``name`` is a built-in potential's name and the class is not that
+        built-in's own.
 
     Examples
     --------
@@ -349,6 +352,11 @@ def register_potential(name: str):
             kind="potential",
             logger=logger,
             fold_case=True,
+            # A built-in registers itself when its module is imported: the
+            # class is defined in the module named after the name.
+            builtin=isinstance(name, str)
+            and getattr(potential_class, "__module__", None)
+            == f"{__package__}.{name.lower()}",
         )
         return potential_class
 
