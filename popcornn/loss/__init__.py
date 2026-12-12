@@ -31,4 +31,6 @@ from .ts_time import TSTimeLoss
 from .vre import VRE, VREError
 
 # Every loss has registered itself by now, so the built-in names are those of LOSSES.
-BUILTIN_LOSSES.update({name: loss.__module__ for name, loss in LOSSES.items()})
+BUILTIN_LOSSES.update(
+    {name: f"{loss.__module__}.{loss.__qualname__}" for name, loss in LOSSES.items()}
+)

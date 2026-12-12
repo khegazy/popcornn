@@ -12,7 +12,7 @@ A scheduler dict's `name` is matched without regard to case. The names are
 those of `SCHEDULERS`: popcornn's own class, and every class of
 `torch.optim.lr_scheduler` except `ReduceLROnPlateau`, which steps on a
 measured loss and not once per iteration. A name is never taken by a class of
-yours: `BUILTIN_SCHEDULERS` gives the module that defines each built-in.
+yours: `BUILTIN_SCHEDULERS` gives the class that defines each built-in.
 
 | Name | Class |
 | --- | --- |

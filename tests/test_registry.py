@@ -30,7 +30,14 @@ from popcornn.integrator.envelopes import (
     register_envelope,
     sine_envelope,
 )
-from popcornn.loss import BUILTIN_LOSSES, LOSSES, PathLoss, pVREMag, register_loss
+from popcornn.loss import (
+    BUILTIN_LOSSES,
+    LOSSES,
+    PathLoss,
+    pVRE,
+    pVREMag,
+    register_loss,
+)
 from popcornn.optimization import (
     BUILTIN_SCHEDULERS,
     SCHEDULERS,
@@ -67,15 +74,25 @@ class Kind:
     expected: str
     # A fresh valid value to register under a user name.
     make_value: Callable
-    # A built-in name, spelled in the other case, and a built-in's own
-    # value to register under the name of another built-in.
+    # A built-in name, spelled in the other case, and built-in values to
+    # register under the name of another built-in, one from another module and,
+    # for the kinds that have several built-ins in a module, one from the
+    # same module.
     other_case: str
-    foreign: tuple[str, object]
+    foreign: tuple[tuple[str, object], ...]
+    # Whether the entries of ``builtins`` are a module and a qualified class
+    # name, and not a module name.
+    qualified: bool
     # A built-in module that can be reloaded, as autoreload does; None for the
     # schedulers, whose module also defines the registry.
     reload_module: str | None
     # Builds one by an unknown name, for the kinds that have a lookup.
     lookup: Callable | None
+
+    def module(self, name: str) -> str:
+        """Return the module that defines the built-in ``name``."""
+        entry = self.builtins[name]
+        return entry.rpartition(".")[0] if self.qualified else entry
 
 
 def _subclass(base):
@@ -131,7 +148,8 @@ KINDS = [
         expected="subclass of BasePotential",
         make_value=_subclass(BasePotential),
         other_case="UMA",
-        foreign=("harmonic", Morse),
+        foreign=(("harmonic", Morse),),
+        qualified=False,
         reload_module="popcornn.potentials.sphere",
         lookup=_lookup_potential,
     ),
@@ -147,7 +165,8 @@ KINDS = [
         expected="subclass of BasePath",
         make_value=_subclass(BasePath),
         other_case="MLP",
-        foreign=("mlp", Linear),
+        foreign=(("mlp", Linear),),
+        qualified=False,
         reload_module="popcornn.paths.linear",
         lookup=_lookup_path,
     ),
@@ -174,7 +193,8 @@ KINDS = [
         expected="subclass of PathLoss",
         make_value=_subclass(PathLoss),
         other_case="PVRE",
-        foreign=("vre", pVREMag),
+        foreign=(("vre", pVREMag), ("pvre_mag", pVRE)),
+        qualified=True,
         reload_module="popcornn.loss.vre",
         lookup=None,
     ),
@@ -188,7 +208,8 @@ KINDS = [
         expected="must be a Python function",
         make_value=_make_envelope,
         other_case="SINE",
-        foreign=("gauss", sine_envelope),
+        foreign=(("gauss", sine_envelope),),
+        qualified=False,
         reload_module="popcornn.integrator.envelopes.sine",
         lookup=None,
     ),
@@ -220,7 +241,11 @@ KINDS = [
         expected="subclass of torch.optim.lr_scheduler.LRScheduler",
         make_value=_subclass(lr_scheduler.LRScheduler),
         other_case="STEPLR",
-        foreign=("anneal", lr_scheduler.StepLR),
+        foreign=(
+            ("anneal", lr_scheduler.StepLR),
+            ("steplr", lr_scheduler.LinearLR),
+        ),
+        qualified=True,
         reload_module=None,
         lookup=None,
     ),
@@ -231,6 +256,13 @@ BUILTIN_CASES = [
     pytest.param(kind, name, id=f"{kind.name}-{name}")
     for kind in KINDS
     for name in sorted(kind.expected_builtins)
+]
+
+
+FOREIGN_CASES = [
+    pytest.param(kind, name, value, id=f"{kind.name}-{name}-{value.__name__}")
+    for kind in KINDS
+    for name, value in kind.foreign
 ]
 
 
@@ -275,7 +307,7 @@ def test_a_built_in_name_is_refused_without_importing_its_module(
     """A user class cannot take a built-in name, also while the built-in's module is
     not imported yet, which is when only the built-in names know it; the
     refusal does not import the module."""
-    module = kind.builtins[name]
+    module = kind.module(name)
     monkeypatch.delitem(kind.registry, name, raising=False)
     monkeypatch.delitem(sys.modules, module, raising=False)
     with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
@@ -284,13 +316,17 @@ def test_a_built_in_name_is_refused_without_importing_its_module(
     assert module not in sys.modules
 
 
-def test_a_built_in_value_cannot_take_another_built_in_name(kind, monkeypatch):
+@pytest.mark.parametrize(("kind", "name", "other_builtin"), FOREIGN_CASES)
+def test_a_built_in_value_cannot_take_another_built_in_name(
+    kind, name, other_builtin, monkeypatch
+):
     """Only a built-in's own value registers under its name: another built-in's
-    is refused, also while the module of the name is not imported yet and the
-    name would otherwise be free to take."""
-    name, other_builtin = kind.foreign
+    is refused, whether it is defined in another module or in the same one
+    (``pVRE`` as ``pvre_mag``, ``LinearLR`` as ``steplr``), also while the
+    module of the name is not imported yet and the name would otherwise be
+    free to take."""
     monkeypatch.delitem(kind.registry, name, raising=False)
-    monkeypatch.delitem(sys.modules, kind.builtins[name], raising=False)
+    monkeypatch.delitem(sys.modules, kind.module(name), raising=False)
     with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
         kind.register(name)(other_builtin)
     assert name not in kind.registry
@@ -347,15 +383,19 @@ def test_the_built_in_names_are_the_expected_ones(kind):
 
 @pytest.mark.parametrize(("kind", "name"), BUILTIN_CASES)
 def test_each_built_in_is_registered_by_its_own_module(kind, name):
-    """Importing the module of a built-in registers a value defined in that
-    module under the built-in's name; a module that needs a package that is
-    not installed is skipped."""
-    module = kind.builtins[name]
+    """Importing the module of a built-in registers the value that the entry of
+    ``builtins`` names (its module, or its module and qualified name) under
+    the built-in's name; a module that needs a package that is not installed
+    is skipped."""
     try:
-        importlib.import_module(module)
+        importlib.import_module(kind.module(name))
     except ImportError as error:
         pytest.skip(f"{name}: {error}")
-    assert kind.registry[name].__module__ == module
+    value = kind.registry[name]
+    assert kind.builtins[name] in (
+        value.__module__,
+        f"{value.__module__}.{value.__qualname__}",
+    )
 
 
 def test_reloading_a_built_in_module_registers_its_value_again(kind):
@@ -367,7 +407,7 @@ def test_reloading_a_built_in_module_registers_its_value_again(kind):
         pytest.skip("the module also defines the registry, which a reload replaces")
     module = importlib.import_module(kind.reload_module)
     original = dict(vars(module))
-    names = [n for n, m in kind.builtins.items() if m == kind.reload_module]
+    names = [n for n in kind.builtins if kind.module(n) == kind.reload_module]
     try:
         importlib.reload(module)
         for name in names:

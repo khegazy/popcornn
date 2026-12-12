@@ -62,7 +62,7 @@ class PathLoss(ABC):
 LOSSES: dict[str, type[PathLoss]] = {}
 """Every path loss class by its name in a config: the built-in ones, each added when its module is imported, and those added with ``register_loss``."""
 BUILTIN_LOSSES: dict[str, str] = {}
-"""The built-in path losses, each name with the module that defines it, which ``register_loss`` cannot replace.
+"""The built-in path losses, each name with the module and qualified name of its class, which ``register_loss`` cannot replace.
 
 Empty until ``popcornn.loss`` has imported every loss module: it then fills the
 dict from ``LOSSES``, so a new built-in needs no entry here. A built-in
@@ -86,8 +86,8 @@ def register_loss(name: str):
     ----------
     name : str
         The loss's name. It cannot be a built-in name (``BUILTIN_LOSSES``),
-        unless the class is that built-in's own, defined in the module that
-        ``BUILTIN_LOSSES`` gives for it, in ``popcornn/loss/``; this is how the
+        unless the class is that built-in's own, the one that
+        ``BUILTIN_LOSSES`` names, in ``popcornn/loss/``; this is how the
         built-in losses register themselves.
 
     Returns

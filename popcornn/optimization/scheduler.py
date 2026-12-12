@@ -38,12 +38,11 @@ popcornn's ``Anneal`` (``"anneal"``), every class of
 ``"cosineannealinglr"``), and the classes added with ``register_scheduler``.
 """
 BUILTIN_SCHEDULERS: dict[str, str] = {}
-"""The built-in schedulers, each name with the module that defines it, which ``register_scheduler`` cannot replace.
+"""The built-in schedulers, each name with the module and qualified name of its class, which ``register_scheduler`` cannot replace.
 
 Empty until the end of this module, which fills it from ``SCHEDULERS``, so a
 new built-in needs no entry here. ``Anneal`` registers itself while the dict is
-empty. The check compares modules, so a user cannot take the name of a
-``torch`` scheduler, except with another class of ``torch.optim.lr_scheduler``."""
+empty."""
 
 
 def register_scheduler(name: str):
@@ -68,8 +67,8 @@ def register_scheduler(name: str):
     name : str
         The scheduler's name, matched case-insensitively. It cannot be a
         built-in name (``BUILTIN_SCHEDULERS``), unless the class is that
-        built-in's own, defined in the module that ``BUILTIN_SCHEDULERS``
-        gives for it; this is how ``Anneal`` registers itself.
+        built-in's own, the class that ``BUILTIN_SCHEDULERS`` names; this is
+        how ``Anneal`` registers itself.
 
     Returns
     -------
@@ -217,7 +216,9 @@ SCHEDULERS.update(
         and cls not in (lr_scheduler.LRScheduler, lr_scheduler.ReduceLROnPlateau)
     }
 )
-BUILTIN_SCHEDULERS.update({name: cls.__module__ for name, cls in SCHEDULERS.items()})
+BUILTIN_SCHEDULERS.update(
+    {name: f"{cls.__module__}.{cls.__qualname__}" for name, cls in SCHEDULERS.items()}
+)
 
 
 def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:

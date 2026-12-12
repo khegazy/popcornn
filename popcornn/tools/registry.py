@@ -7,15 +7,15 @@ in what they accept. This module holds what they share: the name must be a
 str that is not a built-in name, and registering a user name again replaces
 the earlier entry and logs a warning.
 
-A registry's ``builtins`` is a dict from each built-in name to the module that
-defines it. A built-in registers itself with its own decorator when its module
-is imported, and nothing else can take its name: not a user's class, and not
-another built-in, which is defined in another module. Potentials, paths and
-envelopes sit one per file, so ``_builtin_names`` finds their names from the
-files; the losses and schedulers do not, so ``popcornn.loss`` and
-``popcornn.optimization.scheduler`` fill ``BUILTIN_LOSSES`` and
-``BUILTIN_SCHEDULERS`` from what their modules register, and the check, which
-compares modules, cannot tell apart two built-ins of one module.
+A registry's ``builtins`` is a dict from each built-in name to what defines
+it: a module name, or a module and qualified class name. A built-in registers
+itself with its own decorator when its module is imported, and nothing else
+can take its name: not a user's class, and not another built-in. Potentials,
+paths and envelopes sit one per file, so ``_builtin_names`` finds their names
+from the files and gives module names. The losses and schedulers do not, so
+``popcornn.loss`` and ``popcornn.optimization.scheduler`` fill
+``BUILTIN_LOSSES`` and ``BUILTIN_SCHEDULERS`` from what their modules register,
+with the module and qualified name of each class.
 Potentials are imported when first used (``_lookup``), because some need
 optional packages. Users call the registration functions; this module has
 nothing to call directly.
@@ -67,7 +67,7 @@ def _lookup(registry: dict, builtins: dict, name: str, kind: str) -> type:
     registry : dict
         The registry, from lower-case name to class.
     builtins : dict of str to str
-        The built-in names, each with the module that defines it.
+        The built-in names, each with its module name; ``_lookup`` imports it.
     name : str
         The name to look up.
     kind : str
@@ -118,10 +118,11 @@ def _register(
     registry : dict
         The registry, from name to class or function.
     builtins : dict of str to str
-        The built-in names, which cannot be replaced, each with the module
-        that defines it: a ``value`` defined in that module is the built-in
-        registering itself when its module is imported, and it is stored
-        without the built-in-name check and without the warning on
+        The built-in names, which cannot be replaced, each with what defines
+        it: a module name (a ``value`` defined in that module is the built-in
+        registering itself), or a module and qualified class name (only that
+        class is). The built-in registering itself when its module is imported
+        is stored without the built-in-name check and without the warning on
         replacement.
     name : str
         The name to register.
@@ -156,8 +157,15 @@ def _register(
     if not valid:
         raise TypeError(f"{caller}: {expected}; got {value!r}.")
     key = name.lower() if fold_case else name
+    # A built-in's entry is the module that defines it, or that module and the
+    # class's qualified name; the second form tells apart the built-ins of one
+    # module.
+    module = getattr(value, "__module__", None)
     home = builtins.get(key)
-    if home is not None and getattr(value, "__module__", None) == home:
+    if home is not None and home in (
+        module,
+        f"{module}.{getattr(value, '__qualname__', None)}",
+    ):
         registry[key] = value
         return
     if key in builtins:
@@ -200,7 +208,8 @@ def _register_by_decorator(
     registry : dict
         The registry, from name to class or function.
     builtins : dict of str to str
-        The built-in names, each with the module that defines it.
+        The built-in names, each with its module name, or module and
+        qualified class name.
     logger : logging.Logger
         The caller's logger, for the warning on replacing a user name.
     base : type, optional

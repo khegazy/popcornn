@@ -7,8 +7,8 @@ losses, chosen with {confval}`integrator_params.loss_names`.
 
 ## Built-in losses
 
-Each class is selected by its name in a configuration, and is defined in the
-module of `popcornn/loss/` that `BUILTIN_LOSSES` gives for the name:
+Each class is selected by its name in a configuration, and is the class that
+`BUILTIN_LOSSES` gives for the name:
 
 | Name | Class |
 | --- | --- |
