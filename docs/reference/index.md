@@ -12,6 +12,7 @@ a `Popcornn` run.
 :hidden:
 :maxdepth: 1
 
+source_map
 popcornn
 potentials
 paths
@@ -21,6 +22,11 @@ integration
 schedulers
 io
 ```
+
+{doc}`Where the code is <source_map>`
+: What each folder and file of `popcornn/` holds, and where to find the total
+  loss, the path evaluation, the integral, the TS search and the schedules.
+  Start here to find a class or a step in the code.
 
 {doc}`Run popcornn <popcornn>`
 : The {class}`~popcornn.Popcornn` class, which holds the images and the path,

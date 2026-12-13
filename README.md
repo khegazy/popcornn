@@ -149,4 +149,5 @@ popcornn is under active development. Open a
 questions; pull requests are welcome. The
 [development page](https://khegazy.github.io/popcornn/development/index.html)
 describes the setup, the checks every change must pass, and how the website
-is built.
+is built. [Where the code is](https://khegazy.github.io/popcornn/reference/source_map.html)
+says what each folder of `popcornn/` holds and where to find each step of a run.

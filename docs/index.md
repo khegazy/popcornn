@@ -129,6 +129,7 @@ errors. Also the starting point for AI agents.
 | Read the progress table or the metrics file | {doc}`user_guide/output` |
 | Diagnose a run that misbehaves | {doc}`user_guide/troubleshooting` |
 | Write my own path loss, potential, path or scheduler | {doc}`user_guide/extending` |
+| Find where a class or step is in the code | {doc}`reference/source_map` |
 | See the math behind the convergence recipe | {doc}`theory/derivation` |
 
 **For AI agents:** the site's root has

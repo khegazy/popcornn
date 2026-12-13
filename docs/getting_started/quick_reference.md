@@ -8,7 +8,8 @@ text: it provides [`/llms.txt`](https://khegazy.github.io/popcornn/llms.txt)
 [`/llms-core.txt`](https://khegazy.github.io/popcornn/llms-core.txt) (getting
 started, this page, the configuration reference and the examples) and
 [`/llms-full.txt`](https://khegazy.github.io/popcornn/llms-full.txt) (every
-page, API reference included).
+page, API reference included). To find a class or a step in the source, see
+{doc}`../reference/source_map`.
 
 ## CPU smoke test
 
@@ -170,6 +171,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | `ValueError` about `pbc` "some True and some False" | UMA with slab `pbc` such as `[True, True, False]` on fairchem-core older than 2.21.0. | {ref}`potentials-and-the-cell` |
 | `torch.OutOfMemoryError` with "the batch size cannot be reduced" | One point does not fit in memory. | {ref}`which-out-of-memory-errors-stop-a-run` |
 | "Killed", no traceback (CPU) | The operating system ended the process; set `max_batch`. | {ref}`max-batch` |
+| `TypeError: <section>: unknown key '<key>' (did you mean '<key>'?). Valid keys: ...` | A misspelled or missing key; the message starts with where it sits, such as `integrator_params` or `optimizer_params.ts_time_loss`. | {ref}`configuration-reference` |
 | `ValueError: Unknown <kind> '<name>'. Available: ...` | A misspelled name of a loss, potential, path, envelope or scheduler, one popcornn does not provide, or your own that was not registered before the run was built. The message lists the available names. | {doc}`../user_guide/extending` |
 
 Warnings that do not mean failure: {ref}`normal-run-warnings`. All
@@ -193,3 +195,4 @@ symptoms: {doc}`../user_guide/troubleshooting`.
 | Add a restraint or custom loss | {ref}`custom-losses` |
 | Wrap a new potential | {ref}`adding-your-own-potential` |
 | Look up any key | {ref}`configuration-reference` |
+| Find where a class or step is in the code | {doc}`../reference/source_map` |

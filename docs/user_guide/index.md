@@ -37,6 +37,7 @@ the {ref}`configuration-reference`, which holds its meaning and default.
 - {doc}`troubleshooting`: symptoms and where their explanation lives.
 - {doc}`extending`: your own path losses, schedulers, envelopes, potentials
   and paths.
+- {doc}`/reference/source_map`: where each class and step lives in the code.
 
 ```{toctree}
 :hidden:

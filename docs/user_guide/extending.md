@@ -25,6 +25,9 @@ registered. An unknown name raises `ValueError`, whatever the kind, with the
 message `Unknown <kind> 'name'. Available: ...`, which lists the available
 names.
 
+To see where the classes you subclass live in the source, read
+{doc}`/reference/source_map`.
+
 Import what you subclass or return from the package of its kind:
 `from popcornn.loss import BaseLoss`, `from popcornn.path import BasePath,
 PathOutput` and `from popcornn.potential import BasePotential,
