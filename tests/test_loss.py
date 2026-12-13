@@ -310,7 +310,7 @@ def test_kwargs_and_scheduler_keys_match_names_without_regard_to_case():
         build_loss_terms(["pvre_huber"], kwargs={"pvre_huber": {}, "PVRE_huber": {}})
     with pytest.raises(ValueError, match="two keys that differ only in case"):
         build_loss_terms(["pvre"], schedulers={"pvre": anneal, "PVRE": anneal})
-    with pytest.raises(ValueError, match="keys not in names"):
+    with pytest.raises(ValueError, match="keys that are not in the loss names"):
         build_loss_terms(["pvre"], kwargs={"PVRE_huber": {}})
 
 

@@ -13,6 +13,7 @@ from torch import optim
 import popcornn.loss
 from popcornn.optimization.scheduler import build_scheduler
 from popcornn.path import PATHS
+from popcornn.tools.registry import _call_with_config
 
 logger = logging.getLogger(__name__)
 
@@ -356,23 +357,15 @@ class PathOptimizer:
         # stage's). Both are evaluated at the TS of this stage's ts_search, so
         # each needs track_ts.
         losses = {}
-        for key, loss_class, settings, arguments in (
-            ("ts_time_loss", popcornn.loss.TSTimeLoss, ts_time_loss, {}),
-            (
-                "ts_region_loss",
-                popcornn.loss.TSRegionLoss,
-                ts_region_loss,
-                {"integrator": integrator},
-            ),
+        for loss_class, settings, arguments in (
+            (popcornn.loss.TSTimeLoss, ts_time_loss, {}),
+            (popcornn.loss.TSRegionLoss, ts_region_loss, {"integrator": integrator}),
         ):
             if settings is None:
                 continue
-            if not isinstance(settings, dict):
-                raise TypeError(
-                    f"{key} must be a dict of its settings, such as "
-                    f"{{'names': ['E']}}; got {settings!r}."
-                )
-            losses[key] = loss_class(**settings, **arguments)
+            losses[loss_class.KEY] = _call_with_config(
+                loss_class, settings, f"optimizer_params.{loss_class.KEY}", **arguments
+            )
         self.ts_time_loss = losses.get("ts_time_loss")
         self.ts_region_loss = losses.get("ts_region_loss")
         if losses and not track_ts:
@@ -448,13 +441,21 @@ class PathOptimizer:
                 (value.finish_step for value in self.scheduled_values.values()),
                 default=0,
             )
+        if threshold is None and start_threshold_after is not None:
+            logger.warning(
+                "optimizer_params.start_threshold_after is set, but threshold is "
+                "None, so there is no convergence check and it is ignored. Set "
+                "threshold, or remove start_threshold_after."
+            )
         self.start_threshold_after = start_threshold_after
 
         #####  Initialize optimizer  #####
         _check_trainable(path, "optimized")
         self.path = path
         if optimizer is not None:
-            self._set_optimizer(**optimizer)
+            _call_with_config(
+                self._set_optimizer, optimizer, "optimizer_params.optimizer"
+            )
         else:
             raise ValueError(
                 "Must specify optimizer parameters (dict) with key 'optimizer'"
@@ -464,7 +465,9 @@ class PathOptimizer:
         self.lr_scheduler = (
             None
             if lr_scheduler is None
-            else build_scheduler(self.optimizer, lr_scheduler)
+            else build_scheduler(
+                self.optimizer, lr_scheduler, "optimizer_params.lr_scheduler"
+            )
         )
         self.converged = False
 
@@ -493,7 +496,13 @@ class PathOptimizer:
             raise ValueError(
                 f"Unknown optimizer {name!r}; choose one of {sorted(optimizer_dict)}."
             )
-        self.optimizer = optimizer_dict[name.lower()](self.path.parameters(), **config)
+        self.optimizer = _call_with_config(
+            optimizer_dict[name.lower()],
+            config,
+            "optimizer_params.optimizer",
+            f"optimizer {name!r}",
+            params=self.path.parameters(),
+        )
 
     def optimization_step(self, t_init=0.0, t_final=1.0, update_path=True):
         r"""Run one optimizer step and return its losses.

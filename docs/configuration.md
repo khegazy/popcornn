@@ -46,8 +46,16 @@ Reading the entries:
   `TypeError`: in `initialization_params` when `Popcornn(...)` is called, and
   in a stage (its own keys, `potential_params`, `integrator_params`,
   `optimizer_params`, or a TS-loss dict) when the stage is built, before its
-  first iteration. A required key that is missing raises an error that names
-  it; its entry below says which error and when.
+  first iteration. The message names where the key sits
+  (`initialization_params`, `integrator_params`,
+  `integrator_params.loss_kwargs.bond_length`, `optimizer_params.ts_time_loss`,
+  ...), the component, the valid keys and, when one is close, a suggestion such
+  as `did you mean 'max_batch'?`. A required key that is missing raises an
+  error that names it in the same way. Where the config sets something that
+  would be ignored, popcornn raises an error (`loss_scales`, `loss_kwargs` or
+  `loss_schedulers` without `loss_names`) or logs a warning (`ts_search_rtol`
+  or `ts_search_atol` in a stage with `track_ts` off, `start_threshold_after`
+  with no `threshold`, `optimize_path` called with no stages).
 
 (initialization_params)=
 ## `initialization_params`

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import logging
 
-from popcornn.tools.registry import _lookup
+from popcornn.potential import CONSTRUCTOR_KEYWORDS
+from popcornn.tools.registry import _call_with_config, _lookup
 
 from .base_path import BUILTIN_PATHS, PATHS, BasePath, PathOutput, register_path
 from .linear import Linear
@@ -60,6 +61,10 @@ def get_path(name, **config):
         If ``name`` is not one of the names above or registered, or the
         path's ``get_positions`` does not return the reactant at ``t = 0`` and
         the product at ``t = 1``.
+    TypeError
+        If ``config`` has a key the path's constructor does not take or lacks a
+        required one; the message names ``path_params``, the path, the valid
+        keys and a close match when there is one.
 
     Examples
     --------
@@ -86,7 +91,13 @@ def get_path(name, **config):
     >>> torch.allclose(output.positions[[0, -1]], images.positions)
     True
     """
-    path = _lookup(PATHS, BUILTIN_PATHS, name, "path")(**config)
+    path = _call_with_config(
+        _lookup(PATHS, BUILTIN_PATHS, name, "path"),
+        config,
+        "path_params",
+        f"path {name!r}",
+        hidden=CONSTRUCTOR_KEYWORDS,
+    )
     path._check_endpoints()
     logger.debug("Built path:\n%s", path)
     return path

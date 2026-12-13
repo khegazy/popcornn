@@ -298,9 +298,10 @@ def register_potential(name: str):
     TypeError
         If ``name`` is not a str (also when the decorator is written without
         the name, ``@register_potential``), the decorated class is not a
-        subclass of ``BasePotential``, or its constructor does not accept the
-        keywords ``images``, ``device`` and ``dtype`` (for example, give it a
-        ``**kwargs`` parameter and pass it to ``super().__init__``).
+        subclass of ``BasePotential``, does not define ``forward``, or its
+        constructor does not accept the keywords ``images``, ``device`` and
+        ``dtype`` (for example, give it a ``**kwargs`` parameter and pass it
+        to ``super().__init__``).
     ValueError
         If ``name`` is a built-in potential's name and the class is not that
         built-in's own.
@@ -344,5 +345,6 @@ def register_potential(name: str):
         builtins=BUILTIN_POTENTIALS,
         base=BasePotential,
         logger=logger,
+        overrides=("forward",),
         keywords=CONSTRUCTOR_KEYWORDS,
     )

@@ -340,7 +340,7 @@ def test_find_ts_reports_a_failing_calculator(monkeypatch):
     """
     _break_calculator(monkeypatch)
     reactant, product = _lj13_endpoints(_lj_calculator())
-    with pytest.raises(TypeError, match="unexpected keyword argument 'devise'"):
+    with pytest.raises(TypeError, match=r"unknown key 'devise' .did you mean 'device'"):
         find_ts(reactant, product, **FAST, devise="cpu")
     with pytest.raises(RuntimeError, match="the calculator is broken") as info:
         find_ts(reactant, product, **FAST)

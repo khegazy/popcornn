@@ -317,7 +317,7 @@ class BasePath(torch.nn.Module):
         return_forces: bool,
         return_forces_decomposed: bool,
     ):
-        """Raise ``ValueError`` if the attached potential did not return a requested field, or returned the energies or forces in the wrong shape.
+        """Raise ``ValueError`` if the attached potential did not return a requested field, returned the energies or forces in the wrong shape, or returned a requested field that is not differentiable.
 
         Not every potential fills every field of ``PotentialOutput`` (most
         have no decomposed energies or forces), so the missing field is
@@ -325,6 +325,11 @@ class BasePath(torch.nn.Module):
         later in the loss. For the same reason, energies that are not of shape
         ``[N, 1]`` (for example ``[N]``) and forces that are not of the shape
         of ``positions`` are reported here, not as a failure in the TS search.
+        With autograd enabled, a requested field that does not require
+        gradients (the potential detached it, or computed forces with
+        ``create_graph=False``) is reported here too, since the loss cannot be
+        differentiated through it: it would move the path along a wrong
+        gradient without any message.
         """
         name = type(self.potential).__name__
         if return_energies and potential_output.energies is None:
@@ -348,6 +353,39 @@ class BasePath(torch.nn.Module):
                 f"{tuple(potential_output.forces.shape)}; they must have shape "
                 f"[N, D] = {tuple(positions.shape)}, the shape of the positions."
             )
+        if torch.is_grad_enabled() and positions.requires_grad:
+            for field, requested in (
+                ("energies", return_energies),
+                ("energies_decomposed", return_energies_decomposed),
+                ("forces", return_forces),
+                ("forces_decomposed", return_forces_decomposed),
+            ):
+                if requested and not getattr(potential_output, field).requires_grad:
+                    # Forces of an energy that is linear in the positions are
+                    # constant, so they carry no graph and are right as they are.
+                    energies = potential_output.energies
+                    if (
+                        field == "forces"
+                        and energies is not None
+                        and energies.requires_grad
+                    ):
+                        try:
+                            gradient = torch.autograd.grad(
+                                energies.sum(), positions, create_graph=True
+                            )[0]
+                        except RuntimeError:
+                            # The potential freed the graph (create_graph=False).
+                            gradient = positions
+                        if not gradient.requires_grad:
+                            continue
+                    raise ValueError(
+                        f"Potential {name} returned {field} that do not require "
+                        "gradients, so the loss cannot be differentiated through "
+                        f"them. The {field} must be differentiable functions of "
+                        "the positions: no .detach(), .item() or numpy, and "
+                        "calculate_conservative_forces with create_graph=True (the "
+                        "default)."
+                    )
 
     def forward(
         self,
@@ -396,8 +434,10 @@ class BasePath(torch.nn.Module):
             If an energy or force is requested before ``set_potential`` was
             called.
         ValueError
-            If ``time`` has more than three dimensions, or the potential does
-            not provide a requested field (for example decomposed forces).
+            If ``time`` has more than three dimensions, the potential does
+            not provide a requested field (for example decomposed forces), or,
+            with autograd enabled, a requested field does not require
+            gradients (a potential that detached its output).
         """
         time = self._reshape_in(time)
 
@@ -418,14 +458,15 @@ class BasePath(torch.nn.Module):
             # a leaf that does, so that forces computed by autograd work.
             # Positions that already require gradients, as those of every
             # trainable path do, are passed unchanged.
-            potential_output = self.potential(
+            potential_positions = (
                 positions
                 if positions.requires_grad
                 else positions.detach().requires_grad_(True)
             )
+            potential_output = self.potential(potential_positions)
             self._check_output(
                 potential_output,
-                positions,
+                potential_positions,
                 return_energies=return_energies,
                 return_energies_decomposed=return_energies_decomposed,
                 return_forces=return_forces,

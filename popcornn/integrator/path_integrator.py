@@ -16,7 +16,8 @@ from dataclasses import dataclass
 import torch
 from padaquad import adaptive_quadrature
 
-from popcornn.loss.terms import build_loss_terms, evaluate_loss_sum
+from popcornn.loss.terms import _path_gradient, build_loss_terms, evaluate_loss_sum
+from popcornn.tools.registry import _call_with_config
 
 from .envelopes import IntegrationEnvelope
 
@@ -342,7 +343,9 @@ class PathIntegrator:
         ValueError
             If the loss names, scales, kwargs or schedulers, or the
             integration envelope, are rejected (see
-            :func:`~popcornn.loss.build_loss_terms`),
+            :func:`~popcornn.loss.build_loss_terms`), if ``loss_scales``,
+            ``loss_kwargs`` or ``loss_schedulers`` is given without
+            ``loss_names``,
             if ``norm`` is not the string ``"2"`` or ``"max"``, if
             ``rtol``, ``atol``, ``loss_rtol`` or ``loss_atol`` is not a
             finite number >= 0, or if padaquad rejects a setting.
@@ -412,6 +415,20 @@ class PathIntegrator:
         # The weighted loss terms. Public, because the TS region loss sets
         # its integrator's terms to its own (see TSRegionLoss.__init__).
         if loss_names is None:
+            ignored = [
+                key
+                for key, value in (
+                    ("loss_scales", loss_scales),
+                    ("loss_kwargs", loss_kwargs),
+                    ("loss_schedulers", loss_schedulers),
+                )
+                if value is not None
+            ]
+            if ignored:
+                raise ValueError(
+                    f"integrator_params has {', '.join(ignored)} but no loss_names, "
+                    "so they would be ignored. Set loss_names, or remove them."
+                )
             self.terms = []
         else:
             self.terms = build_loss_terms(
@@ -419,11 +436,19 @@ class PathIntegrator:
                 loss_scales,
                 loss_kwargs,
                 schedulers=loss_schedulers,
+                where=(
+                    "integrator_params.loss_kwargs",
+                    "integrator_params.loss_schedulers",
+                ),
             )
         self.integration_envelope = (
             None
             if integration_envelope is None
-            else IntegrationEnvelope(**integration_envelope)
+            else _call_with_config(
+                IntegrationEnvelope,
+                integration_envelope,
+                "integrator_params.integration_envelope",
+            )
         )
 
         # padaquad rejects dtype=None, so use float64 then. On each call
@@ -635,9 +660,10 @@ class PathIntegrator:
                 # memory of one call grows with n**2; this is why max_batch,
                 # which bounds n, bounds the memory per call.
                 grad_out = torch.eye(n, device=l_per_t.device, dtype=l_per_t.dtype)
-                grads = torch.autograd.grad(
-                    outputs=torch.sum(l_per_t, dim=-1),
-                    inputs=params,
+                grads = _path_gradient(
+                    path,
+                    torch.sum(l_per_t, dim=-1),
+                    params,
                     grad_outputs=grad_out,
                     is_grads_batched=True,
                 )

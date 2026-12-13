@@ -35,6 +35,8 @@ class TSRegionLoss(_TSLoss):
     that places more evaluation points where the loss changes quickly).
     """
 
+    KEY = "ts_region_loss"
+
     # The window definitions: name -> (its one parameter, the values that
     # parameter may take, as the error message words them).
     _WINDOWS: ClassVar[dict[str, tuple[str, str]]] = {

@@ -25,7 +25,11 @@ import math
 import torch
 from torch.optim import SGD, lr_scheduler
 
-from popcornn.tools.registry import _lookup, _register_by_decorator
+from popcornn.tools.registry import (
+    _call_with_config,
+    _lookup,
+    _register_by_decorator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +227,7 @@ BUILTIN_SCHEDULERS.update(
 )
 
 
-def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
+def build_scheduler(optimizer, settings, where="scheduler") -> lr_scheduler.LRScheduler:
     """Build a scheduler of ``optimizer`` from its settings dict.
 
     Parameters
@@ -238,6 +242,9 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
         ``schedulers`` as a list of such dicts, built on the same optimizer.
         ``settings`` itself is not changed, so one config can build several
         schedulers.
+    where : str, default "scheduler"
+        Where ``settings`` sits in the user's configuration, for the error
+        messages, for example ``optimizer_params.lr_scheduler``.
 
     Returns
     -------
@@ -249,7 +256,8 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     TypeError
         If ``settings`` is not a dict with a str ``name``, ``schedulers`` is
         not a list, or the class does not take one of the arguments or
-        lacks a required one.
+        lacks a required one (the message names ``where``, the valid keys and
+        a close match when there is one).
     ValueError
         If the class rejects an argument's value (``anneal`` with
         ``total_iters: 0``, for example), the name is not in
@@ -262,7 +270,7 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     """
     if not isinstance(settings, dict) or not isinstance(settings.get("name"), str):
         raise TypeError(
-            "A scheduler must be a dict with a str 'name', such as "
+            f"{where} must be a dict with a str 'name', such as "
             f"{{'name': 'cosineannealinglr', 'T_max': 100}}; got {settings!r}."
         )
     arguments = dict(settings)
@@ -272,11 +280,12 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     if "schedulers" in arguments:
         if not isinstance(arguments["schedulers"], list):
             raise TypeError(
-                f"{settings['name']}: schedulers must be a list of scheduler "
-                f"dicts; got {arguments['schedulers']!r}."
+                f"{where}: schedulers must be a list of scheduler dicts "
+                f"({settings['name']}); got {arguments['schedulers']!r}."
             )
         arguments["schedulers"] = [
-            build_scheduler(optimizer, inner) for inner in arguments["schedulers"]
+            build_scheduler(optimizer, inner, f"{where}.schedulers[{position}]")
+            for position, inner in enumerate(arguments["schedulers"])
         ]
         # Two combinations torch builds but cannot run as meant. SequentialLR
         # restarts each later scheduler with step(0), which SequentialLR and
@@ -312,7 +321,13 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
                     "cosineannealingwarmrestarts or lambdalr, which set the value "
                     "outright (put them in sequentiallr instead)."
                 )
-    return scheduler_class(optimizer=optimizer, **arguments)
+    return _call_with_config(
+        scheduler_class,
+        arguments,
+        where,
+        f"scheduler {settings['name']!r}",
+        optimizer=optimizer,
+    )
 
 
 def _finish_step(settings) -> int | None:
@@ -402,7 +417,7 @@ class ScheduledValue:
         The scheduler, or None for a constant value.
     """
 
-    def __init__(self, value, scheduler=None):
+    def __init__(self, value, scheduler=None, where="scheduler"):
         """Store the starting value and build its scheduler.
 
         Parameters
@@ -414,6 +429,9 @@ class ScheduledValue:
         scheduler : dict, optional
             The scheduler's settings (see ``build_scheduler``). None keeps
             the value constant.
+        where : str, default "scheduler"
+            Where ``scheduler`` sits in the user's configuration, for the
+            error messages of ``build_scheduler``.
 
         Raises
         ------
@@ -433,7 +451,9 @@ class ScheduledValue:
         self._optimizer = SGD([torch.zeros(0, requires_grad=True)], lr=0.0)
         self._optimizer.param_groups[0]["lr"] = value
         self.scheduler = (
-            None if scheduler is None else build_scheduler(self._optimizer, scheduler)
+            None
+            if scheduler is None
+            else build_scheduler(self._optimizer, scheduler, where)
         )
         self.finish_step = 0 if scheduler is None else _finish_step(scheduler)
         self._steps = 0

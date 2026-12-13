@@ -240,14 +240,14 @@ def test_ts_loss_needs_track_ts(mb_path_cpu):
 @pytest.mark.parametrize(
     ("kwargs", "error", "match"),
     [
-        ({"scales": [1.0]}, TypeError, "missing 1 required positional argument"),
+        ({"scales": [1.0]}, TypeError, "missing required key.*'names'"),
         ({"names": ["nope"]}, ValueError, "Unknown loss"),
         ({"names": ["E", "F_mag"], "scales": [1.0]}, ValueError, "does not match"),
-        ({"names": ["F_mag"], "scheduler": {}}, TypeError, "unexpected keyword"),
+        ({"names": ["F_mag"], "scheduler": {}}, TypeError, "unknown key 'scheduler'"),
         (
             {"names": ["F_mag"], "schedulers": {"E": {"name": "anneal"}}},
             ValueError,
-            "schedulers have keys not in names",
+            "schedulers has keys that are not in the loss names",
         ),
         (
             {"names": ["F_mag"], "schedulers": {"F_mag": {"name": "nope"}}},

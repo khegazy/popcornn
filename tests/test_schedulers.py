@@ -400,7 +400,7 @@ def test_constant_value_finishes_at_once():
         ({"T_max": 4}, TypeError, "must be a dict with a str 'name'"),
         ({"name": "nope"}, ValueError, "Unknown scheduler 'nope'"),
         ({"name": "ReduceLROnPlateau"}, ValueError, "Unknown scheduler"),
-        ({"name": "steplr", "step": 2}, TypeError, "unexpected keyword"),
+        ({"name": "steplr", "step": 2}, TypeError, "unknown key 'step'"),
         (
             {"name": "anneal", "end_value": math.nan, "total_iters": 2},
             ValueError,

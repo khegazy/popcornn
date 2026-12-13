@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import torch
-
 from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
@@ -36,8 +34,9 @@ class Constant(BasePotential):
         Parameters
         ----------
         positions : torch.Tensor
-            Configurations of shape ``[N, D]``; only their number, dtype and
-            device are used.
+            Configurations of shape ``[N, D]``; only their number, dtype,
+            device and autograd graph are used (their values are multiplied by
+            zero, so the outputs stay differentiable functions of them).
 
         Returns
         -------
@@ -46,10 +45,7 @@ class Constant(BasePotential):
             ``forces`` of shape ``[N, D]``, all zero, with the dtype and
             device of ``positions``.
         """
-        energies = torch.full(
-            (positions.shape[0], 1),
-            self.scale,
-            dtype=positions.dtype,
-            device=positions.device,
-        )
-        return PotentialOutput(energies=energies, forces=torch.zeros_like(positions))
+        # Zero times the positions, so that the outputs stay attached to the
+        # autograd graph, as popcornn requires of every potential.
+        energies = self.scale + 0.0 * positions.sum(dim=1, keepdim=True)
+        return PotentialOutput(energies=energies, forces=0.0 * positions)

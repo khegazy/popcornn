@@ -149,12 +149,9 @@ variables, because each one is already available:
   the gradient of the loss, which PyTorch's automatic differentiation
   ({term}`autograd`) computes through the operations of `evaluate`.
   `.item()`, `.numpy()`, `float(...)` or `.detach()` on part of the
-  computation silently remove that part from the gradient, so it no longer
-  moves the path. A fully detached output (one with no gradient at all)
-  raises a `RuntimeError` ("does not require grad") only when it is the
-  sole path loss of the TS loss, or of an integral with
-  `integrate_gradient: true`. Next to other path losses, or in an integral
-  with `integrate_gradient: false`, it silently adds no gradient.
+  computation remove that part from the gradient, so it no longer moves the
+  path. An output with no gradient at all, although the variables it was
+  computed from have one, raises a `ValueError` that names the loss.
 - **Use operations that support batched gradients.** With
   `integrate_gradient: true`, the gradients of all rows are computed in one
   vectorized backward pass (`torch.autograd.grad` with
@@ -270,7 +267,10 @@ optimizer_params:
 | `Unknown loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
 | `Path loss 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
 | `Path loss 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
-| `KeyError: 'x'` inside `evaluate` | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
+| `register_loss: X must define evaluate` | The class does not define `evaluate`. | Implement `evaluate(self, variables)`. |
+| `Path loss 'name' (X) read the variable 'x', which is not in its requires` (a `KeyError`) | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
+| `Path loss 'name' (X) returned a tensor that is not attached to the autograd graph` | `evaluate` detached its output (`.detach()`, `.item()`, `numpy`, `torch.no_grad`). | Compute the value with differentiable torch operations only. |
+| `integrator_params.loss_kwargs.name (loss 'name'): unknown key ...` or `missing required key(s) ...` | The `loss_kwargs` entry does not fit the constructor. | Use the keys that the message lists. |
 | `Path loss 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
 
 ### Checking your loss
@@ -523,6 +523,8 @@ does not subclass `BasePotential` raises `TypeError`.
 | `register_potential: the constructor of X must accept the keywords images, device, dtype` | `__init__` accepts neither `**kwargs` nor parameters named `images`, `device` and `dtype`, so popcornn cannot pass them. | Accept the three keywords, for example with `def __init__(self, ..., **kwargs)` and `super().__init__(**kwargs)`. |
 | `Potential X returned energies of shape (N,)` | `forward` returned the energies as `[N]`, or with more than one column, not `[N, 1]`. | Return one energy per configuration with shape `[N, 1]`, for example `energies.unsqueeze(-1)`. |
 | `Potential X returned forces of shape (...)` | The forces do not have the shape of the positions, `[N, D]`. | Return the force on every coordinate of every configuration. |
+| `Potential X returned forces that do not require gradients` (or `energies`) | `forward` detached its output, or computed the forces with `calculate_conservative_forces(..., create_graph=False)`. The loss would be differentiated along a wrong gradient. | Return outputs that are differentiable functions of the positions: no `.detach()`, `.item()` or numpy, and `create_graph=True` (the default). |
+| `register_potential: X must define forward` | The class does not define `forward`. | Implement `forward(self, positions)`. |
 | `register_potential: 'name' is a built-in potential's name` | The name is taken by a built-in potential. | Choose another name. |
 | `Unknown potential 'name'` | The name was never registered, or was registered after the run was built. | Import the file that defines the class before building the run. |
 
@@ -622,6 +624,8 @@ and `Popcornn.get_ts()` read these fields. See {ref}`how-the-ts-is-found`.
 | --- | --- | --- |
 | `register_path: X must define get_positions` | The class does not define `get_positions`, so it inherits the placeholder of `BasePath`. | Implement `get_positions(self, time)`. |
 | `register_path: the constructor of X must accept the keywords images, device, dtype` | `__init__` accepts neither `**kwargs` nor parameters named `images`, `device` and `dtype`, so popcornn cannot pass them. | Accept the three keywords, for example with `def __init__(self, ..., **kwargs)` and `super().__init__(**kwargs)`. |
+| `Path X: the loss does not depend on the parameter(s) [...]` | The path defines a parameter that `get_positions` never uses, so it gets no gradient. | Use the parameter in `get_positions`, remove it, or set `requires_grad=False`. |
+| `path_params (path 'name'): unknown key ...` or `missing required key(s) ...` | `path_params` does not fit the constructor of your class. | Use the keys that the message lists. |
 | `Path X: get_positions must return the reactant at t = 0 and the product at t = 1` | The positions at `t = 0` or `t = 1`, with the path's parameters as built, differ from the first and last image by more than rounding (ten times the machine epsilon of the dtype, relative to each coordinate and to the largest coordinate). The message shows the expected and the actual positions. Without this check the run would report the barrier between other endpoints. The check runs once, when the path is built. | Make `get_positions` return `self.initial_position` at `t = 0` and `self.final_position` at `t = 1`, as in the example above. |
 | `register_path: 'name' is a built-in path's name` | The name is taken by a built-in path. | Choose another name. |
 | `Unknown path 'name'` | The name was never registered, or was registered after the run was built. | Import the file that defines the class before building `Popcornn`. |

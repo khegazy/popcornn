@@ -16,7 +16,7 @@ any of them, so import a potential from its own module, as in
 
 from __future__ import annotations
 
-from popcornn.tools.registry import _lookup
+from popcornn.tools.registry import _call_with_config, _lookup
 
 from .base_potential import (
     BUILTIN_POTENTIALS,
@@ -79,7 +79,10 @@ def get_potential(name=None, calculator=None, **kwargs):
     TypeError
         If ``calculator`` is not one of the calculators above (or a subclass
         that overrides how the energy or forces are computed), or comes with
-        another key.
+        another key; or, with a ``name``, if ``kwargs`` has a key the
+        potential's constructor does not take or lacks a required one (the
+        message names ``potential_params``, the potential, the valid keys and
+        a close match when there is one).
     ImportError
         If the package an MLIP wraps is not installed.
     Exception
@@ -115,7 +118,13 @@ def get_potential(name=None, calculator=None, **kwargs):
             f"not {'both' if name is not None else 'neither'}."
         )
     if calculator is None:
-        return _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, "potential")(**kwargs)
+        return _call_with_config(
+            _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, "potential"),
+            kwargs,
+            "potential_params",
+            f"potential {name!r}",
+            hidden=(*CONSTRUCTOR_KEYWORDS, "calculator"),
+        )
     extra = set(kwargs) - set(CONSTRUCTOR_KEYWORDS)
     if extra:
         raise TypeError(

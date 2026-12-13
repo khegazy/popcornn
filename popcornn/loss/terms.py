@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, ClassVar
 import torch
 
 from popcornn.optimization.scheduler import ScheduledValue
-from popcornn.tools.registry import _lookup
+from popcornn.tools.registry import _call_with_config, _lookup
 
 from .base_loss import BUILTIN_LOSSES, LOSSES, BaseLoss
 
@@ -75,7 +75,12 @@ class LossTerm:
 
 
 def build_loss_terms(
-    names, scales=None, kwargs=None, extra_variables=(), schedulers=None
+    names,
+    scales=None,
+    kwargs=None,
+    extra_variables=(),
+    schedulers=None,
+    where=("kwargs", "schedulers"),
 ) -> list[LossTerm]:
     """Build the weighted losses of a sum from their names.
 
@@ -102,6 +107,11 @@ def build_loss_terms(
         :func:`~popcornn.optimization.build_scheduler`),
         which starts from the name's scale. A name without an entry keeps
         its weight constant.
+    where : tuple of str, default ("kwargs", "schedulers")
+        Where ``kwargs`` and ``schedulers`` sit in the user's configuration,
+        for the error messages: ``PathIntegrator`` gives
+        ``integrator_params.loss_kwargs`` and
+        ``integrator_params.loss_schedulers``.
 
     Returns
     -------
@@ -120,7 +130,8 @@ def build_loss_terms(
         and ``extra_variables``.
     TypeError
         If a loss's constructor does not take an argument given for
-        it in ``kwargs`` (for example ``{"pvre": {"delta": 1.0}}``).
+        it in ``kwargs`` (for example ``{"pvre": {"delta": 1.0}}``), or lacks
+        a required one; the message names its place in ``where``.
     """
     if names is None or (isinstance(names, (list, tuple)) and len(names) == 0):
         raise ValueError("Must supply at least one path loss name.")
@@ -144,18 +155,20 @@ def build_loss_terms(
     # matched to the names without regard to case; the terms keep the spelling
     # of ``names``.
     folded = {}
-    for label, per_term in (("kwargs", kwargs or {}), ("schedulers", schedulers or {})):
+    for label, place, per_term in (
+        ("kwargs", where[0], kwargs or {}),
+        ("schedulers", where[1], schedulers or {}),
+    ):
         folded[label] = {key.lower(): value for key, value in per_term.items()}
         if len(folded[label]) != len(per_term):
             raise ValueError(
-                f"The loss {label} have two keys that differ only in case: "
-                f"{sorted(per_term)}."
+                f"{place} has two keys that differ only in case: {sorted(per_term)}."
             )
         stray = set(folded[label]) - {str(name).lower() for name in names}
         if stray:
             raise ValueError(
-                f"The loss {label} have keys not in names: {sorted(stray)}; "
-                f"names = {names}."
+                f"{place} has keys that are not in the loss names: {sorted(stray)}; "
+                f"the names are {list(names)}. Each key must be one of the names."
             )
 
     available = (*LOSS_VARIABLES, *extra_variables)
@@ -167,7 +180,12 @@ def build_loss_terms(
         if key in seen:
             raise ValueError(f"Cannot use the same path loss twice: {name!r}.")
         seen.add(key)
-        loss = loss_class(**folded["kwargs"].get(key, {}))
+        loss = _call_with_config(
+            loss_class,
+            folded["kwargs"].get(key, {}),
+            f"{where[0]}.{name}",
+            f"loss {name!r}",
+        )
         # Check the instance's requires, which its constructor may set: it is
         # the one evaluate_loss_sum reads. A common slip is
         # requires = ("positions"), which is a string, not a tuple.
@@ -181,14 +199,16 @@ def build_loss_terms(
                 raise ValueError(
                     f"Path loss {name!r} requires {variable!r}, which is not "
                     f"available here. The variables available here are "
-                    f"{list(available)}; the docs page 'Custom losses' "
-                    "says where each variable is available."
+                    f"{list(available)}; 'The variables' in "
+                    "docs/user_guide/extending.md says where each is available."
                 )
         terms.append(
             LossTerm(
                 name=name,
                 loss=loss,
-                scale=ScheduledValue(scale, folded["schedulers"].get(key)),
+                scale=ScheduledValue(
+                    scale, folded["schedulers"].get(key), f"{where[1]}.{name}"
+                ),
             )
         )
     return terms
@@ -324,7 +344,8 @@ def evaluate_loss_sum(
     of term :math:`i` and :math:`w` the optional ``weight``. The path quantities are
     computed once for all terms, and each term's
     ``evaluate`` receives only the variables in its ``requires``, so
-    reading an undeclared variable raises ``KeyError``.
+    reading an undeclared variable raises ``KeyError``, which names the loss
+    and the variable.
 
     Parameters
     ----------
@@ -360,7 +381,12 @@ def evaluate_loss_sum(
     Raises
     ------
     ValueError
-        If a term's output is not of shape ``[N, 1]``.
+        If a term's output is not of shape ``[N, 1]``, or, with autograd
+        enabled, a term's output is not attached to the autograd graph
+        although its variables are (the loss detached it).
+    KeyError
+        If a term's ``evaluate`` reads a variable that is not in its
+        ``requires``.
     """
     requires = {r for term in terms for r in term.loss.requires}
     requires |= set(also_resolve)
@@ -370,9 +396,33 @@ def evaluate_loss_sum(
     expected = (eval_time.shape[0], 1)
     total = 0
     for term in terms:
-        value = term.loss.evaluate(
-            {name: variables[name] for name in term.loss.requires}
-        )
+        loss = term.loss
+        inputs = {name: variables[name] for name in loss.requires}
+        try:
+            value = loss.evaluate(inputs)
+        except KeyError as error:
+            # A variable that popcornn computes but the loss did not ask for.
+            if error.args[0] not in variables or error.args[0] in loss.requires:
+                raise
+            raise KeyError(
+                f"Path loss {term.name!r} ({type(loss).__name__}) read the variable "
+                f"{error.args[0]!r}, which is not in its requires {tuple(loss.requires)}. "
+                f"Add {error.args[0]!r} to requires; only those variables are passed "
+                "to evaluate."
+            ) from error
+        # Inputs that carry a graph and an output that does not: the loss cut it.
+        if (
+            torch.is_grad_enabled()
+            and not value.requires_grad
+            and any(v.requires_grad for v in inputs.values())
+        ):
+            raise ValueError(
+                f"Path loss {term.name!r} ({type(loss).__name__}) returned a tensor "
+                "that is not attached to the autograd graph, so its gradient cannot "
+                "move the path. Compute the value from the entries of `variables` "
+                "with torch operations only: no .detach(), .item(), torch.no_grad "
+                "or numpy."
+            )
         if tuple(value.shape) != expected:
             raise ValueError(
                 f"Path loss {term.name!r} returned shape {tuple(value.shape)}; "
@@ -383,6 +433,29 @@ def evaluate_loss_sum(
         total = total * weight(eval_time)
 
     return total, variables
+
+
+def _path_gradient(path, outputs, params, **kwargs):
+    """Return ``torch.autograd.grad(outputs, params, **kwargs)``, or raise ``ValueError`` naming the path's parameters that ``get_positions`` does not use.
+
+    The path integrator and the TS loss both differentiate a loss with respect
+    to the path's trainable parameters ``params``. Torch's own error for a
+    parameter that the loss does not depend on names none, so the parameters
+    are asked for with ``allow_unused=True`` and the missing ones are named
+    here.
+    """
+    grads = torch.autograd.grad(outputs, params, allow_unused=True, **kwargs)
+    unused = [g is None for g in grads]
+    if any(unused):
+        names = {id(p): name for name, p in path.named_parameters()}
+        raise ValueError(
+            f"Path {type(path).__name__}: the loss does not depend on the "
+            f"parameter(s) {[names[id(p)] for p, u in zip(params, unused, strict=True) if u]}, "
+            "so they get no gradient. get_positions must use every parameter "
+            "the path defines (remove one that it does not use, or set "
+            "requires_grad=False)."
+        )
+    return grads
 
 
 @dataclass(frozen=True)
@@ -416,6 +489,8 @@ class _TSLoss:
 
     # The variables this loss gives its path losses beyond LOSS_VARIABLES.
     EXTRA_VARIABLES: ClassVar[tuple[str, ...]] = ()
+    # The key of optimizer_params that sets this loss, for error messages.
+    KEY: ClassVar[str]
 
     def __init__(self, names, scales=None, kwargs=None, schedulers=None):
         """Build the loss's weighted path losses.
@@ -452,6 +527,10 @@ class _TSLoss:
             kwargs,
             extra_variables=self.EXTRA_VARIABLES,
             schedulers=schedulers,
+            where=(
+                f"optimizer_params.{self.KEY}.kwargs",
+                f"optimizer_params.{self.KEY}.schedulers",
+            ),
         )
 
     @property

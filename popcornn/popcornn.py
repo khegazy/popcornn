@@ -15,6 +15,7 @@ import os
 # already allocated CUDA memory, which is too late.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import contextlib
+import functools
 import json
 import logging
 import sys
@@ -33,6 +34,7 @@ from popcornn.path import get_path
 from popcornn.potential import get_potential
 from popcornn.potential.calculator import _native_name
 from popcornn.tools import output_to_atoms, process_images
+from popcornn.tools.registry import _call_with_config
 
 if TYPE_CHECKING:
     import numpy as np
@@ -255,6 +257,18 @@ def _check_calculator(calculator, stage_idx):
         raise
 
 
+def _checked_init(init):
+    """Decorate ``Popcornn.__init__`` so that a wrong key of ``initialization_params`` raises the ``TypeError`` of ``_call_with_config``, which names ``initialization_params`` and the valid keys."""
+
+    @functools.wraps(init)
+    def wrapper(self, *args, **kwargs):
+        return _call_with_config(
+            functools.partial(init, self, *args), kwargs, "initialization_params"
+        )
+
+    return wrapper
+
+
 class Popcornn:
     """Find a reaction path and its transition state between a reactant and a product.
 
@@ -330,6 +344,7 @@ class Popcornn:
     (5, 2)
     """
 
+    @_checked_init
     def __init__(
         self,
         images: str | list | np.ndarray | torch.Tensor,
@@ -505,9 +520,11 @@ class Popcornn:
             )
 
             # Get path prediction method
-            self.path = get_path(
+            self.path = _call_with_config(
+                get_path,
+                path_params,
+                "path_params",
                 images=self.images,
-                **path_params,
                 device=self.device,
                 dtype=self.dtype,
             )
@@ -639,6 +656,7 @@ class Popcornn:
         # built.
         if optimization_params:
             _check_trainable(self.path, "optimized")
+
         # Every stage's calculator is checked before the first stage runs, so
         # that one popcornn cannot run fails at once rather than after the
         # earlier stages. Other mistakes are reported by the stage itself, as
@@ -655,8 +673,18 @@ class Popcornn:
                 _check_calculator(potential_params["calculator"], i)
         self.converged = []
         with self._log_outputs():
+            if not optimization_params:
+                logger.warning(
+                    "optimize_path was called with no stages, so the path is not "
+                    "optimized. Pass one dict per stage (with run.py, a YAML file "
+                    "key named optimization_params holding a list)."
+                )
             for i, params in enumerate(optimization_params):
-                self.converged.append(self._optimize(**params, stage_idx=i))
+                self.converged.append(
+                    _call_with_config(
+                        self._optimize, params, f"optimization_params[{i}]", stage_idx=i
+                    )
+                )
         return self.converged
 
     def get_discrete_path(self, num_record_points=None, output_ase_atoms=True):
@@ -878,19 +906,30 @@ class Popcornn:
                 f"({type(track_ts).__name__}) in stage {stage_idx}."
             )
 
+        if not track_ts and (ts_search_rtol is not None or ts_search_atol is not None):
+            logger.warning(
+                f"Stage {stage_idx}: ts_search_rtol and ts_search_atol are ignored, "
+                "because track_ts is off in this stage. Turn track_ts on, or "
+                "remove them."
+            )
+
         # The stage's potential, attached to the path.
         _check_potential_params(potential_params, stage_idx)
-        potential = get_potential(
+        potential = _call_with_config(
+            get_potential,
+            potential_params,
+            "potential_params",
             images=self.images,
-            **potential_params,
             device=self.device,
             dtype=self.dtype,
         )
         self.path.set_potential(potential)
 
         # The integrator of the stage's path integral.
-        integrator = PathIntegrator(
-            **(integrator_params or {}),
+        integrator = _call_with_config(
+            PathIntegrator,
+            integrator_params or {},
+            "integrator_params",
             track_loss=self.track_loss,
             track_ts=track_ts,
             device=self.device,
@@ -924,10 +963,12 @@ class Popcornn:
             search_integrator.integration_envelope = integrator.integration_envelope
 
         # The optimizer, its schedules, the convergence check and the TS losses.
-        optimizer = PathOptimizer(
+        optimizer = _call_with_config(
+            PathOptimizer,
+            optimizer_params or {},
+            "optimizer_params",
             path=self.path,
             integrator=integrator,
-            **(optimizer_params or {}),
             track_ts=track_ts,
         )
         # A convergence check that starts after the stage's last iteration can

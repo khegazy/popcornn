@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from .terms import TSLossResult, _TSLoss, evaluate_loss_sum
+from .terms import TSLossResult, _path_gradient, _TSLoss, evaluate_loss_sum
 
 
 class TSTimeLoss(_TSLoss):
@@ -53,6 +53,7 @@ class TSTimeLoss(_TSLoss):
         path loss requires a variable that is not available.
     """
 
+    KEY = "ts_time_loss"
     EXTRA_VARIABLES = ("reactant_energy", "product_energy")
 
     # samples is unused: both losses share add_gradient's signature.
@@ -72,7 +73,7 @@ class TSTimeLoss(_TSLoss):
         # The same parameters the integrator differentiates (frozen potential
         # weights excluded).
         params = [p for p in path.parameters() if p.requires_grad]
-        grads = torch.autograd.grad(value.sum(), params)
+        grads = _path_gradient(path, value.sum(), params)
         for p, g in zip(params, grads, strict=True):
             # Out of place: with integrate_gradient=True, p.grad is a view of
             # integral_output.grad_integral, which must keep the path

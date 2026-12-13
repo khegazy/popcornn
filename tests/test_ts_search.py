@@ -50,9 +50,7 @@ class ProfilePotential(BasePotential):
     def forward(self, positions: torch.Tensor) -> PotentialOutput:
         positions = positions.requires_grad_(True)
         energies = self.profile(positions.sum(dim=-1, keepdim=True))
-        forces = self.calculate_conservative_forces(
-            energies, positions, create_graph=False
-        )
+        forces = self.calculate_conservative_forces(energies, positions)
         return PotentialOutput(energies=energies, forces=forces)
 
 

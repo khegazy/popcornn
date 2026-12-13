@@ -765,9 +765,13 @@ _FORMS = r"ts_region_loss\.window must be one of"
         (
             {"schedulers": {"E": {"name": "anneal"}}},
             ValueError,
-            "schedulers have keys not in names",
+            "schedulers has keys that are not in the loss names",
         ),
-        ({"ts_range_loss_names": ["E"]}, TypeError, "unexpected keyword"),
+        (
+            {"ts_range_loss_names": ["E"]},
+            TypeError,
+            "unknown key 'ts_range_loss_names'",
+        ),
     ],
 )
 def test_region_loss_config_errors(mb_path_cpu, keys, error, match):
@@ -794,9 +798,7 @@ def test_region_loss_must_be_a_dict(mb_path_cpu):
 def test_region_settings_missing_a_required_key_raise(mb_path_cpu, settings, missing):
     """Test 8. A ``ts_region_loss`` without its names or its window raises,
     naming the missing key."""
-    with pytest.raises(
-        TypeError, match=f"missing 1 required positional argument: '{missing}'"
-    ):
+    with pytest.raises(TypeError, match=f"missing required key.*'{missing}'"):
         ts_optimizer(mb_path_cpu, ts_region_loss=settings)
 
 

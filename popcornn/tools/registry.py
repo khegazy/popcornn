@@ -24,14 +24,21 @@ A built-in whose module is not imported yet is imported by ``_lookup`` when it
 is first used, which matters for the potentials, because some need optional
 packages. Users call the registration functions; this module has nothing to
 call directly.
+
+The module also holds the one check of configuration keys, ``_call_with_config``,
+which every place that passes a config dict to a constructor calls: when the keys
+do not fit the constructor, it raises a ``TypeError`` that names where in the
+config the mistake is and what the valid keys are.
 """
 
 from __future__ import annotations
 
+import difflib
 import importlib
 import importlib.util
 import inspect
 import pkgutil
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -63,6 +70,123 @@ def _builtin_names(package: str, exclude: set[str]) -> dict[str, str]:
         for module in pkgutil.iter_modules(folders)
         if module.name not in exclude
     }
+
+
+_KEYWORD_KINDS = (
+    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    inspect.Parameter.KEYWORD_ONLY,
+)
+
+
+def _accepted_keys(function) -> tuple[dict[str, inspect.Parameter], bool]:
+    """Return the keyword parameters of ``function``, and whether they are all it accepts.
+
+    For a class, a ``**kwargs`` in its ``__init__`` is followed up the chain of
+    base classes, since popcornn's components pass theirs to
+    ``super().__init__(**kwargs)``, so that a potential's keys are its own and
+    ``BasePotential``'s. The second value is False when a ``**kwargs`` leads
+    nowhere (a function, or a class whose chain ends at ``object``, such as
+    ``IntegrationEnvelope``): then any key might be valid.
+    """
+    if not inspect.isclass(function):
+        parameters = list(inspect.signature(function).parameters.values())
+        return (
+            {p.name: p for p in parameters if p.kind in _KEYWORD_KINDS},
+            all(p.kind is not inspect.Parameter.VAR_KEYWORD for p in parameters),
+        )
+    keys: dict[str, inspect.Parameter] = {}
+    closed = True  # a class with no __init__ at all takes no keys
+    for base in function.__mro__:
+        init = vars(base).get("__init__")
+        if init is None or base is object:
+            continue
+        parameters = list(inspect.signature(init).parameters.values())[1:]  # no self
+        for parameter in parameters:
+            if parameter.kind in _KEYWORD_KINDS:
+                keys.setdefault(parameter.name, parameter)
+        closed = all(p.kind is not inspect.Parameter.VAR_KEYWORD for p in parameters)
+        if closed:
+            break
+    return keys, closed
+
+
+def _call_with_config(
+    function, config, where: str, what: str | None = None, *, hidden=(), **supplied
+):
+    """Return ``function(**config, **supplied)``, with a clear ``TypeError`` if the config's keys do not fit ``function``.
+
+    Every place that passes a config dict to a constructor calls it, so that
+    a mistake in a config is reported in the config's terms: where it is, what
+    the component is called, which key is wrong, and which keys are valid. The
+    call is made first and the keys are examined only if it raised a
+    ``TypeError``, so a valid config is never rejected here. A ``TypeError``
+    that the keys do not explain (one raised inside the constructor, for
+    example) is re-raised unchanged.
+
+    Parameters
+    ----------
+    function : callable
+        Usually a class, such as ``PathIntegrator``.
+    config : Mapping
+        The user's keys, for example ``integrator_params``. Anything else
+        raises ``TypeError``.
+    where : str
+        Where the config sits in the user's configuration, for the message,
+        for example ``"integrator_params"`` or
+        ``"integrator_params.loss_kwargs.pvre"``.
+    what : str, optional
+        What the component is called in a config, for example
+        ``"loss 'pvre'"``; None for a ``where`` that says it already.
+    hidden : iterable of str, default ()
+        Keys that ``function`` takes but the caller supplies itself, though
+        they are inside ``config``: not listed as valid and not reported as
+        missing. ``get_path`` hides ``images``, ``device`` and ``dtype``.
+    **supplied
+        Arguments the caller adds to ``config``. They are likewise not
+        listed or reported as missing, and a key of ``config`` that is also
+        one of them is reported as set by popcornn.
+
+    Raises
+    ------
+    TypeError
+        If ``config`` is not a mapping, or ``function`` raised a ``TypeError``
+        and ``config`` has a key it does not take (with a suggestion when a
+        valid key is close), lacks one it requires, or holds one of
+        ``supplied``; the message names ``where`` and ``what``, the problems
+        and the valid keys.
+    """
+    if not isinstance(config, Mapping):
+        raise TypeError(f"{where} must be a dict of keys; got {config!r}.")
+    try:
+        return function(**config, **supplied)
+    except TypeError as error:
+        try:
+            keys, closed = _accepted_keys(function)
+        except ValueError:  # a partial whose positional arguments do not bind
+            raise error from None
+        skipped = {*hidden, *supplied}
+        shown = [name for name in keys if name not in skipped]
+        problems = []
+        for key in config:
+            if key in supplied:
+                problems.append(f"the key {key!r} is set by popcornn; remove it")
+            elif closed and key not in keys:
+                close = difflib.get_close_matches(str(key), shown, n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                problems.append(f"unknown key {key!r}{hint}")
+        missing = [
+            name
+            for name in shown
+            if keys[name].default is inspect.Parameter.empty and name not in config
+        ]
+        if missing:
+            problems.append(f"missing required key(s) {', '.join(map(repr, missing))}")
+        if not problems:
+            raise
+        raise TypeError(
+            f"{where}{f' ({what})' if what else ''}: {'; '.join(problems)}. "
+            f"Valid keys: {', '.join(shown) or 'none'}."
+        ) from error
 
 
 def _lookup(registry: dict, builtins: dict, name: str, kind: str):

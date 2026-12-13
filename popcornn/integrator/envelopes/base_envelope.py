@@ -225,7 +225,11 @@ class IntegrationEnvelope:
         schedulers = schedulers or {}
         # The scheduled parameters: strength and the envelope's own.
         self.settings = {
-            parameter: ScheduledValue(value, schedulers.get(parameter))
+            parameter: ScheduledValue(
+                value,
+                schedulers.get(parameter),
+                f"integrator_params.integration_envelope.schedulers.{parameter}",
+            )
             for parameter, value in {"strength": strength, **values}.items()
         }
         stray = set(schedulers) - set(self.settings)

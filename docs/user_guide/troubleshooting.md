@@ -101,12 +101,15 @@ entry is a short diagnosis; follow its link for the details and the fix.
 
 ## Unexpected errors
 
-- **`TypeError` naming an unexpected keyword argument.** A misspelled key
-  in any section of the configuration, for example
-  `PathIntegrator.__init__() got an unexpected keyword argument 'rtoll'`.
-  It is raised by `Popcornn(...)` for `initialization_params` and
-  `path_params`, and when a stage is built for the stage's keys. A
-  `ts_region_loss` without `window` also raises `TypeError`. See
+- **`TypeError: integrator_params: unknown key 'rtoll' (did you mean
+  'rtol'?)`.** A misspelled key in any section of the configuration. The
+  message starts with where the key sits (`initialization_params`,
+  `path_params`, `potential_params`, `integrator_params`,
+  `optimizer_params.ts_time_loss`, `integrator_params.loss_kwargs.pvre`, ...)
+  and ends with the valid keys. It is raised by `Popcornn(...)` for
+  `initialization_params` and `path_params`, and when a stage is built for
+  the stage's keys. A required key that is missing, such as the `window` of
+  a `ts_region_loss`, raises `TypeError` in the same form. See
   {ref}`configuration-reference`.
 - **`ValueError: The 'linear' path (Linear) has no trainable
   parameters`.** The `linear` path cannot be optimized or fitted to

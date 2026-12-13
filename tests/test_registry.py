@@ -174,7 +174,9 @@ KINDS = [
             }
         ),
         expected="subclass of BasePotential",
-        make_value=_subclass(BasePotential),
+        make_value=_subclass(
+            BasePotential, forward=lambda self, positions: PotentialOutput()
+        ),
         other_case="SPHERE",
         foreign=(("harmonic", Morse),),
         qualified=False,
@@ -219,7 +221,9 @@ KINDS = [
             }
         ),
         expected="subclass of BaseLoss",
-        make_value=_subclass(BaseLoss),
+        make_value=_subclass(
+            BaseLoss, evaluate=lambda self, variables: variables["energies"]
+        ),
         other_case="PVRE",
         foreign=(("vre", pVREMag), ("pvre_mag", pVRE)),
         qualified=True,

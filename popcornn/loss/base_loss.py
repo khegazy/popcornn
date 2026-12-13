@@ -99,8 +99,8 @@ def register_loss(name: str):
     ------
     TypeError
         If ``name`` is not a str (also when the decorator is written without
-        the name, ``@register_loss``), or the decorated class is not a
-        subclass of ``BaseLoss``.
+        the name, ``@register_loss``), the decorated class is not a
+        subclass of ``BaseLoss``, or it does not define ``evaluate``.
     ValueError
         If ``name`` is a built-in loss's name and the class is not that
         built-in's own.
@@ -128,4 +128,5 @@ def register_loss(name: str):
         builtins=BUILTIN_LOSSES,
         base=BaseLoss,
         logger=logger,
+        overrides=("evaluate",),
     )
