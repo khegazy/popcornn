@@ -56,7 +56,7 @@ class LeftNet(BasePotential):
             from the energy depends on the model's own code.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potential.base_potential.BasePotential`.
+            :class:`~popcornn.potential.BasePotential`.
 
         Raises
         ------

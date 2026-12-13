@@ -96,7 +96,7 @@ class Repel(BasePotential):
             stored in ``cutoff`` and logged.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potential.base_potential.BasePotential`.
+            :class:`~popcornn.potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.alpha = alpha

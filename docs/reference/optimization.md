@@ -1,4 +1,4 @@
-# Optimization and TS losses
+# Optimization
 
 {class}`~popcornn.optimization.PathOptimizer` takes the optimizer steps of
 one stage; `Popcornn` builds one per stage from the stage's
@@ -15,19 +15,9 @@ one stage; `Popcornn` builds one per stage from the stage's
 
 ## TS losses
 
-Optional losses evaluated at, or around, the transition state (TS) that each
-step's TS search finds, set with {confval}`optimizer_params.ts_time_loss` and
-{confval}`optimizer_params.ts_region_loss` (see
-{ref}`transition-state-losses`).
-
-```{eval-rst}
-.. autosummary::
-   :toctree: generated
-
-   ~popcornn.loss.TSTimeLoss
-   ~popcornn.loss.TSRegionLoss
-   ~popcornn.loss.TSLossResult
-```
+The optional TS losses, set with {confval}`optimizer_params.ts_time_loss` and
+{confval}`optimizer_params.ts_region_loss`, are documented on the
+{doc}`losses page <losses>`.
 
 ## Starting path
 

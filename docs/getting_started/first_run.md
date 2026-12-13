@@ -17,7 +17,12 @@ reaction_path = Popcornn(
 converged = reaction_path.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
-        "integrator_params": {"loss_names": "pvre", "rtol": 1.0},
+        "integrator_params": {
+            "loss_names": "pvre",
+            "rtol": 1.0,
+            "max_batch": 1000,  # on a CPU, cap the points per call
+            "trade_speed_for_memory": False,  # saves nothing on a CPU
+        },
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,

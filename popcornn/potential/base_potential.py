@@ -96,7 +96,7 @@ class BasePotential(nn.Module):
 
     A subclass implements ``forward``, which takes positions of shape
     ``[N, D]`` and returns a
-    :class:`~popcornn.potential.base_potential.PotentialOutput`.
+    :class:`~popcornn.potential.PotentialOutput`.
     This base class stores the system's metadata from the images (atomic
     numbers, cell, periodic boundary conditions, tags, total charge and spin)
     so that ``forward`` can use it, and it provides
@@ -307,8 +307,12 @@ def register_potential(name: str):
     name:
 
     >>> import torch
-    >>> from popcornn.potential import get_potential, register_potential
-    >>> from popcornn.potential.base_potential import BasePotential, PotentialOutput
+    >>> from popcornn.potential import (
+    ...     BasePotential,
+    ...     PotentialOutput,
+    ...     get_potential,
+    ...     register_potential,
+    ... )
     >>> from popcornn.tools import process_images
     >>> @register_potential("double_well")
     ... class DoubleWell(BasePotential):

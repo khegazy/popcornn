@@ -26,7 +26,7 @@ class Linear(BasePath):
         ----------
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.path.base_path.BasePath`.
+            :class:`~popcornn.path.BasePath`.
         """
         super().__init__(**kwargs)
         self._vec = self.final_position - self.initial_position

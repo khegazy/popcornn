@@ -160,7 +160,7 @@ class PathOptimizer:
     The TS that each step's search finds is stored on the path, not here:
     after a step with ``track_ts`` on, read ``path.ts_time``,
     ``path.barrier`` and the other attributes that
-    :meth:`~popcornn.path.base_path.BasePath.ts_search` sets (None
+    :meth:`~popcornn.path.BasePath.ts_search` sets (None
     when the path has no TS).
 
     Attributes
@@ -221,7 +221,7 @@ class PathOptimizer:
         ----------
         path : BasePath
             The path whose parameters this optimizer steps (a
-            :class:`~popcornn.path.base_path.BasePath`, for example
+            :class:`~popcornn.path.BasePath`, for example
             ``Popcornn(...).path``), with its potential set. It must be on
             the integrator's ``device``.
         integrator : PathIntegrator
@@ -503,7 +503,7 @@ class PathOptimizer:
            :math:`\int \partial L/\partial\theta\,dt` (:math:`\theta`: the path's
            parameters) into each parameter's ``.grad``.
         2. With ``track_ts``, run
-           :meth:`path.ts_search <popcornn.path.base_path.BasePath.ts_search>`
+           :meth:`path.ts_search <popcornn.path.BasePath.ts_search>`
            on the integrator's samples, which stores the TS on the path
            (``path.ts_time``, ``path.barrier``, ...; None when the path has
            no TS). If the integrator was built with ``track_ts=False``, it

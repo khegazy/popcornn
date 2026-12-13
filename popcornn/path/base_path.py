@@ -1,7 +1,7 @@
 """The base class of every path representation, and the container for a path evaluation.
 
 A path is the continuous curve of configurations from the reactant to the
-product that popcornn optimizes. :class:`~popcornn.path.base_path.BasePath`
+product that popcornn optimizes. :class:`~popcornn.path.BasePath`
 evaluates it, attaches a potential to it and locates the transition state
 on it; subclasses only say how a configuration is computed from the path
 parameter. ``PATHS`` holds the path classes by name; ``register_path`` adds a
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from popcornn.potential.base_potential import BasePotential, PotentialOutput
+from popcornn.potential import BasePotential, PotentialOutput
 from popcornn.tools import Images, wrap_positions
 from popcornn.tools.registry import _builtin_names, _register_by_decorator
 
@@ -31,7 +31,7 @@ class PathOutput:
     """The configurations, and optionally energies and forces, of a path at a set of points.
 
     Fields that were not requested from
-    :meth:`BasePath.forward <popcornn.path.base_path.BasePath.forward>` are None.
+    :meth:`BasePath.forward <popcornn.path.BasePath.forward>` are None.
     The shapes below are for the usual input of ``N`` values of the path
     parameter; a three-dimensional input ``[B, C, 1]`` gives ``[B, C, ...]``
     instead of ``[N, ...]``.
@@ -698,8 +698,7 @@ def register_path(name: str):
     and built by name:
 
     >>> import torch
-    >>> from popcornn.path import get_path, register_path
-    >>> from popcornn.path.base_path import BasePath
+    >>> from popcornn.path import BasePath, get_path, register_path
     >>> from popcornn.tools import process_images
     >>> @register_path("bent_line")
     ... class BentLine(BasePath):

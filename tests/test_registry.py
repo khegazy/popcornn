@@ -43,15 +43,23 @@ from popcornn.optimization import (
     SCHEDULERS,
     register_scheduler,
 )
-from popcornn.path import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
-from popcornn.path.base_path import BasePath
+from popcornn.path import (
+    BUILTIN_PATHS,
+    PATHS,
+    BasePath,
+    Linear,
+    PathOutput,
+    get_path,
+    register_path,
+)
 from popcornn.potential import (
     BUILTIN_POTENTIALS,
     POTENTIALS,
+    BasePotential,
+    PotentialOutput,
     get_potential,
     register_potential,
 )
-from popcornn.potential.base_potential import BasePotential
 from popcornn.potential.morse import Morse
 from popcornn.tools import process_images
 from tests import CPU, MB_ENDPOINTS
@@ -272,6 +280,16 @@ def kind(request):
     registration outlives it."""
     request.getfixturevalue(f"{request.param.name}_registry")
     return request.param
+
+
+def test_the_base_classes_are_importable_from_their_packages():
+    """Each package exports the base class and the output class of its kind, the objects of the modules that define them."""
+    assert BasePath is sys.modules["popcornn.path.base_path"].BasePath
+    assert PathOutput is sys.modules["popcornn.path.base_path"].PathOutput
+    base_potential = sys.modules["popcornn.potential.base_potential"]
+    assert BasePotential is base_potential.BasePotential
+    assert PotentialOutput is base_potential.PotentialOutput
+    assert BaseLoss is sys.modules["popcornn.loss.base_loss"].BaseLoss
 
 
 def test_the_decorator_registers_and_returns_the_value(kind):

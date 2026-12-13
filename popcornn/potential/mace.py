@@ -65,7 +65,7 @@ class MACE(BasePotential):
             Your own calculator, in place of ``model_path``, for example from ``mace_mp()`` or ``mace_off()``. Each configuration is converted to MACE's input as the calculator converts it, with its cutoff, element table, head, precision, device, unit conversions and the ``atoms.info`` keys it reads (such as total charge and spin), and with its neighbor list, which includes periodic copies; so, unlike a model loaded by name, it applies to periodic systems. A committee of models is averaged, as the calculator averages it. The models are called with ``training=True``, a call argument that keeps the force graph and changes no state. Passed by :func:`~popcornn.potential.get_potential` for ``potential_params: {calculator: calc}``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potential.base_potential.BasePotential`.
+            :class:`~popcornn.potential.BasePotential`.
 
         Raises
         ------

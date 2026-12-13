@@ -86,7 +86,7 @@ Wrappers of MLIPs, which need their own package installed (see
 
 ## Your own potential
 
-Subclass {class}`~popcornn.potential.base_potential.BasePotential` and
+Subclass {class}`~popcornn.potential.BasePotential` and
 register it with the decorator
 {func}`~popcornn.potential.register_potential` to use it by name (see
 {ref}`adding-your-own-potential`).
@@ -95,8 +95,8 @@ register it with the decorator
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potential.base_potential.BasePotential
-   ~popcornn.potential.base_potential.PotentialOutput
+   ~popcornn.potential.BasePotential
+   ~popcornn.potential.PotentialOutput
    ~popcornn.potential.register_potential
    ~popcornn.potential.base_potential.POTENTIALS
    ~popcornn.potential.base_potential.BUILTIN_POTENTIALS

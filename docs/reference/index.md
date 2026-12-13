@@ -42,11 +42,12 @@ io
 
 {doc}`Losses <losses>`
 : The path losses, the quantities along the path whose integral is the loss,
-  with their names in `loss_names`, and how to register your own.
+  with their names in `loss_names`, how to register your own, and the TS
+  losses.
 
-{doc}`Optimization and TS losses <optimization>`
-: The optimizer of one stage, the losses it reports at each step, the TS
-  losses, and the fit of the starting path through intermediate images.
+{doc}`Optimization <optimization>`
+: The optimizer of one stage, the losses it reports at each step, and the fit
+  of the starting path through intermediate images.
 
 {doc}`Integration <integration>`
 : The path integrator, which computes the loss's gradient by adaptive

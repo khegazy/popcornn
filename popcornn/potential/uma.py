@@ -78,7 +78,7 @@ class UMA(BasePotential):
         calculator : fairchem.core.FAIRChemCalculator, optional
             Your own calculator, in place of ``model_name`` and ``task_name``; its task is used. Passed by :func:`~popcornn.potential.get_potential` for ``potential_params: {calculator: calc}``.
         **kwargs
-            ``images``, ``device`` and ``dtype``, passed to :class:`~popcornn.potential.base_potential.BasePotential`. Loaded by name, the model runs in ``dtype``; a calculator's model runs in its own precision and on its own device, and its results are converted to ``dtype`` and ``device``.
+            ``images``, ``device`` and ``dtype``, passed to :class:`~popcornn.potential.BasePotential`. Loaded by name, the model runs in ``dtype``; a calculator's model runs in its own precision and on its own device, and its results are converted to ``dtype`` and ``device``.
 
         Raises
         ------

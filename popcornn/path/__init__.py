@@ -5,7 +5,9 @@
 :ref:`paths page <available-representations>` explains the representations and
 when to use each. The path classes need no optional packages, so importing
 this package imports them all, and they can be imported from it, as in
-``from popcornn.path import MLP``.
+``from popcornn.path import MLP``. So can the base class
+:class:`~popcornn.path.BasePath`, which your own path subclasses, and
+:class:`~popcornn.path.PathOutput`, which a path returns.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import logging
 
 from popcornn.tools.registry import _lookup
 
-from .base_path import BUILTIN_PATHS, PATHS, register_path
+from .base_path import BUILTIN_PATHS, PATHS, BasePath, PathOutput, register_path
 from .linear import Linear
 from .mlp import MLP
 from .planted_softmax import PlantedSoftmax

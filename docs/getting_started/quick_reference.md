@@ -147,7 +147,7 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | `reaction_path.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates); when the last stage took your ASE calculator, that calculator is attached. Raises `ValueError` without a TS. |
 | `reaction_path.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
 | `reaction_path.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
-| `reaction_path.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.path.base_path.BasePath.ts_metrics`). |
+| `reaction_path.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.path.BasePath.ts_metrics`). |
 | `reaction_path.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
 | Progress table (stdout) | One row per iteration; `grad` is the gradient norm, not a force. |
 | `<log_path>/stage_<i>_metrics.jsonl` | One JSON line per iteration with every logged value. |

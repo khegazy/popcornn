@@ -221,7 +221,7 @@ class MLP(BasePath):
             :class:`~popcornn.path.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.path.base_path.BasePath` (and to the
+            :class:`~popcornn.path.BasePath` (and to the
             default base path).
 
         Raises

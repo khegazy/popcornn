@@ -4,13 +4,27 @@
 :func:`~popcornn.potential.register_potential` adds your own. The
 :ref:`potentials page <built-in-analytic-potentials>` lists the built-in ones with their
 configuration keys and installation notes.
+
+The base class :class:`~popcornn.potential.BasePotential`, which your own
+potential subclasses, and :class:`~popcornn.potential.PotentialOutput`, which a
+potential returns, can be imported from this package. The potential classes
+themselves cannot: a potential's module imports its machine-learned model's
+package when it is imported, and ``popcornn.potential`` must import without
+any of them, so import a potential from its own module, as in
+``from popcornn.potential.uma import UMA``.
 """
 
 from __future__ import annotations
 
 from popcornn.tools.registry import _lookup
 
-from .base_potential import BUILTIN_POTENTIALS, POTENTIALS, register_potential
+from .base_potential import (
+    BUILTIN_POTENTIALS,
+    POTENTIALS,
+    BasePotential,
+    PotentialOutput,
+    register_potential,
+)
 from .calculator import _check_native, _native_name
 
 

@@ -56,6 +56,23 @@ Subclass {class}`~popcornn.loss.BaseLoss` and register it with the decorator
    ~popcornn.loss.terms.LOSS_VARIABLES
 ```
 
+## TS losses
+
+Optional losses evaluated at, or around, the transition state (TS) that each
+step's TS search finds, set with {confval}`optimizer_params.ts_time_loss` and
+{confval}`optimizer_params.ts_region_loss` (see
+{ref}`transition-state-losses`). {class}`~popcornn.optimization.PathOptimizer`
+builds them from those settings and evaluates them after each TS search.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   ~popcornn.loss.TSTimeLoss
+   ~popcornn.loss.TSRegionLoss
+   ~popcornn.loss.TSLossResult
+```
+
 ## Weighted sums of losses
 
 The functions that turn the names, weights and arguments of a configuration

@@ -1,4 +1,10 @@
-"""The path integrator: the loss and its gradient by adaptive quadrature."""
+"""The path integrator: the loss and its gradient by adaptive quadrature.
+
+The total loss is assembled in two places: ``build_loss_terms`` in
+``popcornn.loss.terms`` builds the weighted terms, which ``PathIntegrator``
+holds, and ``evaluate_loss_sum`` in the same module evaluates their sum at the
+points the quadrature asks for.
+"""
 
 from __future__ import annotations
 
@@ -478,7 +484,7 @@ class PathIntegrator:
         Parameters
         ----------
         path : BasePath
-            The path (a :class:`~popcornn.path.base_path.BasePath`, for
+            The path (a :class:`~popcornn.path.BasePath`, for
             example ``Popcornn(...).path``), with its potential set, on this
             integrator's ``device`` and in its ``dtype``.
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0

@@ -20,6 +20,14 @@ it, since names are looked up then). A built-in name cannot be registered;
 registering one of your own names again (for example by running a
 notebook cell twice) replaces the earlier one and logs a warning.
 
+Import what you subclass or return from the package of its kind:
+`from popcornn.loss import BaseLoss`, `from popcornn.path import BasePath,
+PathOutput` and `from popcornn.potential import BasePotential,
+PotentialOutput`. Classes can be imported from their package, except the
+potential classes, which are imported from their own module
+(`popcornn.potential.uma.UMA`), because each loads its machine-learned
+model's package only when it is used.
+
 (custom-losses)=
 ## Custom losses
 
@@ -274,7 +282,9 @@ optimizer_params:
    from popcornn import Popcornn
    from popcornn.potential import get_potential
 
-   reaction_path = Popcornn(images="lj13.xyz", path_params={"name": "mlp"}, device="cpu")
+   reaction_path = Popcornn(
+       images="configs/lj13.xyz", path_params={"name": "mlp"}, device="cpu"
+   )
    reaction_path.path.set_potential(
        get_potential(
            "lennard_jones",
@@ -293,7 +303,9 @@ optimizer_params:
    print(value.shape, torch.allclose(value.detach(), by_hand))  # torch.Size([5, 1]) True
    ```
 
-   `out` also holds `energies`, `forces` and, with
+   Run it from the `examples/` folder of the repository, which holds
+   `configs/lj13.xyz`, with the `BondLength` class above saved there as
+   `my_losses.py`. `out` also holds `energies`, `forces` and, with
    `return_velocities=True`, `velocities`, for a path loss that reads
    them. This is also how to check a term of the path integral, whose value
    is not logged on its own.
@@ -413,11 +425,11 @@ envelope in a configuration. Envelope names are case-sensitive.
 ## Your own potential
 
 A potential is a subclass of
-{class}`~popcornn.potential.base_potential.BasePotential` (a PyTorch
+{class}`~popcornn.potential.BasePotential` (a PyTorch
 `nn.Module`) with a `forward` method. `forward` receives the positions of
 `N` configurations, shape `[N, D]` (in Å, with `D = 3 * n_atoms` for
 atoms), and returns a
-{class}`~popcornn.potential.base_potential.PotentialOutput` with
+{class}`~popcornn.potential.PotentialOutput` with
 `energies` of shape `[N, 1]` and `forces` of shape `[N, D]`. The base class
 stores the system's data from the images as attributes you can use:
 `atomic_numbers`, `n_atoms`, `cell`, `pbc`, `tags`, `charge` and `spin`
@@ -428,8 +440,7 @@ This example is a two-dimensional double well with minima at $(\pm 1, 0)$
 and a saddle point at the origin:
 
 ```python
-from popcornn.potential import register_potential
-from popcornn.potential.base_potential import BasePotential, PotentialOutput
+from popcornn.potential import BasePotential, PotentialOutput, register_potential
 
 
 @register_potential("double_well")
@@ -476,11 +487,17 @@ decorator has run when the name is looked up:
 import my_potentials  # noqa: F401  (registers "double_well")
 from popcornn import Popcornn
 
-reaction_path = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
+reaction_path = Popcornn(
+    images="my_reaction.xyz", path_params={"name": "mlp"}, device="cpu"
+)
 reaction_path.optimize_path(
     {
         "potential_params": {"name": "double_well", "height": 2.0},
-        "integrator_params": {"loss_names": "pvre"},
+        "integrator_params": {
+            "loss_names": "pvre",
+            "max_batch": 1000,  # on a CPU, cap the points per call
+            "trade_speed_for_memory": False,  # saves nothing on a CPU
+        },
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
         "num_optimizer_iterations": 100,
     }
@@ -500,7 +517,7 @@ does not subclass `BasePotential` raises `TypeError`.
 ## Your own path
 
 A path representation is a subclass of
-{class}`~popcornn.path.base_path.BasePath` that implements
+{class}`~popcornn.path.BasePath` that implements
 `get_positions(time)`. It receives `time`, a tensor of shape `[N, 1]` with
 values of `t` in $[0, 1]$, and returns configurations of shape `[N, D]`.
 This example adds a trainable parabolic bend to the straight line:
@@ -508,8 +525,7 @@ This example adds a trainable parabolic bend to the straight line:
 ```python
 import torch
 
-from popcornn.path import register_path
-from popcornn.path.base_path import BasePath
+from popcornn.path import BasePath, register_path
 
 
 @register_path("bend")
@@ -560,9 +576,11 @@ reaction_path = Popcornn(
 reaction_path.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
-        # max_batch caps the points per call of the path and potential; on a
-        # CPU, set it, since the automatic batch-size search can exhaust memory.
-        "integrator_params": {"loss_names": "pvre", "max_batch": 1000},
+        "integrator_params": {
+            "loss_names": "pvre",
+            "max_batch": 1000,  # on a CPU, cap the points per call
+            "trade_speed_for_memory": False,  # saves nothing on a CPU
+        },
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
         "num_optimizer_iterations": 5,
     }

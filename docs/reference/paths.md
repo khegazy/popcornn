@@ -35,7 +35,7 @@ its module in `popcornn/path/`:
 
 ## Base class
 
-Every path is a {class}`~popcornn.path.base_path.BasePath`, which evaluates
+Every path is a {class}`~popcornn.path.BasePath`, which evaluates
 the path and its potential at values of the path parameter `t` and runs the
 TS search. Subclass it and register it with the decorator
 {func}`~popcornn.path.register_path` to use a representation of your own by
@@ -45,8 +45,8 @@ name (see {ref}`adding-your-own-path-representation`).
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.path.base_path.BasePath
-   ~popcornn.path.base_path.PathOutput
+   ~popcornn.path.BasePath
+   ~popcornn.path.PathOutput
    ~popcornn.path.register_path
    ~popcornn.path.base_path.PATHS
    ~popcornn.path.base_path.BUILTIN_PATHS

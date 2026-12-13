@@ -56,7 +56,7 @@ class NewtonNet(BasePotential):
             Your own calculator, in place of ``model_path``. Its models (the average of a committee, as the calculator takes it), precision, device and neighbor-graph builder are used, and the cell of the images is passed as the calculator passes it (periodic copies by the minimum-image convention when the cell is not zero). The models are not changed: the settings that keep the forces differentiable are switched on for each call and back off after it. Passed by :func:`~popcornn.potential.get_potential` for ``potential_params: {calculator: calc}``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potential.base_potential.BasePotential`.
+            :class:`~popcornn.potential.BasePotential`.
 
         Raises
         ------

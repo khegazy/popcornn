@@ -284,7 +284,7 @@ class Popcornn:
         The path being optimized. After a stage with ``track_ts`` on, its
         TS fields (``path.ts_time``, ``path.ts_energy``, ``path.barrier``,
         ...) hold the last TS search; see
-        :meth:`BasePath.ts_search <popcornn.path.base_path.BasePath.ts_search>`.
+        :meth:`BasePath.ts_search <popcornn.path.BasePath.ts_search>`.
     converged : list of bool or None
         None before ``optimize_path`` is called; then one entry per stage,
         True if that stage met its ``threshold``.
