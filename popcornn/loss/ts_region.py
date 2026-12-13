@@ -265,7 +265,7 @@ class TSRegionLoss(_TSLoss):
 
         # "energy" and "barrier_fraction": the connected stretch around the TS
         # where E >= E* = E_TS - dE, resolved at the samples. The samples'
-        # energies have shape [N, 1] (ts_search allows one energy column).
+        # energies have shape [N, 1] (the path checks the potential's energies).
         energy = samples.energies[:, 0]
         energies = (energy[below].flip(0), energy[above])
         ts_energy = path.ts_energy.to(energy)

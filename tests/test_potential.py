@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import re
 from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
@@ -17,10 +18,11 @@ from ase.neighborlist import NeighborList
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
 from popcornn.path import get_path
-from popcornn.potential import get_potential, register_potential
-from popcornn.potential.base_potential import (
+from popcornn.potential import (
     BasePotential,
     PotentialOutput,
+    get_potential,
+    register_potential,
 )
 from popcornn.tools import process_images
 from tests import (
@@ -1030,3 +1032,78 @@ def test_unknown_potential_name_raises(name):
         )
     assert "muller_brown" in str(error.value)
     assert "register_potential" in str(error.value)
+
+
+def _path_with_potential(potential_class):
+    """A linear path on the Muller-Brown images with an instance of ``potential_class`` attached."""
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    path = get_path("linear", images=images, device=CPU, dtype=torch.float64)
+    path.set_potential(potential_class(images=images, device=CPU, dtype=torch.float64))
+    return path
+
+
+@pytest.mark.parametrize("columns", [(), (2,)], ids=["flat", "two_columns"])
+def test_energies_of_the_wrong_shape_are_reported_where_the_path_gets_them(columns):
+    """A potential that returns energies of shape ``[N]`` or ``[N, 2]`` raises
+    ``ValueError`` from the path's first request for them, with the shape they
+    should have and the fix, not a failure later in the TS search."""
+
+    class WrongEnergies(Bowl):
+        def forward(self, positions):
+            output = super().forward(positions)
+            energies = (
+                output.energies.expand(-1, *columns)
+                if columns
+                else output.energies.squeeze(-1)
+            )
+            return PotentialOutput(energies=energies, forces=output.forces)
+
+    path = _path_with_potential(WrongEnergies)
+    shape = (5, *columns)
+    with pytest.raises(
+        ValueError,
+        match=rf"Potential WrongEnergies returned energies of shape {re.escape(str(shape))}; "
+        r"they must have shape \[N, 1\] = \(5, 1\).*energies.unsqueeze\(-1\)",
+    ):
+        path(torch.linspace(0, 1, 5, dtype=torch.float64), return_energies=True)
+
+
+def test_forces_of_the_wrong_shape_are_reported_where_the_path_gets_them():
+    """A potential whose forces do not have the shape of the positions raises
+    ``ValueError`` from the path's first request for them."""
+
+    class SummedForces(Bowl):
+        def forward(self, positions):
+            output = super().forward(positions)
+            return PotentialOutput(
+                energies=output.energies, forces=output.forces.sum(dim=0)
+            )
+
+    path = _path_with_potential(SummedForces)
+    with pytest.raises(
+        ValueError,
+        match=r"Potential SummedForces returned forces of shape \(2,\); they must "
+        r"have shape \[N, D\] = \(5, 2\)",
+    ):
+        path(torch.linspace(0, 1, 5, dtype=torch.float64), return_forces=True)
+
+
+def test_a_potential_constructor_must_accept_the_keywords_of_get_potential(
+    potential_registry,
+):
+    """A potential whose ``__init__`` takes no ``**kwargs`` is refused when it is
+    registered, with a message that tells to accept ``**kwargs`` and pass them to
+    ``super().__init__``, not as a bare ``TypeError`` from ``get_potential``."""
+
+    class NoKwargs(Bowl):
+        def __init__(self, height=1.0):
+            super().__init__()
+
+    with pytest.raises(
+        TypeError,
+        match=r"register_potential: the constructor of NoKwargs must accept the "
+        r"keywords images, device, dtype: give __init__ a \*\*kwargs parameter and "
+        r"pass it to super\(\).__init__\(\*\*kwargs\)",
+    ):
+        register_potential("no_kwargs")(NoKwargs)
+    assert "no_kwargs" not in potential_registry

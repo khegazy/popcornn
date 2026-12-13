@@ -111,9 +111,9 @@ class Kind:
         return entry.rpartition(".")[0] if self.qualified else entry
 
 
-def _subclass(base):
-    """Return a function that makes a new subclass of ``base``."""
-    return lambda: type("UserClass", (base,), {})
+def _subclass(base, **attributes):
+    """Return a function that makes a new subclass of ``base`` with the given attributes."""
+    return lambda: type("UserClass", (base,), attributes)
 
 
 def _make_envelope():
@@ -191,7 +191,7 @@ KINDS = [
             {"linear", "mlp", "planted_softmax", "soft_one_hot"}
         ),
         expected="subclass of BasePath",
-        make_value=_subclass(BasePath),
+        make_value=_subclass(BasePath, get_positions=lambda self, time: time),
         other_case="MLP",
         foreign=(("mlp", Linear),),
         qualified=False,

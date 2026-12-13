@@ -243,6 +243,30 @@ class BasePath(torch.nn.Module):
         """
         raise NotImplementedError
 
+    def _check_endpoints(self) -> None:
+        """Raise ``ValueError`` unless ``get_positions`` returns the reactant at ``t = 0`` and the product at ``t = 1``.
+
+        The positions are evaluated once, without autograd, and compared with
+        ``initial_position`` and ``final_position`` to ten times the machine
+        epsilon of the path's dtype, relative and absolute, which allows for
+        the rounding of ``x0 + t * (x1 - x0)`` in the straight-line path. A path
+        that starts or ends elsewhere would report the barrier between other
+        endpoints than the ones given.
+        """
+        with torch.no_grad():
+            actual = self.get_positions(torch.cat([self.t_init, self.t_final]))
+        expected = torch.stack([self.initial_position, self.final_position])
+        tolerance = 10 * torch.finfo(self.dtype).eps
+        if actual.shape != expected.shape or not torch.allclose(
+            actual, expected, rtol=tolerance, atol=tolerance
+        ):
+            raise ValueError(
+                f"Path {type(self).__name__}: get_positions must return the reactant "
+                "at t = 0 and the product at t = 1, for any parameter values, but "
+                f"it returned different positions (tolerance {tolerance:.1e}).\n"
+                f"Expected, at t = 0 and t = 1:\n{expected}\nActual:\n{actual}"
+            )
+
     def calculate_velocities(self, t, create_graph=True):
         """Compute the path's velocity :math:`dx/dt` at each point by autograd.
 
@@ -279,17 +303,20 @@ class BasePath(torch.nn.Module):
     def _check_output(
         self,
         potential_output,
+        positions: torch.Tensor,
         return_energies: bool,
         return_energies_decomposed: bool,
         return_forces: bool,
         return_forces_decomposed: bool,
     ):
-        """Raise ``ValueError`` if the attached potential did not return a requested field.
+        """Raise ``ValueError`` if the attached potential did not return a requested field, or returned the energies or forces in the wrong shape.
 
         Not every potential fills every field of ``PotentialOutput`` (most
         have no decomposed energies or forces), so the missing field is
         reported here, where the request was made, rather than as a failure
-        later in the loss.
+        later in the loss. For the same reason, energies that are not of shape
+        ``[N, 1]`` (for example ``[N]``) and forces that are not of the shape
+        of ``positions`` are reported here, not as a failure in the TS search.
         """
         name = type(self.potential).__name__
         if return_energies and potential_output.energies is None:
@@ -300,6 +327,19 @@ class BasePath(torch.nn.Module):
             raise ValueError(f"Potential {name} cannot calculate forces")
         if return_forces_decomposed and potential_output.forces_decomposed is None:
             raise ValueError(f"Potential {name} cannot calculate forces_decomposed")
+        if return_energies and potential_output.energies.shape != (len(positions), 1):
+            raise ValueError(
+                f"Potential {name} returned energies of shape "
+                f"{tuple(potential_output.energies.shape)}; they must have shape "
+                f"[N, 1] = {(len(positions), 1)}, one energy per configuration "
+                "(for example energies.unsqueeze(-1))."
+            )
+        if return_forces and potential_output.forces.shape != positions.shape:
+            raise ValueError(
+                f"Potential {name} returned forces of shape "
+                f"{tuple(potential_output.forces.shape)}; they must have shape "
+                f"[N, D] = {tuple(positions.shape)}, the shape of the positions."
+            )
 
     def forward(
         self,
@@ -377,6 +417,7 @@ class BasePath(torch.nn.Module):
             )
             self._check_output(
                 potential_output,
+                positions,
                 return_energies=return_energies,
                 return_energies_decomposed=return_energies_decomposed,
                 return_forces=return_forces,
@@ -507,7 +548,7 @@ class BasePath(torch.nn.Module):
         ValueError
             If ``samples.dEdt`` or the freshly evaluated energies are not
             finite, since a NaN would otherwise hide a peak and read as "no
-            TS"; or if the potential returns more than one energy column.
+            TS".
 
         Notes
         -----
@@ -588,11 +629,6 @@ class BasePath(torch.nn.Module):
                 forces.append(batch_out.forces.detach().cpu())
             energies = torch.cat(energies)
             forces = torch.cat(forces)
-            if energies.shape[-1] != 1:
-                raise ValueError(
-                    "ts_search needs one energy column; the potential returned "
-                    f"energies of shape {tuple(energies.shape)}."
-                )
             if not torch.isfinite(energies).all():
                 raise ValueError(
                     "ts_search: the energy at t=0, t=1 or a peak is NaN or inf."
@@ -686,8 +722,11 @@ def register_path(name: str):
     ------
     TypeError
         If ``name`` is not a str (also when the decorator is written without
-        the name, ``@register_path``), or the decorated class is not a
-        subclass of ``BasePath``.
+        the name, ``@register_path``), the decorated class is not a
+        subclass of ``BasePath``, it does not define ``get_positions``, or its
+        constructor does not accept the keywords ``images``, ``device`` and
+        ``dtype`` (give ``__init__`` a ``**kwargs`` parameter and pass it to
+        ``super().__init__``).
     ValueError
         If ``name`` is a built-in path's name and the class is not that
         built-in's own.
@@ -720,4 +759,6 @@ def register_path(name: str):
         builtins=BUILTIN_PATHS,
         base=BasePath,
         logger=logger,
+        overrides=("get_positions",),
+        keywords=("images", "device", "dtype"),
     )

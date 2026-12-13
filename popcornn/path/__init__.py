@@ -57,7 +57,9 @@ def get_path(name, **config):
     Raises
     ------
     ValueError
-        If ``name`` is not one of the names above or registered.
+        If ``name`` is not one of the names above or registered, or the
+        path's ``get_positions`` does not return the reactant at ``t = 0`` and
+        the product at ``t = 1``.
 
     Examples
     --------
@@ -85,5 +87,6 @@ def get_path(name, **config):
     True
     """
     path = _lookup(PATHS, BUILTIN_PATHS, name, "path")(**config)
+    path._check_endpoints()
     logger.debug("Built path:\n%s", path)
     return path

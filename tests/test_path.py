@@ -8,12 +8,13 @@ import torch
 from popcornn import Popcornn
 from popcornn.path import (
     MLP,
+    BasePath,
     get_path,
     register_path,
 )
 from popcornn.potential import get_potential
 from popcornn.tools import process_images
-from tests import CPU, IMAGES_DIR, MB_ENDPOINTS, mb_stage
+from tests import CPU, IMAGES_DIR, MB_ENDPOINTS, MB_IMAGES, mb_stage
 
 
 def test_linear(dtype, device):
@@ -179,7 +180,7 @@ def test_mlp(dtype, device, caplog):
         atol=1e-5,
     )
 
-    path = get_path("mlp", images=images, device=torch.device("cpu"), dtype=dtype)
+    path = get_path("mlp", images=images, device=device, dtype=dtype)
     assert path.mlp.__repr__() == (
         "Sequential(\n"
         "  (0): Linear(in_features=1, out_features=128, bias=True)\n"
@@ -194,7 +195,7 @@ def test_mlp(dtype, device, caplog):
         depth=2,
         activation="gelu",
         images=images,
-        device=torch.device("cpu"),
+        device=device,
         dtype=dtype,
     )
     assert path.mlp.__repr__() == (
@@ -211,7 +212,7 @@ def test_mlp(dtype, device, caplog):
         depth=3,
         activation="elu",
         images=images,
-        device=torch.device("cpu"),
+        device=device,
         dtype=dtype,
     )
     assert path.mlp.__repr__() == (
@@ -719,3 +720,112 @@ def test_registered_path_is_found_and_runs_in_a_stage(
     )
     reaction_path.optimize_path(mb_stage(cheap_integrator_params))
     assert type(reaction_path.path) is RegisteredMLP
+
+
+def _off_endpoints_path(register_name, shift_reactant, shift_product):
+    """Register a straight-line path that starts and ends off its images by the given shifts, and return its class."""
+
+    @register_path(register_name)
+    class OffEndpoints(BasePath):
+        def get_positions(self, time):
+            line = self.initial_position + time * (
+                self.final_position - self.initial_position
+            )
+            return line + (1 - time) * shift_reactant + time * shift_product
+
+    return OffEndpoints
+
+
+@pytest.mark.parametrize(
+    ("shift_reactant", "shift_product"),
+    [(0.5, 0.0), (0.0, 0.5)],
+    ids=["reactant", "product"],
+)
+def test_a_path_that_misses_an_endpoint_is_refused_before_a_run(
+    path_registry, shift_reactant, shift_product
+):
+    """A path whose positions at ``t = 0`` or ``t = 1`` are not the reactant or
+    the product raises ``ValueError`` when it is built, from ``get_path`` and
+    from ``Popcornn``, with the expected and the actual positions in the message;
+    the barrier would be that of other endpoints."""
+    _off_endpoints_path("off_endpoints", shift_reactant, shift_product)
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    expected = images.positions[0, 0].item()
+    with pytest.raises(
+        ValueError,
+        match=r"Path OffEndpoints: get_positions must return the reactant at "
+        r"t = 0 and the product at t = 1, for any parameter values",
+    ) as error:
+        get_path("off_endpoints", images=images, device=CPU, dtype=torch.float64)
+    assert "Expected, at t = 0 and t = 1:" in str(error.value)
+    assert f"{expected:.4f}" in str(error.value)
+    assert "Actual:" in str(error.value)
+    with pytest.raises(ValueError, match="Path OffEndpoints: get_positions must"):
+        Popcornn(
+            images=MB_ENDPOINTS,
+            path_params={"name": "off_endpoints"},
+            device="cpu",
+            dtype="float64",
+            quiet=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "images",
+    [MB_IMAGES, str(IMAGES_DIR / "LJ13.xyz"), str(IMAGES_DIR / "OC20NEB.xyz")],
+    ids=["muller_brown", "lj13", "slab_with_fixed_atoms"],
+)
+@pytest.mark.parametrize("name", ["linear", "mlp", "planted_softmax", "soft_one_hot"])
+def test_the_built_in_paths_pass_the_endpoint_check_and_it_changes_nothing(
+    name, images, dtype
+):
+    """Each built-in path starts and ends at its images to the tolerance of the
+    check, in float32 and float64, with the straight line the one that is off by
+    rounding; the check leaves the random state and the parameters alone, so
+    runs are bit-for-bit those of a path that was never checked."""
+    images = process_images(images, device=CPU, dtype=dtype)
+    path = get_path(name, images=images, device=CPU, dtype=dtype)
+    rng_state = torch.get_rng_state()
+    parameters = [parameter.detach().clone() for parameter in path.parameters()]
+    path._check_endpoints()
+    assert torch.equal(torch.get_rng_state(), rng_state)
+    for parameter, before in zip(path.parameters(), parameters, strict=True):
+        assert torch.equal(parameter.detach(), before)
+        assert parameter.grad is None
+
+
+def test_a_path_class_must_define_get_positions(path_registry):
+    """A subclass of ``BasePath`` that does not define ``get_positions`` is
+    refused when it is registered, with a message that names the method, not
+    later as a path with no trainable parameters."""
+
+    class NoPositions(BasePath):
+        pass
+
+    with pytest.raises(
+        TypeError, match="register_path: NoPositions must define get_positions"
+    ):
+        register_path("no_positions")(NoPositions)
+    assert "no_positions" not in path_registry
+
+
+def test_a_path_constructor_must_accept_the_keywords_of_get_path(path_registry):
+    """A path whose ``__init__`` takes no ``**kwargs`` is refused when it is
+    registered, with a message that tells to accept ``**kwargs`` and pass them to
+    ``super().__init__``, not as a bare ``TypeError`` from ``get_path``."""
+
+    class NoKwargs(BasePath):
+        def __init__(self, width=4):
+            super().__init__()
+
+        def get_positions(self, time):
+            return time
+
+    with pytest.raises(
+        TypeError,
+        match=r"register_path: the constructor of NoKwargs must accept the keywords "
+        r"images, device, dtype: give __init__ a \*\*kwargs parameter and pass it "
+        r"to super\(\).__init__\(\*\*kwargs\)",
+    ):
+        register_path("no_kwargs")(NoKwargs)
+    assert "no_kwargs" not in path_registry

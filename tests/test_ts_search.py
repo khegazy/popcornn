@@ -237,10 +237,6 @@ def test_sign_noise_at_an_endpoint_sample_is_ignored(profile, index, noise, devi
     _assert_no_ts(path, n_peaks=0)
 
 
-def _two_columns(s: torch.Tensor) -> torch.Tensor:
-    return torch.cat([torch.sin(math.pi * s), 2 * torch.sin(math.pi * s)], dim=-1)
-
-
 @pytest.mark.parametrize(
     ("profile", "bad_dEdt", "match"),
     [
@@ -251,13 +247,11 @@ def _two_columns(s: torch.Tensor) -> torch.Tensor:
             None,
             "energy at t=0, t=1 or a peak is NaN or inf",
         ),
-        (_two_columns, None, "one energy column"),
     ],
-    ids=["nan_dEdt", "inf_dEdt", "nan_energy", "two_energy_columns"],
+    ids=["nan_dEdt", "inf_dEdt", "nan_energy"],
 )
 def test_bad_input_raises(profile, bad_dEdt, match, device):
-    """A NaN must not read as "no TS", and more than one energy column has no
-    single TS, so both raise instead of returning."""
+    """A NaN must not read as "no TS", so it raises instead of returning."""
     path = _line_path(profile, FORWARD, device)
     samples = _samples(path, INTERIOR_TIMES)
     if bad_dEdt is not None:

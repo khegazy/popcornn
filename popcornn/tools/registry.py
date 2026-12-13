@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import inspect
 import pkgutil
 from typing import TYPE_CHECKING
 
@@ -193,12 +194,17 @@ def _register_by_decorator(
     base: type | None = None,
     valid: Callable[[object], bool] | None = None,
     expected: str | None = None,
+    overrides: tuple[str, ...] = (),
+    keywords: tuple[str, ...] = (),
 ) -> Callable:
     """Return the decorator that registers a class or function under ``name``, for ``register_<kind>``.
 
     The decorator checks the value, adds it to ``registry`` with ``_register``
     and returns it unchanged. The value must be a subclass of ``base`` or, for
-    a kind that is not a class, satisfy ``valid``.
+    a kind that is not a class, satisfy ``valid``. A subclass of ``base`` must
+    also define the methods of ``overrides`` and accept the ``keywords`` in its
+    constructor, so that a mistake in a class a user writes is reported where
+    the class is registered.
 
     Parameters
     ----------
@@ -222,13 +228,21 @@ def _register_by_decorator(
         accepts, when that is not a subclass of one class.
     expected : str, optional
         What the value must be, for the error when ``valid`` returns False.
+    overrides : tuple of str, default ()
+        The methods that a subclass of ``base`` must define itself, because
+        the one it inherits from ``base`` is a placeholder.
+    keywords : tuple of str, default ()
+        The keyword arguments that a subclass of ``base`` must accept in its
+        constructor, which are the ones the caller's entry point passes.
 
     Raises
     ------
     TypeError
         If ``name`` is a class or function, which is the decorator written
-        without its name, ``@register_<kind>``. ``name`` that is not a str
-        and a value that is not valid raise when the decorator is applied.
+        without its name, ``@register_<kind>``. ``name`` that is not a str,
+        a value that is not valid, a subclass that does not define a method of
+        ``overrides`` and a subclass whose constructor does not accept the
+        ``keywords`` raise when the decorator is applied.
     ValueError
         If neither ``base`` nor both ``valid`` and ``expected`` are given.
     """
@@ -243,16 +257,33 @@ def _register_by_decorator(
         )
 
     def decorator(value):
+        is_valid = (
+            isinstance(value, type) and issubclass(value, base)
+            if base is not None
+            else valid(value)
+        )
+        if is_valid and base is not None:
+            for method in overrides:
+                if getattr(value, method) is getattr(base, method):
+                    raise TypeError(
+                        f"{caller}: {value.__name__} must define {method}; the "
+                        f"one it inherits from {base.__name__} is a placeholder."
+                    )
+            try:
+                inspect.signature(value).bind_partial(**dict.fromkeys(keywords))
+            except TypeError as error:
+                raise TypeError(
+                    f"{caller}: the constructor of {value.__name__} must accept "
+                    f"the keywords {', '.join(keywords)}: give __init__ a "
+                    f"**kwargs parameter and pass it to super().__init__(**kwargs) "
+                    f"({error})."
+                ) from error
         _register(
             registry,
             builtins,
             name,
             value,
-            valid=(
-                isinstance(value, type) and issubclass(value, base)
-                if base is not None
-                else valid(value)
-            ),
+            valid=is_valid,
             expected=expected,
             caller=caller,
             kind=kind,
