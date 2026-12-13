@@ -1102,8 +1102,8 @@ def test_a_potential_constructor_must_accept_the_keywords_of_get_potential(
     with pytest.raises(
         TypeError,
         match=r"register_potential: the constructor of NoKwargs must accept the "
-        r"keywords images, device, dtype: give __init__ a \*\*kwargs parameter and "
-        r"pass it to super\(\).__init__\(\*\*kwargs\)",
+        r"keywords images, device, dtype \(for example, a \*\*kwargs parameter "
+        r"passed to super\(\).__init__\(\*\*kwargs\)\)",
     ):
         register_potential("no_kwargs")(NoKwargs)
     assert "no_kwargs" not in potential_registry

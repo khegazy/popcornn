@@ -294,6 +294,26 @@ def test_stray_kwargs_key_raises():
         build_loss_terms(["pvre"], kwargs={"pvre_huber": {"delta": 1.0}})
 
 
+def test_kwargs_and_scheduler_keys_match_names_without_regard_to_case():
+    """The keys of ``kwargs`` and ``schedulers`` find the name whatever the case
+    of either; the term keeps the spelling of ``names``. Two keys that differ
+    only in case are an error, as a name written twice is."""
+    anneal = {"name": "anneal", "end_value": 0.0, "total_iters": 4}
+    for key in ("pvre_huber", "PVRE_Huber"):
+        (term,) = build_loss_terms(
+            ["PVRE_huber"], kwargs={key: {"delta": 0.5}}, schedulers={key: anneal}
+        )
+        assert term.name == "PVRE_huber"
+        assert term.loss.delta == 0.5
+        assert term.scale.scheduler is not None
+    with pytest.raises(ValueError, match="two keys that differ only in case"):
+        build_loss_terms(["pvre_huber"], kwargs={"pvre_huber": {}, "PVRE_huber": {}})
+    with pytest.raises(ValueError, match="two keys that differ only in case"):
+        build_loss_terms(["pvre"], schedulers={"pvre": anneal, "PVRE": anneal})
+    with pytest.raises(ValueError, match="keys not in names"):
+        build_loss_terms(["pvre"], kwargs={"PVRE_huber": {}})
+
+
 def test_unknown_name_raises():
     with pytest.raises(ValueError, match="Unknown loss"):
         build_loss_terms(["not_a_real_loss"])

@@ -4,6 +4,7 @@ import logging
 
 import pytest
 import torch
+from ase.io import read
 
 from popcornn import Popcornn
 from popcornn.path import (
@@ -754,7 +755,7 @@ def test_a_path_that_misses_an_endpoint_is_refused_before_a_run(
     with pytest.raises(
         ValueError,
         match=r"Path OffEndpoints: get_positions must return the reactant at "
-        r"t = 0 and the product at t = 1, for any parameter values",
+        r"t = 0 and the product at t = 1 \(checked with the path's parameters as built\)",
     ) as error:
         get_path("off_endpoints", images=images, device=CPU, dtype=torch.float64)
     assert "Expected, at t = 0 and t = 1:" in str(error.value)
@@ -824,8 +825,42 @@ def test_a_path_constructor_must_accept_the_keywords_of_get_path(path_registry):
     with pytest.raises(
         TypeError,
         match=r"register_path: the constructor of NoKwargs must accept the keywords "
-        r"images, device, dtype: give __init__ a \*\*kwargs parameter and pass it "
-        r"to super\(\).__init__\(\*\*kwargs\)",
+        r"images, device, dtype \(for example, a \*\*kwargs parameter passed to "
+        r"super\(\).__init__\(\*\*kwargs\)\)",
     ):
         register_path("no_kwargs")(NoKwargs)
     assert "no_kwargs" not in path_registry
+
+
+@pytest.mark.parametrize("name", ["linear", "mlp", "planted_softmax", "soft_one_hot"])
+def test_the_endpoint_check_allows_for_the_rounding_of_large_coordinates(name):
+    """In float32 the straight line ``x0 + 1 * (x1 - x0)`` is off by up to half a
+    unit in the last place of the largest coordinate, which is more than a
+    tolerance of a few epsilon at the scale 1; the check scales with the
+    coordinates, so these built-in paths pass: a coordinate of 90, an atomic
+    system scaled by 100."""
+    cases = [
+        process_images([[90.0, 3.0], [0.0123, 3.0]], device=CPU, dtype=torch.float32)
+    ]
+    atoms = read(IMAGES_DIR / "T1x.xyz", index=":")
+    for frame in atoms:
+        frame.positions *= 100
+    cases.append(process_images(atoms, device=CPU, dtype=torch.float32))
+    for images in cases:
+        get_path(name, images=images, device=CPU, dtype=torch.float32)
+
+
+def test_a_path_that_returns_another_dtype_is_still_accepted(path_registry):
+    """The comparison converts the positions to the endpoints' dtype, so a user
+    path that returns float64 positions from a float32 path runs as it did."""
+
+    @register_path("double_line")
+    class DoubleLine(BasePath):
+        def get_positions(self, time):
+            line = self.initial_position + time * (
+                self.final_position - self.initial_position
+            )
+            return line.double()
+
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float32)
+    get_path("double_line", images=images, device=CPU, dtype=torch.float32)

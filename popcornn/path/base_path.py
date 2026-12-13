@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from popcornn.potential import BasePotential, PotentialOutput
+from popcornn.potential import CONSTRUCTOR_KEYWORDS, BasePotential, PotentialOutput
 from popcornn.tools import Images, wrap_positions
 from popcornn.tools.registry import _builtin_names, _register_by_decorator
 
@@ -246,24 +246,32 @@ class BasePath(torch.nn.Module):
     def _check_endpoints(self) -> None:
         """Raise ``ValueError`` unless ``get_positions`` returns the reactant at ``t = 0`` and the product at ``t = 1``.
 
-        The positions are evaluated once, without autograd, and compared with
-        ``initial_position`` and ``final_position`` to ten times the machine
-        epsilon of the path's dtype, relative and absolute, which allows for
-        the rounding of ``x0 + t * (x1 - x0)`` in the straight-line path. A path
-        that starts or ends elsewhere would report the barrier between other
-        endpoints than the ones given.
+        The positions are evaluated once, with the path's parameters as built
+        and without autograd, and compared with ``initial_position`` and
+        ``final_position`` (in the dtype and on the device of the
+        endpoints). The tolerance is ten times the machine epsilon of the
+        path's dtype, relative to each coordinate and absolute at that fraction
+        of the largest endpoint coordinate (at least 1), which allows for the
+        rounding of ``x0 + t * (x1 - x0)`` in the straight-line path, up to
+        half a unit in the last place of ``x0``. A path that starts or ends
+        elsewhere would report the barrier between other endpoints than the
+        ones given.
         """
         with torch.no_grad():
             actual = self.get_positions(torch.cat([self.t_init, self.t_final]))
         expected = torch.stack([self.initial_position, self.final_position])
         tolerance = 10 * torch.finfo(self.dtype).eps
         if actual.shape != expected.shape or not torch.allclose(
-            actual, expected, rtol=tolerance, atol=tolerance
+            actual.to(expected),
+            expected,
+            rtol=tolerance,
+            atol=tolerance * expected.abs().max().clamp(min=1),
         ):
             raise ValueError(
                 f"Path {type(self).__name__}: get_positions must return the reactant "
-                "at t = 0 and the product at t = 1, for any parameter values, but "
-                f"it returned different positions (tolerance {tolerance:.1e}).\n"
+                "at t = 0 and the product at t = 1 (checked with the path's "
+                "parameters as built), but it returned different positions "
+                f"(tolerance {tolerance:.1e}).\n"
                 f"Expected, at t = 0 and t = 1:\n{expected}\nActual:\n{actual}"
             )
 
@@ -725,8 +733,8 @@ def register_path(name: str):
         the name, ``@register_path``), the decorated class is not a
         subclass of ``BasePath``, it does not define ``get_positions``, or its
         constructor does not accept the keywords ``images``, ``device`` and
-        ``dtype`` (give ``__init__`` a ``**kwargs`` parameter and pass it to
-        ``super().__init__``).
+        ``dtype`` (for example, give it a ``**kwargs`` parameter and pass it
+        to ``super().__init__``).
     ValueError
         If ``name`` is a built-in path's name and the class is not that
         built-in's own.
@@ -760,5 +768,5 @@ def register_path(name: str):
         base=BasePath,
         logger=logger,
         overrides=("get_positions",),
-        keywords=("images", "device", "dtype"),
+        keywords=CONSTRUCTOR_KEYWORDS,
     )

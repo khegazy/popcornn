@@ -264,6 +264,9 @@ BUILTIN_POTENTIALS = _builtin_names(__package__, {"base_potential", "calculator"
 
 A built-in potential is named by its module in ``popcornn/potential/``: ``uma.py`` is ``"uma"``."""
 
+CONSTRUCTOR_KEYWORDS = ("images", "device", "dtype")
+"""The keyword arguments that ``get_potential`` and ``get_path`` pass to every constructor, which every potential and every path must accept (for example as a ``**kwargs`` passed to ``super().__init__``)."""
+
 
 def register_potential(name: str):
     r"""Make a potential class usable by name, as a decorator.
@@ -296,7 +299,7 @@ def register_potential(name: str):
         If ``name`` is not a str (also when the decorator is written without
         the name, ``@register_potential``), the decorated class is not a
         subclass of ``BasePotential``, or its constructor does not accept the
-        keywords ``images``, ``device`` and ``dtype`` (give ``__init__`` a
+        keywords ``images``, ``device`` and ``dtype`` (for example, give it a
         ``**kwargs`` parameter and pass it to ``super().__init__``).
     ValueError
         If ``name`` is a built-in potential's name and the class is not that
@@ -341,5 +344,5 @@ def register_potential(name: str):
         builtins=BUILTIN_POTENTIALS,
         base=BasePotential,
         logger=logger,
-        keywords=("images", "device", "dtype"),
+        keywords=CONSTRUCTOR_KEYWORDS,
     )

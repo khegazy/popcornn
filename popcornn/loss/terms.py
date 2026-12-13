@@ -92,8 +92,8 @@ def build_loss_terms(
         The starting weight of each name; None gives all 1.
     kwargs : dict or None, optional
         Constructor arguments per name, for example
-        ``{"pvre_huber": {"delta": 0.5}}``. A name without an entry is built
-        with no arguments.
+        ``{"pvre_huber": {"delta": 0.5}}``, keyed by name in any case. A name
+        without an entry is built with no arguments.
     extra_variables : tuple of str, default ()
         Variables the caller provides beyond ``LOSS_VARIABLES``, such
         as the TS loss's ``reactant_energy`` and ``product_energy``.
@@ -113,7 +113,8 @@ def build_loss_terms(
     ValueError
         If ``names`` is empty or None, a name is unknown or repeated, the
         number of scales differs from the number of names, ``kwargs`` or
-        ``schedulers`` has a key that is not in ``names``, a scheduler is
+        ``schedulers`` has a key that is not in ``names`` or two keys that
+        differ only in case, a scheduler is
         rejected, a loss's ``requires`` is a string instead of a tuple,
         or a loss requires a variable outside ``LOSS_VARIABLES``
         and ``extra_variables``.
@@ -139,10 +140,18 @@ def build_loss_terms(
             f"number of scales ({len(scales)})."
         )
 
-    kwargs = kwargs or {}
-    schedulers = schedulers or {}
-    for label, per_term in (("kwargs", kwargs), ("schedulers", schedulers)):
-        stray = set(per_term) - set(names)
+    # Names are case-insensitive, so the keys of kwargs and schedulers are
+    # matched to the names without regard to case; the terms keep the spelling
+    # of ``names``.
+    folded = {}
+    for label, per_term in (("kwargs", kwargs or {}), ("schedulers", schedulers or {})):
+        folded[label] = {key.lower(): value for key, value in per_term.items()}
+        if len(folded[label]) != len(per_term):
+            raise ValueError(
+                f"The loss {label} have two keys that differ only in case: "
+                f"{sorted(per_term)}."
+            )
+        stray = set(folded[label]) - {str(name).lower() for name in names}
         if stray:
             raise ValueError(
                 f"The loss {label} have keys not in names: {sorted(stray)}; "
@@ -154,10 +163,11 @@ def build_loss_terms(
     terms: list[LossTerm] = []
     for name, scale in zip(names, scales, strict=True):
         loss_class = _lookup(LOSSES, BUILTIN_LOSSES, name, "loss")
-        if name.lower() in seen:
+        key = name.lower()
+        if key in seen:
             raise ValueError(f"Cannot use the same path loss twice: {name!r}.")
-        seen.add(name.lower())
-        loss = loss_class(**kwargs.get(name, {}))
+        seen.add(key)
+        loss = loss_class(**folded["kwargs"].get(key, {}))
         # Check the instance's requires, which its constructor may set: it is
         # the one evaluate_loss_sum reads. A common slip is
         # requires = ("positions"), which is a string, not a tuple.
@@ -178,7 +188,7 @@ def build_loss_terms(
             LossTerm(
                 name=name,
                 loss=loss,
-                scale=ScheduledValue(scale, schedulers.get(name)),
+                scale=ScheduledValue(scale, folded["schedulers"].get(key)),
             )
         )
     return terms

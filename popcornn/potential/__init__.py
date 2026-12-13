@@ -20,6 +20,7 @@ from popcornn.tools.registry import _lookup
 
 from .base_potential import (
     BUILTIN_POTENTIALS,
+    CONSTRUCTOR_KEYWORDS,
     POTENTIALS,
     BasePotential,
     PotentialOutput,
@@ -115,7 +116,7 @@ def get_potential(name=None, calculator=None, **kwargs):
         )
     if calculator is None:
         return _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, "potential")(**kwargs)
-    extra = set(kwargs) - {"images", "device", "dtype"}
+    extra = set(kwargs) - set(CONSTRUCTOR_KEYWORDS)
     if extra:
         raise TypeError(
             "With a calculator, potential_params takes no other key; the "

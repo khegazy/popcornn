@@ -520,7 +520,7 @@ does not subclass `BasePotential` raises `TypeError`.
 
 | Message (start) | Cause | Fix |
 | --- | --- | --- |
-| `register_potential: the constructor of X must accept the keywords images, device, dtype` | `__init__` takes no `**kwargs`, so popcornn cannot pass the images, the device and the dtype. | Write `def __init__(self, ..., **kwargs)` and call `super().__init__(**kwargs)`. |
+| `register_potential: the constructor of X must accept the keywords images, device, dtype` | `__init__` accepts neither `**kwargs` nor parameters named `images`, `device` and `dtype`, so popcornn cannot pass them. | Accept the three keywords, for example with `def __init__(self, ..., **kwargs)` and `super().__init__(**kwargs)`. |
 | `Potential X returned energies of shape (N,)` | `forward` returned the energies as `[N]`, or with more than one column, not `[N, 1]`. | Return one energy per configuration with shape `[N, 1]`, for example `energies.unsqueeze(-1)`. |
 | `Potential X returned forces of shape (...)` | The forces do not have the shape of the positions, `[N, D]`. | Return the force on every coordinate of every configuration. |
 | `register_potential: 'name' is a built-in potential's name` | The name is taken by a built-in potential. | Choose another name. |
@@ -621,7 +621,7 @@ and `Popcornn.get_ts()` read these fields. See {ref}`how-the-ts-is-found`.
 | Message (start) | Cause | Fix |
 | --- | --- | --- |
 | `register_path: X must define get_positions` | The class does not define `get_positions`, so it inherits the placeholder of `BasePath`. | Implement `get_positions(self, time)`. |
-| `register_path: the constructor of X must accept the keywords images, device, dtype` | `__init__` takes no `**kwargs`, so popcornn cannot pass the images, the device and the dtype. | Write `def __init__(self, ..., **kwargs)` and call `super().__init__(**kwargs)`. |
-| `Path X: get_positions must return the reactant at t = 0 and the product at t = 1` | The positions at `t = 0` or `t = 1` differ from the first and last image by more than rounding (ten times the machine epsilon of the dtype). The message shows the expected and the actual positions. Without this check the run would report the barrier between other endpoints. | Make `get_positions` return `self.initial_position` and `self.final_position` at the ends, for any parameter values, as in the example above. |
+| `register_path: the constructor of X must accept the keywords images, device, dtype` | `__init__` accepts neither `**kwargs` nor parameters named `images`, `device` and `dtype`, so popcornn cannot pass them. | Accept the three keywords, for example with `def __init__(self, ..., **kwargs)` and `super().__init__(**kwargs)`. |
+| `Path X: get_positions must return the reactant at t = 0 and the product at t = 1` | The positions at `t = 0` or `t = 1`, with the path's parameters as built, differ from the first and last image by more than rounding (ten times the machine epsilon of the dtype, relative to each coordinate and to the largest coordinate). The message shows the expected and the actual positions. Without this check the run would report the barrier between other endpoints. The check runs once, when the path is built. | Make `get_positions` return `self.initial_position` at `t = 0` and `self.final_position` at `t = 1`, as in the example above. |
 | `register_path: 'name' is a built-in path's name` | The name is taken by a built-in path. | Choose another name. |
 | `Unknown path 'name'` | The name was never registered, or was registered after the run was built. | Import the file that defines the class before building `Popcornn`. |

@@ -274,9 +274,8 @@ def _register_by_decorator(
             except TypeError as error:
                 raise TypeError(
                     f"{caller}: the constructor of {value.__name__} must accept "
-                    f"the keywords {', '.join(keywords)}: give __init__ a "
-                    f"**kwargs parameter and pass it to super().__init__(**kwargs) "
-                    f"({error})."
+                    f"the keywords {', '.join(keywords)} (for example, a **kwargs "
+                    f"parameter passed to super().__init__(**kwargs)) ({error})."
                 ) from error
         _register(
             registry,
