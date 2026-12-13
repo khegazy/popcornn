@@ -6,12 +6,12 @@ import pytest
 import torch
 
 from popcornn import Popcornn
-from popcornn.paths import (
+from popcornn.path import (
     MLP,
     get_path,
     register_path,
 )
-from popcornn.potentials import get_potential
+from popcornn.potential import get_potential
 from popcornn.tools import process_images
 from tests import CPU, IMAGES_DIR, MB_ENDPOINTS, mb_stage
 
@@ -225,7 +225,7 @@ def test_mlp(dtype, device, caplog):
     )
 
     # get_path logs one model summary per path built (4 above), at DEBUG
-    summaries = [r.getMessage() for r in caplog.records if r.name == "popcornn.paths"]
+    summaries = [r.getMessage() for r in caplog.records if r.name == "popcornn.path"]
     assert len(summaries) == 4
     assert all(m.startswith("Built path:\nMLP(") for m in summaries)
 
@@ -710,12 +710,12 @@ def test_registered_path_is_found_and_runs_in_a_stage(
     for name in ("test_mlp", "TEST_MLP"):
         path = get_path(name, images=images, device=CPU, dtype=torch.float64)
         assert type(path) is RegisteredMLP
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=MB_ENDPOINTS,
         path_params={"name": "Test_MLP", "width": 8, "depth": 2},
         device="cpu",
         dtype="float64",
         quiet=True,
     )
-    mep.optimize_path(mb_stage(cheap_integrator_params))
-    assert type(mep.path) is RegisteredMLP
+    reaction_path.optimize_path(mb_stage(cheap_integrator_params))
+    assert type(reaction_path.path) is RegisteredMLP

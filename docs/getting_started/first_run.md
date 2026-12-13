@@ -9,12 +9,12 @@ prints. It takes a few seconds on a CPU.
 ```python
 from popcornn import Popcornn
 
-mep = Popcornn(
+reaction_path = Popcornn(
     images=[[-0.558, 1.442], [0.623, 0.028]],  # reactant, product
     path_params={"name": "mlp"},
     device="cpu",
 )
-converged = mep.optimize_path(
+converged = reaction_path.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {"loss_names": "pvre", "rtol": 1.0},
@@ -25,9 +25,9 @@ converged = mep.optimize_path(
         "num_optimizer_iterations": 1000,
     }
 )
-ts = mep.get_ts()  # a dict for two-dimensional images
+ts = reaction_path.get_ts()  # a dict for two-dimensional images
 print(converged, ts["ts_time"], ts["ts_positions"], ts["ts_energies"])
-path = mep.get_discrete_path()  # 101 points [x, y]
+path = reaction_path.get_discrete_path()  # 101 points [x, y]
 ```
 
 - {class}`~popcornn.Popcornn` takes the {term}`images` (here two points, the

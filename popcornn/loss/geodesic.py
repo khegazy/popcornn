@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import torch
 
-from .base_loss import PathLoss, register_loss
+from .base_loss import BaseLoss, register_loss
 
 
 @register_loss("geodesic")
-class Geodesic(PathLoss):
+class Geodesic(BaseLoss):
     r"""The geodesic loss, :math:`\lVert \mathbf{F}^{(k)} \cdot \mathbf{v} \rVert_2`.
 
     For each of the ``K`` energy terms :math:`k` of a decomposed potential, the

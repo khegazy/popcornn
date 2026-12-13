@@ -19,12 +19,12 @@ Müller–Brown surface on the CPU (a few seconds; see
 ```python
 from popcornn import Popcornn
 
-mep = Popcornn(
+reaction_path = Popcornn(
     images=[[-0.558, 1.442], [0.623, 0.028]],  # Müller–Brown reactant, product
     path_params={"name": "mlp"},
     device="cpu",
 )
-converged = mep.optimize_path(
+converged = reaction_path.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {
@@ -39,7 +39,7 @@ converged = mep.optimize_path(
         "num_optimizer_iterations": 1000,
     }
 )
-ts = mep.path.ts_metrics()  # the barrier and TS force of the stage-end line
+ts = reaction_path.path.ts_metrics()  # the barrier and TS force of the stage-end line
 print(converged, ts["barrier"], ts["ts_force_norm"])
 ```
 
@@ -69,8 +69,8 @@ Python ({class}`~popcornn.Popcornn`, then
 from popcornn import Popcornn
 
 # For UMA omol, every frame's atoms.info holds charge and spin, e.g. 0 and 1.
-mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
-converged = mep.optimize_path(
+reaction_path = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
+converged = reaction_path.optimize_path(
     {
         # Or {"calculator": calc}, your own ASE calculator, which get_ts attaches.
         "potential_params": {
@@ -85,8 +85,8 @@ converged = mep.optimize_path(
         },
     }
 )
-ts = mep.get_ts()  # ase.Atoms with energy and forces
-path = mep.get_discrete_path()  # list of ase.Atoms, positions only
+ts = reaction_path.get_ts()  # ase.Atoms with energy and forces
+path = reaction_path.get_discrete_path()  # list of ase.Atoms, positions only
 ```
 
 YAML, run with `python run.py --config my.yaml` from a copy of
@@ -143,12 +143,12 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 
 | Output | What it is |
 | --- | --- |
-| `optimize_path(...)` return value, also `mep.converged` | One bool per stage: True if the convergence check ended the stage. Not proof of a TS. |
-| `mep.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates); when the last stage took your ASE calculator, that calculator is attached. Raises `ValueError` without a TS. |
-| `mep.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
-| `mep.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
-| `mep.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.paths.base_path.BasePath.ts_metrics`). |
-| `mep.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
+| `optimize_path(...)` return value, also `reaction_path.converged` | One bool per stage: True if the convergence check ended the stage. Not proof of a TS. |
+| `reaction_path.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates); when the last stage took your ASE calculator, that calculator is attached. Raises `ValueError` without a TS. |
+| `reaction_path.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
+| `reaction_path.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
+| `reaction_path.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.path.base_path.BasePath.ts_metrics`). |
+| `reaction_path.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
 | Progress table (stdout) | One row per iteration; `grad` is the gradient norm, not a force. |
 | `<log_path>/stage_<i>_metrics.jsonl` | One JSON line per iteration with every logged value. |
 | `popcornn_path.xyz`, `popcornn_ts.xyz`, `popcornn_path.pdf` | The files `examples/run.py` writes. |

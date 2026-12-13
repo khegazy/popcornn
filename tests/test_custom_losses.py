@@ -1,6 +1,6 @@
 """User-defined path losses.
 
-A user writes a ``PathLoss`` subclass and registers it with
+A user writes a ``BaseLoss`` subclass and registers it with
 ``register_loss``; its name then works as a path-integral term, a TS-loss
 term and a TS-region-loss term, with constructor arguments from ``kwargs``.
 The TS loss gives its path losses two extra variables, ``reactant_energy`` and
@@ -20,8 +20,8 @@ import torch
 
 from popcornn.loss import (
     LOSS_VARIABLES,
+    BaseLoss,
     Energy,
-    PathLoss,
     build_loss_terms,
     evaluate_loss_sum,
     register_loss,
@@ -45,7 +45,7 @@ from tests import (
 pytestmark = pytest.mark.usefixtures("loss_registry")
 
 
-class SquaredPositions(PathLoss):
+class SquaredPositions(BaseLoss):
     """``‖x‖²``: reads ``positions``."""
 
     requires = ("positions",)
@@ -54,7 +54,7 @@ class SquaredPositions(PathLoss):
         return (variables["positions"] ** 2).sum(-1, keepdim=True)
 
 
-class ScaledEnergy(PathLoss):
+class ScaledEnergy(BaseLoss):
     """``factor * E``: takes a constructor argument."""
 
     requires = ("energies",)
@@ -66,7 +66,7 @@ class ScaledEnergy(PathLoss):
         return self.factor * variables["energies"]
 
 
-class Barrier(PathLoss):
+class Barrier(BaseLoss):
     """``E - E_endpoint``, with ``endpoint`` one of the TS-loss-only variables
     ``reactant_energy`` and ``product_energy``. Its constructor sets
     ``requires``."""
@@ -79,7 +79,7 @@ class Barrier(PathLoss):
         return variables["energies"] - variables[self.endpoint]
 
 
-class BondLength(PathLoss):
+class BondLength(BaseLoss):
     """The example of the docs' "Custom losses" page: the squared
     deviation of the distance between atoms i and j from r0."""
 
@@ -306,7 +306,7 @@ def test_bond_length_example(integrate_gradient):
     assert not torch.equal(grad_on, grad_off)
 
 
-class NeedsHessian(PathLoss):
+class NeedsHessian(BaseLoss):
     """Requires a variable that does not exist."""
 
     requires = ("hessian",)
@@ -315,7 +315,7 @@ class NeedsHessian(PathLoss):
         return variables["hessian"]
 
 
-class RequiresAString(PathLoss):
+class RequiresAString(BaseLoss):
     """``requires = ("positions")`` is the string "positions", not a tuple."""
 
     requires = "positions"
@@ -352,7 +352,7 @@ def test_bad_requires_raises_when_terms_are_built(loss_class, match):
 def test_wrong_output_shape_raises(mb_path_cpu, output, match):
     """A path loss whose output is not ``[N, 1]`` raises, naming it."""
 
-    class WrongShape(PathLoss):
+    class WrongShape(BaseLoss):
         requires = ("energies",)
 
         def evaluate(self, variables):
@@ -368,7 +368,7 @@ def test_undeclared_variable_read_raises(mb_path_cpu):
     """``evaluate`` receives only the variables in ``requires``: reading
     another raises, even when another term resolved it."""
 
-    class ReadsEnergiesUndeclared(PathLoss):
+    class ReadsEnergiesUndeclared(BaseLoss):
         requires = ("forces",)
 
         def evaluate(self, variables):

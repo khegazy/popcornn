@@ -29,9 +29,9 @@ from ase import Atoms
 from popcornn.integrator import PathIntegrator
 from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.optimization.optimizer import _check_trainable
-from popcornn.paths import get_path
-from popcornn.potentials import get_potential
-from popcornn.potentials.calculator import _native_name
+from popcornn.path import get_path
+from popcornn.potential import get_potential
+from popcornn.potential.calculator import _native_name
 from popcornn.tools import output_to_atoms, process_images
 
 if TYPE_CHECKING:
@@ -230,7 +230,7 @@ def _check_potential_params(potential_params, stage_idx):
         If ``potential_params`` is not such a dict.
     TypeError
         If the calculator is not one popcornn can run (see
-        :func:`~popcornn.potentials.get_potential`).
+        :func:`~popcornn.potential.get_potential`).
     """
     if not isinstance(potential_params, Mapping) or (
         (potential_params.get("name") is None)
@@ -284,7 +284,7 @@ class Popcornn:
         The path being optimized. After a stage with ``track_ts`` on, its
         TS fields (``path.ts_time``, ``path.ts_energy``, ``path.barrier``,
         ...) hold the last TS search; see
-        :meth:`BasePath.ts_search <popcornn.paths.base_path.BasePath.ts_search>`.
+        :meth:`BasePath.ts_search <popcornn.path.base_path.BasePath.ts_search>`.
     converged : list of bool or None
         None before ``optimize_path`` is called; then one entry per stage,
         True if that stage met its ``threshold``.
@@ -306,13 +306,13 @@ class Popcornn:
     A short run on the two-dimensional Müller–Brown potential, on the CPU:
 
     >>> from popcornn import Popcornn
-    >>> mep = Popcornn(
+    >>> reaction_path = Popcornn(
     ...     images=[[-0.558, 1.442], [0.623, 0.028]],
     ...     path_params={"name": "mlp"},
     ...     device="cpu",
     ...     quiet=True,
     ... )
-    >>> converged = mep.optimize_path(
+    >>> converged = reaction_path.optimize_path(
     ...     {
     ...         "potential_params": {"name": "muller_brown"},
     ...         # max_batch caps the points per call of the path and potential;
@@ -325,7 +325,7 @@ class Popcornn:
     ... )
     >>> converged  # no threshold was set, so the stage ran all 20 iterations
     [False]
-    >>> points = mep.get_discrete_path(num_record_points=5)
+    >>> points = reaction_path.get_discrete_path(num_record_points=5)
     >>> len(points), len(points[0])
     (5, 2)
     """
@@ -379,7 +379,7 @@ class Popcornn:
             images.
         path_params : dict
             Required. Settings of the path representation, passed to
-            :func:`~popcornn.paths.get_path`: its ``name`` (for example
+            :func:`~popcornn.path.get_path`: its ``name`` (for example
             ``"mlp"`` or ``"linear"``) and that representation's own keys,
             such as ``width``. Leaving it out, or leaving out its ``name``,
             raises ``ValueError``. See :ref:`path_params` and
@@ -807,7 +807,7 @@ class Popcornn:
         ----------
         potential_params : dict
             Required. The potential: its ``name`` and that potential's own
-            keys, passed to :func:`~popcornn.potentials.get_potential`; see
+            keys, passed to :func:`~popcornn.potential.get_potential`; see
             :ref:`potential_params`. In Python, ``{"calculator": calc}`` takes your own ASE calculator of UMA, MACE or NewtonNet instead of a ``name`` (see :ref:`your-own-ase-calculator`). Leaving it out, or giving both or neither of ``name`` and ``calculator``, raises ``ValueError``; another calculator raises ``TypeError``.
         integrator_params : dict
             Required in practice. The loss and the

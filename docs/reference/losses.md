@@ -41,7 +41,7 @@ Each class is selected by its name in a configuration, and is the class that
 
 ## Your own losses
 
-Subclass {class}`~popcornn.loss.PathLoss` and register it with the decorator
+Subclass {class}`~popcornn.loss.BaseLoss` and register it with the decorator
 {func}`~popcornn.loss.register_loss` to use it by name (see
 {ref}`custom-losses`).
 
@@ -49,7 +49,7 @@ Subclass {class}`~popcornn.loss.PathLoss` and register it with the decorator
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.loss.PathLoss
+   ~popcornn.loss.BaseLoss
    ~popcornn.loss.register_loss
    ~popcornn.loss.base_loss.LOSSES
    ~popcornn.loss.base_loss.BUILTIN_LOSSES

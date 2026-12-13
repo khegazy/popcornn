@@ -12,7 +12,7 @@ The TS search (`path.ts_search`, run at every iteration and at the end of
 each stage while {confval}`optimization_params.track_ts` is on) follows
 Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
 Sec. 4.1.5, with three small differences that the docstring of
-{meth}`~popcornn.paths.base_path.BasePath.ts_search` lists. It reads the
+{meth}`~popcornn.path.base_path.BasePath.ts_search` lists. It reads the
 energy and its slope $\mathrm{d}E/\mathrm{d}t$ at the points where the
 integrator already evaluated the path (the quadrature points), so it adds
 only one small evaluation of the path. It finds every **peak** of the
@@ -104,8 +104,8 @@ has run, only two can:
    import numpy as np
    import torch
 
-   t = torch.tensor([0.0, 1.0], device=mep.device, dtype=mep.dtype)
-   out = mep.path(
+   t = torch.tensor([0.0, 1.0], device=reaction_path.device, dtype=reaction_path.dtype)
+   out = reaction_path.path(
        t, return_energies=True, return_forces=True
    )  # the last stage's potential
    forces = out.forces.detach().cpu().numpy().reshape(2, -1, 3)  # [endpoint, atom, xyz]

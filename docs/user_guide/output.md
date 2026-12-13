@@ -221,8 +221,8 @@ so run this after `optimize_path`:
 ```python
 import torch
 
-t = torch.linspace(0, 1, 101, device=mep.device, dtype=mep.dtype)
-out = mep.path(t, return_energies=True)  # the last stage's potential
+t = torch.linspace(0, 1, 101, device=reaction_path.device, dtype=reaction_path.dtype)
+out = reaction_path.path(t, return_energies=True)  # the last stage's potential
 energies = out.energies.detach().cpu().numpy().ravel()  # one energy per t
 ```
 
@@ -261,8 +261,8 @@ To write them yourself:
 ```python
 from ase.io import write
 
-write("path.xyz", mep.get_discrete_path())
-write("ts.xyz", mep.get_ts())
+write("path.xyz", reaction_path.get_discrete_path())
+write("ts.xyz", reaction_path.get_ts())
 ```
 
 Open the xyz files in any molecular viewer (ASE's GUI, VMD, Avogadro,

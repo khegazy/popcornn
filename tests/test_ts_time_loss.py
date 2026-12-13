@@ -27,7 +27,7 @@ import yaml
 import popcornn.popcornn
 from popcornn.loss import TSLossResult
 from popcornn.optimization.optimizer import StepLosses
-from popcornn.paths.base_path import BasePath
+from popcornn.path.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
     CHEAP_TOLERANCES,
@@ -363,32 +363,32 @@ def test_stage_track_ts_overrides_constructor(
     wins when given, and both PathIntegrator and PathOptimizer get it."""
     events = []
     _record_constructions(monkeypatch, events)
-    mep = mb_popcornn(quiet=True, **constructor)
-    assert mep.track_ts is constructor.get("track_ts", True)
-    mep.optimize_path(mb_stage(cheap_integrator_params, **stage))
+    reaction_path = mb_popcornn(quiet=True, **constructor)
+    assert reaction_path.track_ts is constructor.get("track_ts", True)
+    reaction_path.optimize_path(mb_stage(cheap_integrator_params, **stage))
     assert events[:2] == [("PathIntegrator", expected), ("PathOptimizer", expected)]
 
 
 @pytest.mark.parametrize("where", ["constructor", "stage"])
 def test_track_ts_must_be_a_bool(cheap_integrator_params, where):
     """Test 7. A string such as "false" would be truthy; it raises instead."""
-    mep = mb_popcornn(
+    reaction_path = mb_popcornn(
         quiet=True, **({"track_ts": "false"} if where == "constructor" else {})
     )
     stage = mb_stage(
         cheap_integrator_params, **({"track_ts": "false"} if where == "stage" else {})
     )
     with pytest.raises(TypeError, match="track_ts must be True or False"):
-        mep.optimize_path(stage)
+        reaction_path.optimize_path(stage)
 
 
 def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
     """Test 6, through Popcornn: the stage is refused before it runs, so the
     TS an earlier stage found is kept (a stage with track_ts off clears it
     only once the stage is built)."""
-    mep = mb_popcornn(quiet=True)
-    mep.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
-    ts_time = mep.path.ts_time
+    reaction_path = mb_popcornn(quiet=True)
+    reaction_path.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
+    ts_time = reaction_path.path.ts_time
     assert ts_time is not None, "the test needs a first stage with a TS"
     stage = mb_stage(
         cheap_integrator_params,
@@ -396,8 +396,8 @@ def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
         optimizer={"ts_time_loss": {"names": ["F_mag"]}},
     )
     with pytest.raises(ValueError, match="track_ts is off"):
-        mep.optimize_path(stage)
-    assert mep.path.ts_time is ts_time
+        reaction_path.optimize_path(stage)
+    assert reaction_path.path.ts_time is ts_time
 
 
 def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_params):
@@ -406,13 +406,15 @@ def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_para
     on the path, nor at its end), and makes get_ts raise, naming track_ts. The
     flag comes from the stage in the first run and from the constructor in the
     second, so the rows' TS columns are checked to follow the stage's value."""
-    mep = mb_popcornn(track_ts=False)
-    mep.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
-    assert mep.path.ts_time is not None, "the test needs a first stage with a TS"
+    reaction_path = mb_popcornn(track_ts=False)
+    reaction_path.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
+    assert reaction_path.path.ts_time is not None, (
+        "the test needs a first stage with a TS"
+    )
     rows = progress_table_rows(capsys.readouterr().out.splitlines())
     assert all(math.isfinite(float(row["barrier"])) for row in rows)
 
-    mep.optimize_path(mb_stage(cheap_integrator_params))
+    reaction_path.optimize_path(mb_stage(cheap_integrator_params))
     screen = capsys.readouterr().out.splitlines()
     for row in progress_table_rows(screen):
         assert [row[column] for column in ("barrier", "force", "ts_time", "peaks")] == [
@@ -420,9 +422,9 @@ def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_para
         ] * 4
     last_line = screen[-1]
     assert last_line.endswith("barrier=—  ts_force_norm=—"), last_line
-    assert all(getattr(mep.path, field) is None for field in TS_FIELDS)
+    assert all(getattr(reaction_path.path, field) is None for field in TS_FIELDS)
     with pytest.raises(ValueError, match="track_ts was off") as raised:
-        mep.get_ts()
+        reaction_path.get_ts()
     assert NO_TS_MESSAGE in str(raised.value)
 
 
@@ -448,8 +450,8 @@ def test_example_interpolation_stages_turn_track_ts_off():
 def test_ts_loss_columns_andstage_metrics(tmp_path, capsys, cheap_integrator_params):
     """Test 8. With a TS loss the table and the metrics file show its value and
     gradient norm; without one they show "—" and null."""
-    mep = mb_popcornn(log_path=str(tmp_path))
-    mep.optimize_path(
+    reaction_path = mb_popcornn(log_path=str(tmp_path))
+    reaction_path.optimize_path(
         mb_stage(
             cheap_integrator_params,
             n_iter=2,
@@ -486,8 +488,8 @@ def test_skips_warned_once_per_stage_and_counted(
         optimizer={"ts_time_loss": {"names": ["F_mag"]}},
     )
     stage["potential_params"]["name"] = "sphere"
-    mep = mb_popcornn(images=NO_TS_IMAGES, log_path=str(tmp_path))
-    mep.optimize_path(stage, stage)
+    reaction_path = mb_popcornn(images=NO_TS_IMAGES, log_path=str(tmp_path))
+    reaction_path.optimize_path(stage, stage)
 
     screen = capsys.readouterr().out.splitlines()
     assert sum(TS_LOSS_SKIP_WARNING in line for line in screen) == 2

@@ -36,7 +36,7 @@ class SoftOneHot(BasePath):
     ``t``. Because the logit of every bump is a downward parabola in :math:`z`, a
     bump can only move or change width; it cannot turn into a step or a
     bowl. The endpoints are fixed as in
-    :class:`~popcornn.paths.MLP`, and coordinates of fixed atoms
+    :class:`~popcornn.path.MLP`, and coordinates of fixed atoms
     follow the base path.
 
     At initialization the centers are evenly spaced, :math:`c_i` from -1 to 1 with
@@ -78,10 +78,10 @@ class SoftOneHot(BasePath):
             trained.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            :class:`~popcornn.paths.Linear`.
+            :class:`~popcornn.path.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.paths.base_path.BasePath` (and to the
+            :class:`~popcornn.path.base_path.BasePath` (and to the
             default base path).
 
         Raises

@@ -1287,8 +1287,10 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
     (``Popcornn.get_ts``), as lists.
     """
     ramp = {"name": "anneal", "total_iters": 124, "shape": shape}
-    mep = mb_popcornn(images=POTENTIAL_IMAGES[potential], seed=2025, quiet=True)
-    mep.optimize_path(
+    reaction_path = mb_popcornn(
+        images=POTENTIAL_IMAGES[potential], seed=2025, quiet=True
+    )
+    reaction_path.optimize_path(
         mb_stage(
             {
                 **cheap_integrator_settings(),
@@ -1304,7 +1306,7 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
         )
     )
     time = torch.linspace(0.0, 1.0, 101, dtype=torch.float64)
-    out = mep.path(
+    out = reaction_path.path(
         time, return_velocities=True, return_energies=True, return_forces=True
     )
     return {
@@ -1313,7 +1315,7 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
         "velocities": out.velocities.tolist(),
         "energies": out.energies.tolist(),
         "forces": out.forces.tolist(),
-        **mep.get_ts(output_ase_atoms=False),
+        **reaction_path.get_ts(output_ase_atoms=False),
     }
 
 

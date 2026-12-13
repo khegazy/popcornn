@@ -10,8 +10,8 @@ restraint on a bond length or a potential popcornn does not wrap.
 | A path loss (a loss term or TS loss) | {func}`~popcornn.loss.register_loss` (a decorator) | {ref}`custom-losses` |
 | A scheduler | {func}`~popcornn.optimization.register_scheduler` (a decorator) | {ref}`custom-schedulers` |
 | An integration envelope | {func}`~popcornn.integrator.envelopes.register_envelope` (a decorator) | {ref}`custom-envelopes` |
-| A potential | {func}`~popcornn.potentials.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
-| A path representation | {func}`~popcornn.paths.register_path` (a decorator) | {ref}`adding-your-own-path-representation` |
+| A potential | {func}`~popcornn.potential.register_potential` (a decorator) | {ref}`adding-your-own-potential` |
+| A path representation | {func}`~popcornn.path.register_path` (a decorator) | {ref}`adding-your-own-path-representation` |
 
 Register before {meth}`~popcornn.Popcornn.optimize_path`, in the same
 Python process (or, if you build a {class}`~popcornn.integrator.PathIntegrator`
@@ -49,7 +49,7 @@ Note B.5, which write each with a single path loss; see
 
 ### The class you write
 
-A path loss is a subclass of {class}`~popcornn.loss.PathLoss` with
+A path loss is a subclass of {class}`~popcornn.loss.BaseLoss` with
 two parts:
 
 - `requires`: a tuple of the names of the variables it reads (see
@@ -69,11 +69,11 @@ of the `.xyz` file is 0, not 1), `r0` is in Å, and the value is in Å²:
 ```python
 import torch
 
-from popcornn.loss import PathLoss, register_loss
+from popcornn.loss import BaseLoss, register_loss
 
 
 @register_loss("bond_length")
-class BondLength(PathLoss):
+class BondLength(BaseLoss):
     """(|x_i - x_j| - r0)^2 for atoms i and j."""
 
     requires = ("positions",)
@@ -198,10 +198,10 @@ from popcornn.tools import build_default_arg_parser, import_run_config
 
 args = build_default_arg_parser().parse_args()
 config = import_run_config(args.config)
-mep = Popcornn(**config.get("initialization_params", {}))
-mep.optimize_path(*config.get("optimization_params", []))
-write("popcornn_path.xyz", mep.get_discrete_path())
-write("popcornn_ts.xyz", mep.get_ts())
+reaction_path = Popcornn(**config.get("initialization_params", {}))
+reaction_path.optimize_path(*config.get("optimization_params", []))
+write("popcornn_path.xyz", reaction_path.get_discrete_path())
+write("popcornn_ts.xyz", reaction_path.get_ts())
 ```
 
 (choosing-the-place)=
@@ -233,7 +233,7 @@ only the TS loss has:
 
 ```python
 @register_loss("forward_barrier")
-class ForwardBarrier(PathLoss):
+class ForwardBarrier(BaseLoss):
     """E - E_reactant at the TS."""
 
     requires = ("energies", "reactant_energy")
@@ -252,7 +252,7 @@ optimizer_params:
 | Message (start) | Cause | Fix |
 | --- | --- | --- |
 | `register_loss: 'E' is a built-in loss's name` | The name is taken by a built-in loss. | Choose another name. |
-| `register_loss: the decorated class must be a subclass of PathLoss` | An instance, or a class that does not subclass `PathLoss`, was decorated. | Decorate the class itself, `@register_loss("name")`. |
+| `register_loss: the decorated class must be a subclass of BaseLoss` | An instance, or a class that does not subclass `BaseLoss`, was decorated. | Decorate the class itself, `@register_loss("name")`. |
 | `register_loss: give the loss's name, @register_loss('name')` | The decorator was written without the name, as `@register_loss`. | Write `@register_loss("name")`. |
 | `Unknown path loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
 | `Path loss 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
@@ -265,24 +265,27 @@ optimizer_params:
 1. Evaluate the path at a few points and compare your loss with the
    value computed by hand. The path needs a potential, which
    `optimize_path` normally attaches; before it, attach one yourself with
-   {func}`~popcornn.potentials.get_potential`:
+   {func}`~popcornn.potential.get_potential`:
 
    ```python
    import torch
 
    from my_losses import BondLength
    from popcornn import Popcornn
-   from popcornn.potentials import get_potential
+   from popcornn.potential import get_potential
 
-   mep = Popcornn(images="lj13.xyz", path_params={"name": "mlp"}, device="cpu")
-   mep.path.set_potential(
+   reaction_path = Popcornn(images="lj13.xyz", path_params={"name": "mlp"}, device="cpu")
+   reaction_path.path.set_potential(
        get_potential(
-           "lennard_jones", images=mep.images, device=mep.device, dtype=mep.dtype
+           "lennard_jones",
+           images=reaction_path.images,
+           device=reaction_path.device,
+           dtype=reaction_path.dtype,
        )
    )
 
-   t = torch.linspace(0, 1, 5, dtype=mep.dtype).reshape(-1, 1)  # [N, 1]
-   out = mep.path(t, return_energies=True, return_forces=True)
+   t = torch.linspace(0, 1, 5, dtype=reaction_path.dtype).reshape(-1, 1)  # [N, 1]
+   out = reaction_path.path(t, return_energies=True, return_forces=True)
    value = BondLength(0, 3, 1.8).evaluate({"positions": out.positions})  # [N, 1]
 
    x = out.positions.detach().reshape(len(t), -1, 3)  # [N, n_atoms, 3]
@@ -410,11 +413,11 @@ envelope in a configuration. Envelope names are case-sensitive.
 ## Your own potential
 
 A potential is a subclass of
-{class}`~popcornn.potentials.base_potential.BasePotential` (a PyTorch
+{class}`~popcornn.potential.base_potential.BasePotential` (a PyTorch
 `nn.Module`) with a `forward` method. `forward` receives the positions of
 `N` configurations, shape `[N, D]` (in Å, with `D = 3 * n_atoms` for
 atoms), and returns a
-{class}`~popcornn.potentials.base_potential.PotentialOutput` with
+{class}`~popcornn.potential.base_potential.PotentialOutput` with
 `energies` of shape `[N, 1]` and `forces` of shape `[N, D]`. The base class
 stores the system's data from the images as attributes you can use:
 `atomic_numbers`, `n_atoms`, `cell`, `pbc`, `tags`, `charge` and `spin`
@@ -425,8 +428,8 @@ This example is a two-dimensional double well with minima at $(\pm 1, 0)$
 and a saddle point at the origin:
 
 ```python
-from popcornn.potentials import register_potential
-from popcornn.potentials.base_potential import BasePotential, PotentialOutput
+from popcornn.potential import register_potential
+from popcornn.potential.base_potential import BasePotential, PotentialOutput
 
 
 @register_potential("double_well")
@@ -463,7 +466,7 @@ A potential whose energy is a sum of terms can also return
 which the `geodesic` loss needs;
 `calculate_conservative_forces_decomposed` computes the latter.
 
-The decorator {func}`~popcornn.potentials.register_potential` makes the
+The decorator {func}`~popcornn.potential.register_potential` makes the
 class usable by name, as in the example above; the name is
 case-insensitive. Save the class in a file of your own (here
 `my_potentials.py`), and import that file before building the run, so that the
@@ -473,8 +476,8 @@ decorator has run when the name is looked up:
 import my_potentials  # noqa: F401  (registers "double_well")
 from popcornn import Popcornn
 
-mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
-mep.optimize_path(
+reaction_path = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
+reaction_path.optimize_path(
     {
         "potential_params": {"name": "double_well", "height": 2.0},
         "integrator_params": {"loss_names": "pvre"},
@@ -497,7 +500,7 @@ does not subclass `BasePotential` raises `TypeError`.
 ## Your own path
 
 A path representation is a subclass of
-{class}`~popcornn.paths.base_path.BasePath` that implements
+{class}`~popcornn.path.base_path.BasePath` that implements
 `get_positions(time)`. It receives `time`, a tensor of shape `[N, 1]` with
 values of `t` in $[0, 1]$, and returns configurations of shape `[N, D]`.
 This example adds a trainable parabolic bend to the straight line:
@@ -505,8 +508,8 @@ This example adds a trainable parabolic bend to the straight line:
 ```python
 import torch
 
-from popcornn.paths import register_path
-from popcornn.paths.base_path import BasePath
+from popcornn.path import register_path
+from popcornn.path.base_path import BasePath
 
 
 @register_path("bend")
@@ -539,7 +542,7 @@ A representation must:
   boolean mask `self.fix_positions` (shape `[D]`), since `BasePath` does not
   do this for you.
 
-The decorator {func}`~popcornn.paths.register_path` makes the class usable by
+The decorator {func}`~popcornn.path.register_path` makes the class usable by
 name, as in the example above; the name is case-insensitive. Save the class
 in a file of your own (here `my_paths.py`), and import that file before
 building `Popcornn`, so that the decorator has run when the name is looked
@@ -549,12 +552,12 @@ up:
 import my_paths  # noqa: F401  (registers "bend")
 from popcornn import Popcornn
 
-mep = Popcornn(
+reaction_path = Popcornn(
     images=[[-0.558, 1.442], [0.623, 0.028]],
     path_params={"name": "bend"},
     device="cpu",
 )
-mep.optimize_path(
+reaction_path.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
         # max_batch caps the points per call of the path and potential; on a

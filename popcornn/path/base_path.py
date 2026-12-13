@@ -1,7 +1,7 @@
 """The base class of every path representation, and the container for a path evaluation.
 
 A path is the continuous curve of configurations from the reactant to the
-product that popcornn optimizes. :class:`~popcornn.paths.base_path.BasePath`
+product that popcornn optimizes. :class:`~popcornn.path.base_path.BasePath`
 evaluates it, attaches a potential to it and locates the transition state
 on it; subclasses only say how a configuration is computed from the path
 parameter. ``PATHS`` holds the path classes by name; ``register_path`` adds a
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from popcornn.potentials.base_potential import BasePotential, PotentialOutput
+from popcornn.potential.base_potential import BasePotential, PotentialOutput
 from popcornn.tools import Images, wrap_positions
 from popcornn.tools.registry import _builtin_names, _register_by_decorator
 
@@ -31,7 +31,7 @@ class PathOutput:
     """The configurations, and optionally energies and forces, of a path at a set of points.
 
     Fields that were not requested from
-    :meth:`BasePath.forward <popcornn.paths.base_path.BasePath.forward>` are None.
+    :meth:`BasePath.forward <popcornn.path.base_path.BasePath.forward>` are None.
     The shapes below are for the usual input of ``N`` values of the path
     parameter; a three-dimensional input ``[B, C, 1]`` gives ``[B, C, ...]``
     instead of ``[N, ...]``.
@@ -89,7 +89,7 @@ class BasePath(torch.nn.Module):
     - positions are wrapped into the cell for periodic systems;
     - ``ts_search`` locates the transition state (TS) on the path.
 
-    Paths are built by :func:`~popcornn.paths.get_path`. See
+    Paths are built by :func:`~popcornn.path.get_path`. See
     :ref:`adding your own path representation <adding-your-own-path-representation>`
     to write one.
 
@@ -204,7 +204,7 @@ class BasePath(torch.nn.Module):
         ----------
         potential : BasePotential
             The potential, for example from
-            :func:`~popcornn.potentials.get_potential`.
+            :func:`~popcornn.potential.get_potential`.
         """
         # TODO: assigning potential as a submodule causes its parameters
         # to leak into path.state_dict() — e.g., a NewtonNet potential
@@ -654,14 +654,14 @@ PATHS: dict[str, type[BasePath]] = {}
 BUILTIN_PATHS = _builtin_names(__package__, {"base_path"})
 """The built-in paths, each name with the module that defines it, which ``register_path`` cannot replace.
 
-A built-in path is named by its module in ``popcornn/paths/``: ``mlp.py`` is ``"mlp"``."""
+A built-in path is named by its module in ``popcornn/path/``: ``mlp.py`` is ``"mlp"``."""
 
 
 def register_path(name: str):
     r"""Make a path class usable by name, as a decorator.
 
     After registration, ``name`` works as ``path_params: {name: ...}`` and in
-    :func:`~popcornn.paths.get_path`. Names are case-insensitive. Import the
+    :func:`~popcornn.path.get_path`. Names are case-insensitive. Import the
     file that defines the class before building the run that uses the name,
     since names are looked up then (with ``Popcornn``, when it is created).
     Registering a user name again replaces the earlier class and logs a
@@ -673,7 +673,7 @@ def register_path(name: str):
     name : str
         The path's name. It cannot be a built-in name (``BUILTIN_PATHS``),
         unless the class is that built-in's own, defined in the module of that
-        name in ``popcornn/paths/``; this is how the built-in paths register
+        name in ``popcornn/path/``; this is how the built-in paths register
         themselves.
 
     Returns
@@ -698,8 +698,8 @@ def register_path(name: str):
     and built by name:
 
     >>> import torch
-    >>> from popcornn.paths import get_path, register_path
-    >>> from popcornn.paths.base_path import BasePath
+    >>> from popcornn.path import get_path, register_path
+    >>> from popcornn.path.base_path import BasePath
     >>> from popcornn.tools import process_images
     >>> @register_path("bent_line")
     ... class BentLine(BasePath):

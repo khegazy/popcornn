@@ -110,7 +110,7 @@ def _optimize(**integrator_params) -> tuple[torch.Tensor, torch.Tensor]:
     tuple[torch.Tensor, torch.Tensor]
         Positions at ``T_RECORD`` before and after optimizing, each [21, 39].
     """
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=IMAGES,
         path_params=PATH_PARAMS,
         device="cpu",
@@ -118,8 +118,8 @@ def _optimize(**integrator_params) -> tuple[torch.Tensor, torch.Tensor]:
         seed=PATH_SEED,
         quiet=True,
     )
-    start = mep.path(T_RECORD).positions.detach().clone()
-    mep.optimize_path(
+    start = reaction_path.path(T_RECORD).positions.detach().clone()
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "morse"},
             "integrator_params": {
@@ -131,7 +131,7 @@ def _optimize(**integrator_params) -> tuple[torch.Tensor, torch.Tensor]:
             "num_optimizer_iterations": NUM_ITERATIONS,
         }
     )
-    return start, mep.path(T_RECORD).positions.detach()
+    return start, reaction_path.path(T_RECORD).positions.detach()
 
 
 @pytest.fixture(scope="module")

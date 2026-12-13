@@ -23,7 +23,7 @@ import pytest
 import torch
 from torch.optim import lr_scheduler
 
-from popcornn import potentials
+from popcornn import potential
 from popcornn.integrator.envelopes import (
     BUILTIN_ENVELOPES,
     ENVELOPES,
@@ -33,7 +33,7 @@ from popcornn.integrator.envelopes import (
 from popcornn.loss import (
     BUILTIN_LOSSES,
     LOSSES,
-    PathLoss,
+    BaseLoss,
     pVRE,
     pVREMag,
     register_loss,
@@ -43,16 +43,16 @@ from popcornn.optimization import (
     SCHEDULERS,
     register_scheduler,
 )
-from popcornn.paths import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
-from popcornn.paths.base_path import BasePath
-from popcornn.potentials import (
+from popcornn.path import BUILTIN_PATHS, PATHS, Linear, get_path, register_path
+from popcornn.path.base_path import BasePath
+from popcornn.potential import (
     BUILTIN_POTENTIALS,
     POTENTIALS,
     get_potential,
     register_potential,
 )
-from popcornn.potentials.base_potential import BasePotential
-from popcornn.potentials.morse import Morse
+from popcornn.potential.base_potential import BasePotential
+from popcornn.potential.morse import Morse
 from popcornn.tools import process_images
 from tests import CPU, MB_ENDPOINTS
 
@@ -150,7 +150,7 @@ KINDS = [
         other_case="UMA",
         foreign=(("harmonic", Morse),),
         qualified=False,
-        reload_module="popcornn.potentials.sphere",
+        reload_module="popcornn.potential.sphere",
         lookup=_lookup_potential,
     ),
     Kind(
@@ -167,7 +167,7 @@ KINDS = [
         other_case="MLP",
         foreign=(("mlp", Linear),),
         qualified=False,
-        reload_module="popcornn.paths.linear",
+        reload_module="popcornn.path.linear",
         lookup=_lookup_path,
     ),
     Kind(
@@ -190,8 +190,8 @@ KINDS = [
             }
         ),
         folds_case=False,
-        expected="subclass of PathLoss",
-        make_value=_subclass(PathLoss),
+        expected="subclass of BaseLoss",
+        make_value=_subclass(BaseLoss),
         other_case="PVRE",
         foreign=(("vre", pVREMag), ("pvre_mag", pVRE)),
         qualified=True,
@@ -439,12 +439,12 @@ def test_a_built_in_potential_is_imported_when_first_used(monkeypatch):
     and returns the class that module registers. The module, its registration
     and its attribute of the package are put back after the test, since other
     tests hold the original class."""
-    module = "popcornn.potentials.sphere"
+    module = "popcornn.potential.sphere"
     original = importlib.import_module(module)
     monkeypatch.delitem(sys.modules, module)
     monkeypatch.delitem(POTENTIALS, "sphere")
-    monkeypatch.setattr(potentials, "sphere", original)
-    potential = _lookup_potential("sphere")
+    monkeypatch.setattr(potential, "sphere", original)
+    sphere = _lookup_potential("sphere")
     assert sys.modules[module] is not original
-    assert type(potential) is sys.modules[module].Sphere
+    assert type(sphere) is sys.modules[module].Sphere
     assert POTENTIALS["sphere"] is sys.modules[module].Sphere

@@ -8,7 +8,7 @@ from popcornn.loss import LOSSES, build_loss_terms, evaluate_loss_sum
 
 def test_single_loss_outputs_match_per_class():
     """Single-term ``evaluate_loss_sum`` reproduces the per-class
-    ``PathLoss.evaluate`` output (sanity-checks the registry
+    ``BaseLoss.evaluate`` output (sanity-checks the registry
     plumbing and the cache helper). Skips ``geodesic`` since it needs
     forces_decomposed which isn't part of this synthetic harness."""
     T = 100

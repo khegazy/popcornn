@@ -44,7 +44,7 @@ class Schwefel(BasePotential):
         ----------
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potentials.base_potential.BasePotential`.
+            :class:`~popcornn.potential.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
 

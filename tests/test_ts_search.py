@@ -21,10 +21,10 @@ from scipy.optimize import brentq
 
 from popcornn import Popcornn
 from popcornn.integrator import PathIntegrator, SamplesCache
-from popcornn.paths import get_path
-from popcornn.paths.base_path import BasePath
-from popcornn.potentials import get_potential
-from popcornn.potentials.base_potential import BasePotential, PotentialOutput
+from popcornn.path import get_path
+from popcornn.path.base_path import BasePath
+from popcornn.potential import get_potential
+from popcornn.potential.base_potential import BasePotential, PotentialOutput
 from popcornn.tools import process_images
 from popcornn.tools.images import Images
 from tests import IMAGES_DIR, TEST_SEED, starting_mesh
@@ -380,13 +380,13 @@ def test_ts_force_metrics_leave_out_fixed_atoms(capsys, cheap_integrator_params)
     frames[-1].positions[fixed] = frames[0].positions[fixed]
     for atoms in frames:
         atoms.set_constraint(FixAtoms(indices=fixed))
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=frames,
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
         dtype="float64",
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "morse"},
             "integrator_params": {
@@ -399,12 +399,12 @@ def test_ts_force_metrics_leave_out_fixed_atoms(capsys, cheap_integrator_params)
             "track_ts": True,
         }
     )
-    path = mep.path
+    path = reaction_path.path
     raw = path.ts_force.numpy().reshape(-1, 3)
     # The fixed atoms carry a large force, so the check below means something.
     assert np.linalg.norm(raw[fixed], axis=1).max() > 1.0
 
-    forces = mep.get_ts().get_forces()
+    forces = reaction_path.get_ts().get_forces()
     assert np.array_equal(forces[fixed], np.zeros((len(fixed), 3)))
     norm = np.linalg.norm(forces)
     fmax = np.linalg.norm(forces, axis=1).max()

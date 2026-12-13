@@ -30,7 +30,7 @@ class Repel(BasePotential):
     where :math:`r_{ij}` is the distance between atoms :math:`i` and :math:`j` in Å and
     :math:`r_{0,ij}` is the sum of their covalent radii from ``ase.data``. In
     periodic cells the sum runs over every periodic copy within ``cutoff``,
-    as in :class:`~popcornn.potentials.lennard_jones.LennardJones`, and the
+    as in :class:`~popcornn.potential.lennard_jones.LennardJones`, and the
     cutoff has a default (see ``cutoff`` below). These terms are the scaled
     interatomic coordinates of geodesic interpolation (Zhu et al., 2019).
     Their sum, returned as the energy, is unitless.
@@ -96,7 +96,7 @@ class Repel(BasePotential):
             stored in ``cutoff`` and logged.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potentials.base_potential.BasePotential`.
+            :class:`~popcornn.potential.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.alpha = alpha

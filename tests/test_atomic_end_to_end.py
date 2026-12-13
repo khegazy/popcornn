@@ -21,7 +21,7 @@ from ase.constraints import FixAtoms
 from ase.io import read, write
 
 from popcornn import Popcornn
-from popcornn.potentials.morse import Morse
+from popcornn.potential.morse import Morse
 from tests import IMAGES_DIR
 
 XYZ = str(IMAGES_DIR / "hard.xyz")  # process_images needs a str
@@ -77,19 +77,19 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     n_atoms = len(reference[0])
 
     # ---- Part A: one call per stage, so the path can be measured between them.
-    mep = Popcornn(**POPCORNN_KWARGS)
+    reaction_path = Popcornn(**POPCORNN_KWARGS)
     params_initial = {
-        name: p.detach().clone() for name, p in mep.path.named_parameters()
+        name: p.detach().clone() for name, p in reaction_path.path.named_parameters()
     }
-    d_min_initial = _min_interatomic_distance(mep.get_discrete_path())
+    d_min_initial = _min_interatomic_distance(reaction_path.get_discrete_path())
 
-    converged = mep.optimize_path(stage_repel)
+    converged = reaction_path.optimize_path(stage_repel)
     # [1] No threshold, so the stage hits its iteration cap.
     assert converged == [False], f"stage 1 returned {converged}"
     assert type(converged[0]) is bool
     # [2] Every parameter tensor moved, so the gradient reached every layer.
     params_after_repel = {
-        name: p.detach().clone() for name, p in mep.path.named_parameters()
+        name: p.detach().clone() for name, p in reaction_path.path.named_parameters()
     }
     assert params_after_repel.keys() == params_initial.keys()
     for name, before in params_initial.items():
@@ -101,23 +101,25 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     # error lowers it to 0.3854 Å, and a dead stage leaves it unchanged. No
     # margin: the claim is only that atoms separate, and the rise's size
     # depends on lr and N_ITERATIONS, while round-off is about 1e-15 Å.
-    d_min_after_repel = _min_interatomic_distance(mep.get_discrete_path())
+    d_min_after_repel = _min_interatomic_distance(reaction_path.get_discrete_path())
     assert d_min_after_repel > d_min_initial, (
         f"repel stage did not separate atoms: {d_min_initial:.4f} -> {d_min_after_repel:.4f} Å"
     )
 
-    converged = mep.optimize_path(stage_morse)
+    converged = reaction_path.optimize_path(stage_morse)
     assert converged == [False], f"stage 2 returned {converged}"
     # [2] Stage 2 trained the parameters stage 1 left, with Morse attached.
-    assert isinstance(mep.path.potential, Morse)
-    params_split = {name: p.detach().clone() for name, p in mep.path.named_parameters()}
+    assert isinstance(reaction_path.path.potential, Morse)
+    params_split = {
+        name: p.detach().clone() for name, p in reaction_path.path.named_parameters()
+    }
     for name, after in params_split.items():
         assert not torch.equal(params_after_repel[name], after), (
             f"stage 2 did not change {name}"
         )
 
     # [4] ASE path output. Check the length first so an empty list fails clearly.
-    frames = mep.get_discrete_path()
+    frames = reaction_path.get_discrete_path()
     assert len(frames) == POPCORNN_KWARGS["num_record_points"]
     for i, frame in enumerate(frames):
         assert isinstance(frame, Atoms)
@@ -146,11 +148,11 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     # ts_search a batch of candidates, so the two can round differently: worst
     # 3.2e-16 relative over starting meshes 0-9, so the limit is 5e-15. A stale
     # TS from stage 1 differs by about 1e-2 relative.
-    ts = mep.get_ts()
+    ts = reaction_path.get_ts()
     assert isinstance(ts, Atoms)
     assert np.isfinite(ts.positions).all()
     assert ts.get_potential_energy() == pytest.approx(
-        float(mep.path.ts_energy), rel=5e-15
+        float(reaction_path.path.ts_energy), rel=5e-15
     )
     assert ts.get_forces().shape == (n_atoms, 3)
     assert np.isfinite(ts.get_forces()).all()
@@ -180,13 +182,13 @@ def test_output_frames_keep_fixed_atoms(tmp_path):
     frames = read(XYZ, index=":")
     for atoms in frames:
         atoms.set_constraint(FixAtoms(indices=[16]))
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=frames,
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
         dtype="float64",
     )
-    output = mep.get_discrete_path(num_record_points=3)
+    output = reaction_path.get_discrete_path(num_record_points=3)
     for atoms in output:
         assert list(atoms.constraints[0].index) == [16]
     write(tmp_path / "path.xyz", output, format="extxyz")

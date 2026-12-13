@@ -1,6 +1,6 @@
 """Checks on your own ASE calculator, for the potentials that run its PyTorch model.
 
-:func:`~popcornn.potentials.get_potential` calls ``_native_name`` to find
+:func:`~popcornn.potential.get_potential` calls ``_native_name`` to find
 the potential that runs a calculator's model, and ``_check_native`` to
 compare that run with the calculator on the reactant.
 """

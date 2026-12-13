@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import torch
 
-from .base_loss import PathLoss, register_loss
+from .base_loss import BaseLoss, register_loss
 from .pvre import pVRE
 
 
 @register_loss("vre")
-class VRE(PathLoss):
+class VRE(BaseLoss):
     r"""The variational reaction energy (VRE) loss, :math:`\lVert \mathbf{F} \rVert \lVert \mathbf{v} \rVert`.
 
     The product of the force's and the velocity's Euclidean norms, in eV per
@@ -30,7 +30,7 @@ class VRE(PathLoss):
 
 
 @register_loss("vre_error")
-class VREError(PathLoss):
+class VREError(BaseLoss):
     r"""The variational error, ``vre`` minus ``pvre``.
 
     .. math::

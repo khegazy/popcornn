@@ -175,8 +175,10 @@ product = reactant.copy()
 product.positions[2] = [0.5, 5, 5]  # atom 2 crosses the cell boundary
 images = [reactant, product]
 
-mep = Popcornn(images=images, path_params={"name": "mlp"}, device="cpu")
-print(mep.images.positions[1, 6:])  # tensor([10.5000,  5.0000,  5.0000]): unwrapped
+reaction_path = Popcornn(images=images, path_params={"name": "mlp"}, device="cpu")
+print(
+    reaction_path.images.positions[1, 6:]
+)  # tensor([10.5000,  5.0000,  5.0000]): unwrapped
 print(product.positions[2])  # [0.5 5.  5. ]: your product is unchanged
 ```
 

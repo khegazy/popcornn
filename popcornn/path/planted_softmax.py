@@ -43,7 +43,7 @@ class PlantedSoftmax(BasePath):
     unit therefore wins on its own interval, of length :math:`2/(M - 1)` (half that
     for the first and last units). The output layer keeps PyTorch's random
     initialization, and all weights are trained freely afterwards. The
-    endpoints are fixed as in :class:`~popcornn.paths.MLP`, and
+    endpoints are fixed as in :class:`~popcornn.path.MLP`, and
     coordinates of fixed atoms follow the base path.
 
     It is selected with ``name: planted_softmax``; use ``mlp`` unless you are
@@ -69,10 +69,10 @@ class PlantedSoftmax(BasePath):
             training can sharpen them by growing :math:`w` and :math:`b`.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            :class:`~popcornn.paths.Linear`.
+            :class:`~popcornn.path.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.paths.base_path.BasePath` (and to the
+            :class:`~popcornn.path.base_path.BasePath` (and to the
             default base path).
         """
         super().__init__(**kwargs)

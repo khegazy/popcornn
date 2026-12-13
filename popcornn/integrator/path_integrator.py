@@ -289,15 +289,15 @@ class PathIntegrator:
             and velocities even if the path losses do not need them.
         device : torch.device or str, optional
             The device of the integration and its results. It must be the
-            path's device (for example ``mep.device`` for a ``Popcornn``
-            object ``mep``), or ``integrate_path`` raises ``ValueError``.
+            path's device (for example ``reaction_path.device`` for a ``Popcornn``
+            object ``reaction_path``), or ``integrate_path`` raises ``ValueError``.
             None leaves the choice to padaquad, which then uses a
             GPU when one is available, so on a machine with a GPU a path on
             the CPU needs ``device="cpu"``.
         dtype : torch.dtype, optional
             The floating-point type of the integration bounds, the mesh and
             hence the integral. It must be the path's dtype (for example
-            ``mep.dtype``), or ``integrate_path`` raises ``ValueError``. None
+            ``reaction_path.dtype``), or ``integrate_path`` raises ``ValueError``. None
             runs the integral in torch's default dtype (float32 unless
             changed), which suits a path in float32 only.
         initial_mesh : torch.Tensor or sequence, optional
@@ -478,7 +478,7 @@ class PathIntegrator:
         Parameters
         ----------
         path : BasePath
-            The path (a :class:`~popcornn.paths.base_path.BasePath`, for
+            The path (a :class:`~popcornn.path.base_path.BasePath`, for
             example ``Popcornn(...).path``), with its potential set, on this
             integrator's ``device`` and in its ``dtype``.
         t_init, t_final : float or torch.Tensor, default 0.0 and 1.0

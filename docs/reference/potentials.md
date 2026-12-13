@@ -1,6 +1,6 @@
 # Potentials
 
-A stage's potential is built by {func}`~popcornn.potentials.get_potential`
+A stage's potential is built by {func}`~popcornn.potential.get_potential`
 from the stage's `potential_params`: `name` (or, in Python, `calculator`) picks the class below, and every
 other key is passed to that class's constructor. The constructor's
 `Parameters` section on each class's page lists those keys.
@@ -9,31 +9,31 @@ other key is passed to that class's constructor. The constructor's
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potentials.get_potential
+   ~popcornn.potential.get_potential
 ```
 
 ## Built-in potentials
 
 Each class is selected by its name in a configuration, which is the name of
-its module in `popcornn/potentials/`:
+its module in `popcornn/potential/`:
 
 | Name | Class |
 | --- | --- |
-| `muller_brown` | {class}`~popcornn.potentials.muller_brown.MullerBrown` |
-| `wolfe_schlegel` | {class}`~popcornn.potentials.wolfe_schlegel.WolfeSchlegel` |
-| `schwefel` | {class}`~popcornn.potentials.schwefel.Schwefel` |
-| `sphere` | {class}`~popcornn.potentials.sphere.Sphere` |
-| `constant` | {class}`~popcornn.potentials.constant.Constant` |
-| `lennard_jones` | {class}`~popcornn.potentials.lennard_jones.LennardJones` |
-| `morse` | {class}`~popcornn.potentials.morse.Morse` |
-| `harmonic` | {class}`~popcornn.potentials.harmonic.Harmonic` |
-| `repel` | {class}`~popcornn.potentials.repel.Repel` |
-| `uma` | {class}`~popcornn.potentials.uma.UMA` |
-| `mace` | {class}`~popcornn.potentials.mace.MACE` |
-| `orb` | {class}`~popcornn.potentials.orb.Orb` |
-| `newtonnet` | {class}`~popcornn.potentials.newtonnet.NewtonNet` |
-| `leftnet` | {class}`~popcornn.potentials.leftnet.LeftNet` |
-| `ani` | {class}`~popcornn.potentials.ani.ANI` |
+| `muller_brown` | {class}`~popcornn.potential.muller_brown.MullerBrown` |
+| `wolfe_schlegel` | {class}`~popcornn.potential.wolfe_schlegel.WolfeSchlegel` |
+| `schwefel` | {class}`~popcornn.potential.schwefel.Schwefel` |
+| `sphere` | {class}`~popcornn.potential.sphere.Sphere` |
+| `constant` | {class}`~popcornn.potential.constant.Constant` |
+| `lennard_jones` | {class}`~popcornn.potential.lennard_jones.LennardJones` |
+| `morse` | {class}`~popcornn.potential.morse.Morse` |
+| `harmonic` | {class}`~popcornn.potential.harmonic.Harmonic` |
+| `repel` | {class}`~popcornn.potential.repel.Repel` |
+| `uma` | {class}`~popcornn.potential.uma.UMA` |
+| `mace` | {class}`~popcornn.potential.mace.MACE` |
+| `orb` | {class}`~popcornn.potential.orb.Orb` |
+| `newtonnet` | {class}`~popcornn.potential.newtonnet.NewtonNet` |
+| `leftnet` | {class}`~popcornn.potential.leftnet.LeftNet` |
+| `ani` | {class}`~popcornn.potential.ani.ANI` |
 
 ## Analytic surfaces
 
@@ -45,11 +45,11 @@ and energies are unitless.
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potentials.muller_brown.MullerBrown
-   ~popcornn.potentials.wolfe_schlegel.WolfeSchlegel
-   ~popcornn.potentials.schwefel.Schwefel
-   ~popcornn.potentials.sphere.Sphere
-   ~popcornn.potentials.constant.Constant
+   ~popcornn.potential.muller_brown.MullerBrown
+   ~popcornn.potential.wolfe_schlegel.WolfeSchlegel
+   ~popcornn.potential.schwefel.Schwefel
+   ~popcornn.potential.sphere.Sphere
+   ~popcornn.potential.constant.Constant
 ```
 
 ## Pair potentials
@@ -61,10 +61,10 @@ usual first stage uses to remove atom clashes.
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potentials.lennard_jones.LennardJones
-   ~popcornn.potentials.morse.Morse
-   ~popcornn.potentials.harmonic.Harmonic
-   ~popcornn.potentials.repel.Repel
+   ~popcornn.potential.lennard_jones.LennardJones
+   ~popcornn.potential.morse.Morse
+   ~popcornn.potential.harmonic.Harmonic
+   ~popcornn.potential.repel.Repel
 ```
 
 ## Machine-learned interatomic potentials
@@ -76,28 +76,28 @@ Wrappers of MLIPs, which need their own package installed (see
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potentials.uma.UMA
-   ~popcornn.potentials.mace.MACE
-   ~popcornn.potentials.orb.Orb
-   ~popcornn.potentials.newtonnet.NewtonNet
-   ~popcornn.potentials.leftnet.LeftNet
-   ~popcornn.potentials.ani.ANI
+   ~popcornn.potential.uma.UMA
+   ~popcornn.potential.mace.MACE
+   ~popcornn.potential.orb.Orb
+   ~popcornn.potential.newtonnet.NewtonNet
+   ~popcornn.potential.leftnet.LeftNet
+   ~popcornn.potential.ani.ANI
 ```
 
 ## Your own potential
 
-Subclass {class}`~popcornn.potentials.base_potential.BasePotential` and
+Subclass {class}`~popcornn.potential.base_potential.BasePotential` and
 register it with the decorator
-{func}`~popcornn.potentials.register_potential` to use it by name (see
+{func}`~popcornn.potential.register_potential` to use it by name (see
 {ref}`adding-your-own-potential`).
 
 ```{eval-rst}
 .. autosummary::
    :toctree: generated
 
-   ~popcornn.potentials.base_potential.BasePotential
-   ~popcornn.potentials.base_potential.PotentialOutput
-   ~popcornn.potentials.register_potential
-   ~popcornn.potentials.base_potential.POTENTIALS
-   ~popcornn.potentials.base_potential.BUILTIN_POTENTIALS
+   ~popcornn.potential.base_potential.BasePotential
+   ~popcornn.potential.base_potential.PotentialOutput
+   ~popcornn.potential.register_potential
+   ~popcornn.potential.base_potential.POTENTIALS
+   ~popcornn.potential.base_potential.BUILTIN_POTENTIALS
 ```

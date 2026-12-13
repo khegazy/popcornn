@@ -90,7 +90,7 @@ class Orb(BasePotential):
             energy either way.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potentials.base_potential.BasePotential`. The
+            :class:`~popcornn.potential.base_potential.BasePotential`. The
             model is loaded in ``dtype`` and on ``device``.
 
         Raises

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import torch
 
-from .base_loss import PathLoss, register_loss
+from .base_loss import BaseLoss, register_loss
 
 
 @register_loss("pvre")
-class pVRE(PathLoss):
+class pVRE(BaseLoss):
     r"""The projected VRE (pVRE) loss, :math:`|\mathbf{v} \cdot \mathbf{F}|`.
 
     The absolute value of the force's projection on the velocity, which is
@@ -42,7 +42,7 @@ class pVRE(PathLoss):
 
 
 @register_loss("pvre_mag")
-class pVREMag(PathLoss):
+class pVREMag(BaseLoss):
     r"""The norm of the coordinate-wise product, :math:`\lVert \mathbf{v} \odot \mathbf{F} \rVert_2`.
 
     Each coordinate of the velocity is multiplied by the same coordinate of
@@ -60,7 +60,7 @@ class pVREMag(PathLoss):
 
 
 @register_loss("pvre_squared")
-class pVRESquared(PathLoss):
+class pVRESquared(BaseLoss):
     r"""The squared pVRE loss, :math:`(\mathbf{v} \cdot \mathbf{F})^2`.
 
     Zero exactly where ``pvre`` is (where the force is perpendicular to the
@@ -83,7 +83,7 @@ class pVRESquared(PathLoss):
 
 
 @register_loss("pvre_huber")
-class pVREHuber(PathLoss):
+class pVREHuber(BaseLoss):
     r"""The Huber loss of :math:`s = \mathbf{v} \cdot \mathbf{F}`.
 
     .. math::
@@ -135,7 +135,7 @@ class pVREHuber(PathLoss):
 
 
 @register_loss("pvre_pseudo_huber")
-class pVREPseudoHuber(PathLoss):
+class pVREPseudoHuber(BaseLoss):
     r"""The pseudo-Huber loss of :math:`s = \mathbf{v} \cdot \mathbf{F}`.
 
     .. math::

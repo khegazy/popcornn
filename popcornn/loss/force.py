@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import torch
 
-from .base_loss import PathLoss, register_loss
+from .base_loss import BaseLoss, register_loss
 
 
 @register_loss("F_mag")
-class ForceMagnitude(PathLoss):
+class ForceMagnitude(BaseLoss):
     r"""The Euclidean norm of the force over all coordinates, :math:`\lVert \mathbf{F} \rVert_2`.
 
     In eV/Å for atomic systems.

@@ -39,7 +39,7 @@ def _builtin_names(package: str, exclude: set[str]) -> dict[str, str]:
     Parameters
     ----------
     package : str
-        The dotted name of the package, for example ``"popcornn.paths"``.
+        The dotted name of the package, for example ``"popcornn.path"``.
         It must already be imported or being imported.
     exclude : set of str
         The modules that are not components, such as the base class's.
@@ -49,7 +49,7 @@ def _builtin_names(package: str, exclude: set[str]) -> dict[str, str]:
     dict of str to str
         The config name of each built-in, which is its module's name
         (``uma.py`` is ``"uma"``), and the dotted name of that module
-        (``"popcornn.potentials.uma"``).
+        (``"popcornn.potential.uma"``).
     """
     folders = importlib.util.find_spec(package).submodule_search_locations
     return {
@@ -133,7 +133,7 @@ def _register(
         Whether ``value`` is of the kind the caller accepts.
     expected : str
         What ``value`` must be, for the error when it is not, for example
-        ``"the decorated class must be a subclass of PathLoss"``.
+        ``"the decorated class must be a subclass of BaseLoss"``.
     caller : str
         The name of the calling registration function, which starts every
         message.

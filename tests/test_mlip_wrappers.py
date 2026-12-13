@@ -12,7 +12,7 @@ import pytest
 import torch
 from ase.build import molecule
 
-from popcornn.potentials import get_potential
+from popcornn.potential import get_potential
 from popcornn.tools import process_images
 
 CPU = torch.device("cpu")
@@ -457,7 +457,7 @@ def test_orb_in_float32(orb_weights):
 
 def test_orb_on_a_path(orb_weights):
     """On an MLP path, a loss of the energies and forces backpropagates to the path's weights only."""
-    from popcornn.paths import get_path  # noqa: PLC0415
+    from popcornn.path import get_path  # noqa: PLC0415
 
     name = "orb-v3-conservative-20-omat"
     reactant = molecule("CH3CH2OH")

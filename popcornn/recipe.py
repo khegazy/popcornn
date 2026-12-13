@@ -20,7 +20,7 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
 from popcornn.popcornn import Popcornn
-from popcornn.potentials.calculator import _native_name
+from popcornn.potential.calculator import _native_name
 
 if TYPE_CHECKING:
     from ase.calculators.calculator import BaseCalculator
@@ -109,8 +109,8 @@ def default_stages(
     ...     {"name": "uma", "model_name": "uma-s-1p1", "task_name": "omol"}
     ... )
     >>> stages[1]["optimizer_params"]["optimizer"]["lr"] = 0.001
-    >>> mep = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})  # doctest: +SKIP
-    >>> converged = mep.optimize_path(*stages)  # doctest: +SKIP
+    >>> reaction_path = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})  # doctest: +SKIP
+    >>> converged = reaction_path.optimize_path(*stages)  # doctest: +SKIP
     """
     if not isinstance(potential_params, Mapping):
         raise TypeError(
@@ -307,7 +307,7 @@ def find_ts(
     # intermediate is the reactant at its positions, so that its info,
     # constraints and tags match the endpoints' as process_images requires.
     popcornn_kwargs.setdefault("path_params", {"name": "mlp"})
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[
             reactant.copy(),
             *(
@@ -320,17 +320,17 @@ def find_ts(
     )
     stages = default_stages(
         {"calculator": calculator},
-        device=mep.device,
+        device=reaction_path.device,
         num_optimizer_iterations=num_optimizer_iterations,
         max_batch=max_batch,
     )
-    with mep._log_outputs():
+    with reaction_path._log_outputs():
         for name, endpoint in (("reactant", reactant), ("product", product)):
             _check_endpoint(name, endpoint, calculator)
 
-    converged = mep.optimize_path(*stages)
-    found = mep.path.ts_time is not None
-    with mep._log_outputs():
+    converged = reaction_path.optimize_path(*stages)
+    found = reaction_path.path.ts_time is not None
+    with reaction_path._log_outputs():
         if not found:
             logger.warning(
                 "No transition state: the final path has no peak between the "
@@ -340,7 +340,7 @@ def find_ts(
                 "see 'When there is no TS' in the user guide."
             )
         elif not converged[-1]:
-            force = mep.path.ts_metrics()["ts_force_norm"]
+            force = reaction_path.path.ts_metrics()["ts_force_norm"]
             logger.warning(
                 f"The TS stage ran all {num_optimizer_iterations} iterations "
                 "without reaching its threshold (TS force norm "
@@ -351,10 +351,10 @@ def find_ts(
 
     # The path first and the TS last: the calculator caches the results of its
     # last call, which then belong to the TS that carries it.
-    path = _path_frames(mep, calculator)
+    path = _path_frames(reaction_path, calculator)
     if not found:
         return None, path
-    ts = mep.get_ts()
+    ts = reaction_path.get_ts()
     # get_ts stores dx/dt, the path's tangent, as velocities; ASE would read
     # them as physical velocities (and write them as momenta), so drop them.
     ts.set_momenta(None)
@@ -441,20 +441,20 @@ def _at_positions(reactant, image, index):
     return copy
 
 
-def _path_frames(mep, calculator):
+def _path_frames(reaction_path, calculator):
     """Return the path as ``ase.Atoms``, each with its energy and forces from the calculator.
 
-    The path is evaluated at ``mep.num_record_points`` evenly spaced values
-    of ``t``. Each frame is a copy of ``mep.images.template`` at the path's
+    The path is evaluated at ``reaction_path.num_record_points`` evenly spaced values
+    of ``t``. Each frame is a copy of ``reaction_path.images.template`` at the path's
     positions; the calculator computes its energy and forces (raw, as the
     calculator returns them), which are then frozen in a
     ``SinglePointCalculator``, so that every frame keeps its own.
     """
-    n_atoms = len(mep.images.template)
-    positions = np.array(mep.get_discrete_path(output_ase_atoms=False))
+    n_atoms = len(reaction_path.images.template)
+    positions = np.array(reaction_path.get_discrete_path(output_ase_atoms=False))
     frames = []
     for frame_positions in positions.reshape(-1, n_atoms, 3):
-        frame = mep.images.template.copy()
+        frame = reaction_path.images.template.copy()
         frame.positions = frame_positions
         frame.calc = calculator
         energy = frame.get_potential_energy()

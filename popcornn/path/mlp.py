@@ -218,10 +218,10 @@ class MLP(BasePath):
             about 10 or more gives each hidden unit its own range of ``t``.
         base : BasePath or None, default None
             The path the correction is added to. If None, the straight line,
-            :class:`~popcornn.paths.Linear`.
+            :class:`~popcornn.path.Linear`.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.paths.base_path.BasePath` (and to the
+            :class:`~popcornn.path.base_path.BasePath` (and to the
             default base path).
 
         Raises

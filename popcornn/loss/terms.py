@@ -25,11 +25,11 @@ import torch
 
 from popcornn.optimization.scheduler import ScheduledValue
 
-from .base_loss import LOSSES, PathLoss
+from .base_loss import LOSSES, BaseLoss
 
 if TYPE_CHECKING:
     from popcornn.integrator import PathIntegrator, SamplesCache
-    from popcornn.paths.base_path import BasePath
+    from popcornn.path.base_path import BasePath
 
 # _resolve_variables returns exactly these keys.
 LOSS_VARIABLES = (
@@ -61,7 +61,7 @@ class LossTerm:
     ----------
     name : str
         The loss's name in ``LOSSES``.
-    loss : PathLoss
+    loss : BaseLoss
         The loss, built with its constructor arguments.
     scale : ScheduledValue
         The weight; its ``value`` is the weight at the current optimizer
@@ -69,7 +69,7 @@ class LossTerm:
     """
 
     name: str
-    loss: PathLoss
+    loss: BaseLoss
     scale: ScheduledValue
 
 

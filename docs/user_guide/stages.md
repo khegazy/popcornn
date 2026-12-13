@@ -47,11 +47,11 @@ Each stage starts from the path the previous one ended with, and builds its
 own potential, integrator and optimizer. The common pattern is a stage that
 removes atom clashes, followed by a stage on a machine-learned interatomic
 potential ({term}`MLIP`) that finds the TS. This is
-`examples/configs/gg3.yaml` written in Python, with `mep` a `Popcornn`
+`examples/configs/gg3.yaml` written in Python, with `reaction_path` a `Popcornn`
 object built from the images:
 
 ```python
-mep.optimize_path(
+reaction_path.optimize_path(
     {
         # stage 1: cheap repulsive geodesic interpolation
         "potential_params": {"name": "repel"},

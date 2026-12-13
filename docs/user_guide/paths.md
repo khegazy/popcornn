@@ -37,9 +37,9 @@ initialization_params:
 
 | `name` | Class | Trainable | Use it for |
 | --- | --- | --- | --- |
-| `mlp` | {class}`~popcornn.paths.MLP` | yes | Every run. It is the representation of the shipped examples and of the {ref}`convergence recipe <convergence>`. |
-| `linear` | {class}`~popcornn.paths.Linear` | no | Evaluating the straight line between reactant and product. It cannot be optimized. |
-| `soft_one_hot`, `planted_softmax` | {class}`~popcornn.paths.SoftOneHot`, {class}`~popcornn.paths.PlantedSoftmax` | yes | Experiments that compare representations. |
+| `mlp` | {class}`~popcornn.path.MLP` | yes | Every run. It is the representation of the shipped examples and of the {ref}`convergence recipe <convergence>`. |
+| `linear` | {class}`~popcornn.path.Linear` | no | Evaluating the straight line between reactant and product. It cannot be optimized. |
+| `soft_one_hot`, `planted_softmax` | {class}`~popcornn.path.SoftOneHot`, {class}`~popcornn.path.PlantedSoftmax` | yes | Experiments that compare representations. |
 
 (linear)=
 ### `linear`
@@ -57,8 +57,8 @@ straight line:
 
 ```python
 import torch
-from popcornn.paths import get_path
-from popcornn.potentials import get_potential
+from popcornn.path import get_path
+from popcornn.potential import get_potential
 from popcornn.tools import process_images
 
 cpu, dtype = torch.device("cpu"), torch.float64
@@ -104,7 +104,7 @@ layers; `depth: 2` is one hidden layer: `Linear(1, width)`, the activation,
 `Linear(width, D)`), `activation` (the name of an elementwise activation in
 `torch.nn`, such as `gelu`, `tanh`, `silu` or `elu`, case-insensitive;
 another name raises `ValueError`, which lists the names) and `kappa`; see
-{class}`~popcornn.paths.MLP` for their defaults.
+{class}`~popcornn.path.MLP` for their defaults.
 
 - **The defaults are calibrated together**, so that $\sigma_{\min} \approx 1$
   at the middle of the path (see {ref}`sigma-min-calibration`). The
@@ -258,15 +258,17 @@ To set `threshold` for your own path settings:
 
    from popcornn import Popcornn
 
-   mep = Popcornn(
+   reaction_path = Popcornn(
        images=[[-0.558, 1.442], [0.623, 0.028]],  # your images
        path_params={"name": "mlp", "depth": 3},  # your path_params
        device="cpu",
        quiet=True,
    )
-   path = mep.path
+   path = reaction_path.path
    params = {name: p for name, p in path.named_parameters() if p.requires_grad}
-   t = torch.tensor([[0.5]], dtype=mep.dtype, device=mep.device)  # the midpoint
+   t = torch.tensor(
+       [[0.5]], dtype=reaction_path.dtype, device=reaction_path.device
+   )  # the midpoint
    jac = jacrev(lambda p: functional_call(path, p, (t,)).positions[0])(params)
    J = torch.cat([j.reshape(j.shape[0], -1) for j in jac.values()], dim=1)  # [D, P]
    J = J[J.abs().sum(dim=1) > 0]  # leave out fixed atoms, whose rows are zero

@@ -14,7 +14,7 @@ in ``from popcornn.loss import pVRE``.
 
 from __future__ import annotations
 
-from .base_loss import BUILTIN_LOSSES, LOSSES, PathLoss, register_loss
+from .base_loss import BUILTIN_LOSSES, LOSSES, BaseLoss, register_loss
 from .energy import Energy
 from .force import ForceMagnitude
 from .geodesic import Geodesic

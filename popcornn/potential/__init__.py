@@ -1,7 +1,7 @@
 """Potentials: the analytic test surfaces, pair potentials and machine-learned interatomic potentials popcornn can optimize a path on.
 
-:func:`~popcornn.potentials.get_potential` builds one by name, and
-:func:`~popcornn.potentials.register_potential` adds your own. The
+:func:`~popcornn.potential.get_potential` builds one by name, and
+:func:`~popcornn.potential.register_potential` adds your own. The
 :ref:`potentials page <built-in-analytic-potentials>` lists the built-in ones with their
 configuration keys and installation notes.
 """
@@ -20,7 +20,7 @@ def get_potential(name=None, calculator=None, **kwargs):
     A built-in potential's module is imported only when it is requested, so
     the packages of the machine-learned interatomic potentials (MLIPs) need to
     be installed only for the ones you use. A potential of your own, added with
-    :func:`~popcornn.potentials.register_potential`, is found by the name you
+    :func:`~popcornn.potential.register_potential`, is found by the name you
     gave it, once the file that defines it has been imported.
 
     Parameters
@@ -79,7 +79,7 @@ def get_potential(name=None, calculator=None, **kwargs):
     gradients (a path passes the potential positions that do).
 
     >>> import torch
-    >>> from popcornn.potentials import get_potential
+    >>> from popcornn.potential import get_potential
     >>> from popcornn.tools import process_images
     >>> images = process_images(
     ...     [[0.62, 0.03], [-0.56, 1.44]], device="cpu", dtype=torch.float64

@@ -71,7 +71,7 @@ from popcornn.integrator import PathIntegrator
 from tests import IMAGES_DIR, REFERENCE_TOL, TEST_SEED, make_path, starting_mesh
 
 if TYPE_CHECKING:
-    from popcornn.paths import MLP
+    from popcornn.path import MLP
 
 # Test system: (image file, potential name), as make_path takes them.
 SYSTEMS = {

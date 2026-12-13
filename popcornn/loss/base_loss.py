@@ -2,7 +2,7 @@ r"""The base class of the path losses, and their registry.
 
 A path loss is a quantity evaluated at each point of the path whose integral
 over the path parameter ``t`` is the loss of a stage, for example
-:math:`|\mathbf{F} \cdot \mathbf{v}|` (``pvre``). ``PathLoss`` is the base class of
+:math:`|\mathbf{F} \cdot \mathbf{v}|` (``pvre``). ``BaseLoss`` is the base class of
 every one: a subclass computes its value from a dict of path quantities (the
 variables of ``LOSS_VARIABLES``) and never reads the path itself. ``LOSSES``
 holds the path losses by name; ``register_loss`` adds a user's own, and
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class PathLoss(ABC):
+class BaseLoss(ABC):
     """The base class of path losses: a quantity evaluated at each point of the path.
 
     A subclass names the variables it reads in ``requires``, a tuple of
@@ -59,7 +59,7 @@ class PathLoss(ABC):
         ...
 
 
-LOSSES: dict[str, type[PathLoss]] = {}
+LOSSES: dict[str, type[BaseLoss]] = {}
 """Every path loss class by its name in a config: the built-in ones, each added when its module is imported, and those added with ``register_loss``."""
 BUILTIN_LOSSES: dict[str, str] = {}
 """The built-in path losses, each name with the module and qualified name of its class, which ``register_loss`` cannot replace.
@@ -101,7 +101,7 @@ def register_loss(name: str):
     TypeError
         If ``name`` is not a str (also when the decorator is written without
         the name, ``@register_loss``), or the decorated class is not a
-        subclass of ``PathLoss``.
+        subclass of ``BaseLoss``.
     ValueError
         If ``name`` is a built-in loss's name and the class is not that
         built-in's own.
@@ -112,9 +112,9 @@ def register_loss(name: str):
     to ``pvre``:
 
     >>> import torch
-    >>> from popcornn.loss import PathLoss, build_loss_terms, register_loss
+    >>> from popcornn.loss import BaseLoss, build_loss_terms, register_loss
     >>> @register_loss("speed")
-    ... class Speed(PathLoss):
+    ... class Speed(BaseLoss):
     ...     requires = ("velocities",)
     ...     def evaluate(self, variables):
     ...         return torch.linalg.norm(variables["velocities"], dim=-1, keepdim=True)
@@ -127,6 +127,6 @@ def register_loss(name: str):
         kind="loss",
         registry=LOSSES,
         builtins=BUILTIN_LOSSES,
-        base=PathLoss,
+        base=BaseLoss,
         logger=logger,
     )

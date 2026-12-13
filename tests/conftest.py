@@ -20,13 +20,13 @@ from pathlib import Path
 import pytest
 import torch
 
-from popcornn import potentials
 from popcornn.integrator import PathIntegrator
 from popcornn.integrator.envelopes import ENVELOPES
 from popcornn.loss import LOSSES
 from popcornn.optimization import SCHEDULERS
-from popcornn.paths import PATHS
-from popcornn.potentials import POTENTIALS
+from popcornn.path import PATHS
+from popcornn.potential import POTENTIALS
+from popcornn.potential.calculator import _NATIVE_CALCULATORS
 from tests import (
     IMAGES_DIR,
     MB_IMAGES,
@@ -167,7 +167,7 @@ def native_lennard_jones(monkeypatch):
     Its native potential is ``NativeLennardJones``. Undone after the test.
     """
     monkeypatch.setitem(
-        potentials.calculator._NATIVE_CALCULATORS,
+        _NATIVE_CALCULATORS,
         ("tests", "PopcornnLennardJonesCalculator"),
         "test_lennard_jones",
     )

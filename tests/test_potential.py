@@ -16,9 +16,9 @@ from ase.mep import interpolate
 from ase.neighborlist import NeighborList
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 
-from popcornn.paths import get_path
-from popcornn.potentials import get_potential, register_potential
-from popcornn.potentials.base_potential import (
+from popcornn.path import get_path
+from popcornn.potential import get_potential, register_potential
+from popcornn.potential.base_potential import (
     BasePotential,
     PotentialOutput,
 )
@@ -904,7 +904,7 @@ def test_uma_by_name_leaves_missing_charge_and_spin_to_fairchem(info):
 @pytest.mark.slow
 def test_uma_by_name_runs_a_slab_with_mixed_pbc():
     """fairchem-core 2.21.0 and later run mixed pbc, such as a slab's [True, True, False]; by name, UMA matches fairchem's calculator."""
-    from popcornn.potentials.uma import _FAIRCHEM_MIXED_PBC  # noqa: PLC0415
+    from popcornn.potential.uma import _FAIRCHEM_MIXED_PBC  # noqa: PLC0415
 
     version = importlib.metadata.version("fairchem-core")
     if tuple(int(part) for part in version.split(".")[:2]) < _FAIRCHEM_MIXED_PBC:
@@ -942,7 +942,7 @@ def test_uma_by_name_runs_a_slab_with_mixed_pbc():
 
 def test_uma_mixed_pbc_raises_on_fairchem_that_cannot_run_it(monkeypatch):
     """Before 2.21.0, fairchem's UMA asserts at its first evaluation that pbc is all True or all False; popcornn raises ValueError when the potential is built, before any model is loaded."""
-    from popcornn.potentials import uma  # noqa: PLC0415
+    from popcornn.potential import uma  # noqa: PLC0415
 
     version = importlib.metadata.version
     monkeypatch.setattr(
@@ -1008,9 +1008,11 @@ def test_registered_potential_is_found_and_runs_in_a_stage(
     for name in ("test_bowl", "TEST_BOWL"):
         potential = get_potential(name, images=images, device=CPU, dtype=torch.float64)
         assert type(potential) is RegisteredBowl
-    mep = mb_popcornn(quiet=True)
-    mep.optimize_path(mb_stage(cheap_integrator_params, potential="Test_Bowl"))
-    assert type(mep.path.potential) is RegisteredBowl
+    reaction_path = mb_popcornn(quiet=True)
+    reaction_path.optimize_path(
+        mb_stage(cheap_integrator_params, potential="Test_Bowl")
+    )
+    assert type(reaction_path.path.potential) is RegisteredBowl
 
 
 @pytest.mark.parametrize("name", ["left", "escaip", "chgnet"])

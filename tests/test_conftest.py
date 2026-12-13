@@ -108,7 +108,7 @@ def test_max_batch_passed_by_position_is_read_by_the_guard():
 
 def test_unpinned_max_batch_is_refused_through_popcornn(cheap_integrator_params):
     """Integrators that Popcornn builds from integrator_params are guarded too."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
@@ -118,7 +118,7 @@ def test_unpinned_max_batch_is_refused_through_popcornn(cheap_integrator_params)
     integrator_params = {**cheap_integrator_params, "loss_names": "pvre"}
     del integrator_params["max_batch"]
     with pytest.raises(RuntimeError, match="unpinned_max_batch"):
-        mep.optimize_path(
+        reaction_path.optimize_path(
             {
                 "potential_params": {"name": "muller_brown"},
                 "integrator_params": integrator_params,

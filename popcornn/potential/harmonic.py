@@ -50,7 +50,7 @@ class Harmonic(BasePotential):
             0.88 at ``r_max - 2 * skin`` and 0.12 at ``r_max + 2 * skin``.
         **kwargs
             ``images``, ``device`` and ``dtype``, passed to
-            :class:`~popcornn.potentials.base_potential.BasePotential`.
+            :class:`~popcornn.potential.base_potential.BasePotential`.
         """
         super().__init__(**kwargs)
         self.r_max = r_max

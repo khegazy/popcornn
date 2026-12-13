@@ -110,7 +110,7 @@ Which popcornn output is which:
   `ts_force_norm` in the stage-end line and the metrics file, and
   `ts_force_norm` in `BasePath.ts_metrics()`.
 - **fmax:** the path's `ts_force_mag` attribute after a TS search
-  (`mep.path.ts_force_mag`), which no table column shows. For the
+  (`reaction_path.path.ts_force_mag`), which no table column shows. For the
   two-dimensional analytic potentials, which have no atoms, it is the norm
   of the whole force instead.
 - **Neither:** `threshold` and the `grad` column are a {term}`gradient
@@ -130,7 +130,7 @@ the fixed atoms, and the two numbers can be computed from it as well:
 ```python
 import numpy as np
 
-forces = mep.get_ts().get_forces()  # fixed atoms zeroed
+forces = reaction_path.get_ts().get_forces()  # fixed atoms zeroed
 force_norm = np.linalg.norm(forces)  # ts_force_norm; compare with F2_target
 fmax = np.linalg.norm(forces, axis=1).max()  # ts_force_mag; NEB or Sella fmax
 ```
@@ -438,10 +438,10 @@ and the stage always runs all `num_optimizer_iterations`. Use it for:
 stage, `False` if the stage ran all its `num_optimizer_iterations` (always
 `False` when the check is off). `True` does not mean that a TS was found:
 the stage-end line shows `barrier=—` when the final path has no TS. The
-same list is kept as `mep.converged`, so it can be stored with the path:
+same list is kept as `reaction_path.converged`, so it can be stored with the path:
 
 ```python
-converged = mep.optimize_path(stage0, stage1)
+converged = reaction_path.optimize_path(stage0, stage1)
 if not converged[-1]:
     print("The last stage reached its iteration limit.")
 ```

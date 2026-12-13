@@ -41,7 +41,7 @@ def _no_ts_stage(integrator_params: dict) -> dict:
 
 
 def test_optimize_path_returns_ts_image(cheap_integrator_params):
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={
             "name": "mlp",
@@ -52,7 +52,7 @@ def test_optimize_path_returns_ts_image(cheap_integrator_params):
         device="cpu",
         dtype="float64",
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "muller_brown"},
             "integrator_params": {
@@ -65,15 +65,15 @@ def test_optimize_path_returns_ts_image(cheap_integrator_params):
             "num_optimizer_iterations": 10,
         },
     )
-    ts_image = mep.get_ts(output_ase_atoms=False)
+    ts_image = reaction_path.get_ts(output_ase_atoms=False)
     assert ts_image is not None
-    assert mep.path.ts_time is not None
-    ts_t = float(mep.path.ts_time)
+    assert reaction_path.path.ts_time is not None
+    ts_t = float(reaction_path.path.ts_time)
     assert 0.0 < ts_t < 1.0, f"ts_time {ts_t} outside (0, 1)"
     # The saddle predicted on a barely-trained path won't be accurate, but
     # it must at least be a real Tensor with finite contents.
-    assert torch.isfinite(mep.path.ts_energy).all()
-    assert torch.isfinite(mep.path.ts_force).all()
+    assert torch.isfinite(reaction_path.path.ts_energy).all()
+    assert torch.isfinite(reaction_path.path.ts_force).all()
 
 
 @pytest.mark.parametrize(
@@ -101,13 +101,13 @@ def test_stage_end_search_tolerances(
         return integrate_path(self, *args, **kwargs)
 
     monkeypatch.setattr(PathIntegrator, "integrate_path", recorded)
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8},
         device="cpu",
         dtype="float64",
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "muller_brown"},
             "integrator_params": {
@@ -120,13 +120,13 @@ def test_stage_end_search_tolerances(
         },
     )
     assert calls == [stage, stage, search]
-    assert mep.path.ts_time is not None
+    assert reaction_path.path.ts_time is not None
 
 
 def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
     """A run whose path has no TS completes; the stage-end line and the metrics
     file show no TS, and ``get_ts`` raises."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=NO_TS_IMAGES,
         path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
         track_ts=True,
@@ -134,7 +134,7 @@ def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
         dtype="float64",
         log_path=str(tmp_path),
     )
-    mep.optimize_path(_no_ts_stage(cheap_integrator_params))
+    reaction_path.optimize_path(_no_ts_stage(cheap_integrator_params))
 
     screen = capsys.readouterr().out.splitlines()
     assert screen[-1].startswith("stage 0 done")
@@ -147,7 +147,7 @@ def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
         assert row["barrier"] is None
         assert row["ts_force_norm"] is None
     with pytest.raises(ValueError, match=NO_TS_MESSAGE):
-        mep.get_ts()
+        reaction_path.get_ts()
 
 
 @pytest.mark.parametrize("system", ["sphere_2d", "lj_dimer"])

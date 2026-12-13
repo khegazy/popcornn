@@ -130,7 +130,7 @@ to that audience.
     - another documented object, by the path it is documented at in the
       {doc}`/reference/index` (the package that re-exports it, otherwise its
       module): ``` :class:`~popcornn.integrator.PathIntegrator` ```,
-      ``` :func:`~popcornn.paths.get_path` ```,
+      ``` :func:`~popcornn.path.get_path` ```,
       ``` :meth:`~popcornn.Popcornn.optimize_path` ```,
       ``` :data:`~popcornn.loss.base_loss.LOSSES` ```. The `~` shows
       only the last part of the name; give your own text with

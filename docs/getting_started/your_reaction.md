@@ -218,7 +218,7 @@ To change a setting of the recipe, run its stages through `Popcornn` yourself; t
 ```python
 from popcornn import Popcornn, default_stages
 
-mep = Popcornn(
+reaction_path = Popcornn(
     images=[reactant, product],
     path_params={"name": "mlp"},
     track_loss=True,  # also show the loss in the progress table
@@ -226,9 +226,11 @@ mep = Popcornn(
 # Or {"name": "uma", ...} as in the YAML.
 stages = default_stages({"calculator": reactant.calc})
 stages[1]["num_optimizer_iterations"] = 2000
-converged = mep.optimize_path(*stages)
-write("popcornn_path.xyz", mep.get_discrete_path())
-write("popcornn_ts.xyz", mep.get_ts())  # with the calculator attached, as from find_ts
+converged = reaction_path.optimize_path(*stages)
+write("popcornn_path.xyz", reaction_path.get_discrete_path())
+write(
+    "popcornn_ts.xyz", reaction_path.get_ts()
+)  # with the calculator attached, as from find_ts
 ```
 
 ## 4. Read the result

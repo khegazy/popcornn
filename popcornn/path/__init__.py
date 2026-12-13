@@ -1,11 +1,11 @@
 """Path representations: the differentiable curves from reactant to product that popcornn optimizes.
 
-:func:`~popcornn.paths.get_path` builds one by name, and
-:func:`~popcornn.paths.register_path` adds your own. The
+:func:`~popcornn.path.get_path` builds one by name, and
+:func:`~popcornn.path.register_path` adds your own. The
 :ref:`paths page <available-representations>` explains the representations and
 when to use each. The path classes need no optional packages, so importing
 this package imports them all, and they can be imported from it, as in
-``from popcornn.paths import MLP``.
+``from popcornn.path import MLP``.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def get_path(name, **config):
         product, which has nothing to optimize; or ``"planted_softmax"`` and
         ``"soft_one_hot"``, experimental variants of the neural-network
         path. A path of your own, added with
-        :func:`~popcornn.paths.register_path`, is found by the name you gave
+        :func:`~popcornn.path.register_path`, is found by the name you gave
         it. Any other name raises ``ValueError``. See
         :ref:`available representations <available-representations>`.
     **config
@@ -66,8 +66,8 @@ def get_path(name, **config):
     exactly at the images.
 
     >>> import torch
-    >>> from popcornn.paths import get_path
-    >>> from popcornn.potentials import get_potential
+    >>> from popcornn.path import get_path
+    >>> from popcornn.potential import get_potential
     >>> from popcornn.tools import process_images
     >>> cpu, dtype = torch.device("cpu"), torch.float64
     >>> images = process_images([[0.62, 0.03], [-0.56, 1.44]], device=cpu, dtype=dtype)

@@ -64,9 +64,9 @@ representation, and the settings shared by every stage.
 
 The path representation. `name` picks it, and every other key is passed to
 that representation's class: see {doc}`reference/paths` for each class's
-keys, such as `width` and `depth` of {class}`~popcornn.paths.MLP`.
+keys, such as `width` and `depth` of {class}`~popcornn.path.MLP`.
 
-```{popcornn-config} popcornn.paths.get_path
+```{popcornn-config} popcornn.path.get_path
 :prefix: path_params
 ```
 
@@ -89,9 +89,9 @@ explains the usual two-stage recipe.
 The energy model of the stage. `name` picks it, and every other key is passed
 to that potential's class: see {doc}`reference/potentials` for each class's
 keys, such as `model_name` and `task_name` of
-{class}`~popcornn.potentials.uma.UMA`. In Python, `calculator` can take the place of `name`: your own ASE calculator object (see {ref}`your-own-ase-calculator`).
+{class}`~popcornn.potential.uma.UMA`. In Python, `calculator` can take the place of `name`: your own ASE calculator object (see {ref}`your-own-ase-calculator`).
 
-```{popcornn-config} popcornn.potentials.get_potential
+```{popcornn-config} popcornn.potential.get_potential
 :prefix: potential_params
 ```
 

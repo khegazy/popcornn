@@ -31,7 +31,7 @@ import torch
 
 from popcornn.integrator import PathIntegrator, SamplesCache
 from popcornn.loss import TSRegionLoss
-from popcornn.paths.base_path import BasePath
+from popcornn.path.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
     CHEAP_TOLERANCES,
@@ -884,8 +884,8 @@ def test_region_columns_and_metrics(
     """Test 9. In a two-stage run with the region loss in stage 0 only, stage
     0's table rows and metrics show the region's gradient norm and window,
     and its value when track_loss is on; stage 1 shows "—" and null."""
-    mep = mb_popcornn(log_path=str(tmp_path), track_loss=track_loss)
-    mep.optimize_path(
+    reaction_path = mb_popcornn(log_path=str(tmp_path), track_loss=track_loss)
+    reaction_path.optimize_path(
         mb_stage(cheap_integrator_params, n_iter=2, optimizer=region_loss("fixed")),
         mb_stage(cheap_integrator_params, n_iter=2),
     )

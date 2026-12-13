@@ -96,14 +96,14 @@ class BasePotential(nn.Module):
 
     A subclass implements ``forward``, which takes positions of shape
     ``[N, D]`` and returns a
-    :class:`~popcornn.potentials.base_potential.PotentialOutput`.
+    :class:`~popcornn.potential.base_potential.PotentialOutput`.
     This base class stores the system's metadata from the images (atomic
     numbers, cell, periodic boundary conditions, tags, total charge and spin)
     so that ``forward`` can use it, and it provides
     ``calculate_conservative_forces`` so that a potential which only computes
     an energy gets its forces from autograd (PyTorch's automatic
     differentiation). Potentials are built by
-    :func:`~popcornn.potentials.get_potential`; see
+    :func:`~popcornn.potential.get_potential`; see
     :ref:`adding your own potential <adding-your-own-potential>` to write one.
 
     Attributes
@@ -153,7 +153,7 @@ class BasePotential(nn.Module):
     def _native_problem(self):
         """Return why the potential cannot run its ASE calculator's model itself, or None if it can.
 
-        :func:`~popcornn.potentials.get_potential` asks a potential built from a calculator before using it, and raises ``ValueError`` with the problem when there is one. The base class has none.
+        :func:`~popcornn.potential.get_potential` asks a potential built from a calculator before using it, and raises ``ValueError`` with the problem when there is one. The base class has none.
         """
 
     @staticmethod
@@ -262,14 +262,14 @@ POTENTIALS: dict[str, type[BasePotential]] = {}
 BUILTIN_POTENTIALS = _builtin_names(__package__, {"base_potential", "calculator"})
 """The built-in potentials, each name with the module that defines it, which ``register_potential`` cannot replace.
 
-A built-in potential is named by its module in ``popcornn/potentials/``: ``uma.py`` is ``"uma"``."""
+A built-in potential is named by its module in ``popcornn/potential/``: ``uma.py`` is ``"uma"``."""
 
 
 def register_potential(name: str):
     r"""Make a potential class usable by name, as a decorator.
 
     After registration, ``name`` works as ``potential_params: {name: ...}``
-    of a stage and in :func:`~popcornn.potentials.get_potential`. Names are
+    of a stage and in :func:`~popcornn.potential.get_potential`. Names are
     case-insensitive. Import the file that defines the class before building
     the run that uses the name, since names are looked up then (with
     ``Popcornn``, before ``optimize_path``). Registering a user name again
@@ -282,7 +282,7 @@ def register_potential(name: str):
     name : str
         The potential's name. It cannot be a built-in name
         (``BUILTIN_POTENTIALS``), unless the class is that built-in's own,
-        defined in the module of that name in ``popcornn/potentials/``; this is
+        defined in the module of that name in ``popcornn/potential/``; this is
         how the built-in potentials register themselves.
 
     Returns
@@ -307,8 +307,8 @@ def register_potential(name: str):
     name:
 
     >>> import torch
-    >>> from popcornn.potentials import get_potential, register_potential
-    >>> from popcornn.potentials.base_potential import BasePotential, PotentialOutput
+    >>> from popcornn.potential import get_potential, register_potential
+    >>> from popcornn.potential.base_potential import BasePotential, PotentialOutput
     >>> from popcornn.tools import process_images
     >>> @register_potential("double_well")
     ... class DoubleWell(BasePotential):

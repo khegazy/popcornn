@@ -15,14 +15,14 @@ from ase.calculators.calculator import Calculator, all_changes
 from popcornn import Popcornn
 from popcornn.integrator import PathIntegrator
 from popcornn.optimization.optimizer import PathOptimizer
-from popcornn.paths import get_path
-from popcornn.potentials import get_potential
-from popcornn.potentials.lennard_jones import LennardJones
+from popcornn.path import get_path
+from popcornn.potential import get_potential
+from popcornn.potential.lennard_jones import LennardJones
 from popcornn.tools import Images, process_images
 
 if TYPE_CHECKING:
     from popcornn.optimization.optimizer import StepLosses
-    from popcornn.paths.base_path import BasePath
+    from popcornn.path.base_path import BasePath
 
 # Test data, found relative to this package so tests run from any directory.
 IMAGES_DIR = Path(__file__).parent / "images"
@@ -37,7 +37,7 @@ TEST_SEED = 0
 
 # Limit for comparing a computation with an independent closed-form or explicit
 # reference that differs from it only by rounding, relative to the reference's
-# largest value. Used by test_potentials.py (pair potentials against a pair loop),
+# largest value. Used by test_potential.py (pair potentials against a pair loop),
 # test_integrator_gradient.py (the sphere's exact pvre loss and gradient) and
 # test_ts_time_loss.py (the TS loss's gradient against autograd by hand; measured
 # worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30)

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from .base_loss import PathLoss, register_loss
+from .base_loss import BaseLoss, register_loss
 
 
 @register_loss("E")
-class Energy(PathLoss):
+class Energy(BaseLoss):
     """The potential energy :math:`E` (eV for atomic systems).
 
     As a path loss it lowers the average energy along the path: its
