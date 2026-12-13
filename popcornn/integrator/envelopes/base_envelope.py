@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from popcornn.optimization.scheduler import ScheduledValue
-from popcornn.tools.registry import _builtin_names, _register_by_decorator
+from popcornn.tools.registry import _builtin_names, _lookup, _register_by_decorator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -66,7 +66,7 @@ def register_envelope(name: str):
     ``integration_envelope`` in ``integrator_params``. Import the file that
     defines the function before building the ``PathIntegrator`` that uses the
     name, since names are looked up then (with ``Popcornn``, before
-    ``optimize_path``). Names are case-sensitive. Registering a user name
+    ``optimize_path``). Registering a user name
     again replaces the earlier function and logs a warning, so that rerunning a
     notebook cell works. See :ref:`Custom envelopes <custom-envelopes>`.
 
@@ -199,13 +199,8 @@ class IntegrationEnvelope:
             not a number (see
             :class:`~popcornn.optimization.ScheduledValue`).
         """
-        if name not in ENVELOPES:
-            raise ValueError(
-                f"integration_envelope.name must be one of "
-                f"{sorted(ENVELOPES)}; got {name!r}."
-            )
         self.name = name
-        self.function = ENVELOPES[name]
+        self.function = _lookup(ENVELOPES, BUILTIN_ENVELOPES, name, "envelope")
         # The envelope's parameters: its arguments after s, with defaults.
         defaults = {
             argument.name: argument.default

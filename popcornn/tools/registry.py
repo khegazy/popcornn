@@ -1,11 +1,15 @@
-"""The shared part of popcornn's registration functions.
+"""The shared part of popcornn's registration and lookup of names.
 
-``register_potential``, ``register_path``, ``register_loss`` and
+``register_potential``, ``register_path``, ``register_loss``,
 ``register_envelope`` and ``register_scheduler`` (all decorators) each make a
 user-defined class or function usable by name in a config. They differ only
-in what they accept. This module holds what they share: the name must be a
-str that is not a built-in name, and registering a user name again replaces
-the earlier entry and logs a warning.
+in what they accept. This module holds what they share, one rule for all five
+kinds. The name must be a str that is not a built-in name, and registering a
+user name again replaces the earlier entry and logs a warning. Names are
+case-insensitive: a registry stores each name in lower case, and ``_lookup``,
+which the entry point of every kind calls (``get_potential``, ``get_path``,
+``build_loss_terms``, ``IntegrationEnvelope`` and ``build_scheduler``), lowers
+the name it is given and raises one error that lists the available names.
 
 A registry's ``builtins`` is a dict from each built-in name to what defines
 it: a module name, or a module and qualified class name. A built-in registers
@@ -16,9 +20,10 @@ from the files and gives module names. The losses and schedulers do not, so
 ``popcornn.loss`` and ``popcornn.optimization.scheduler`` fill
 ``BUILTIN_LOSSES`` and ``BUILTIN_SCHEDULERS`` from what their modules register,
 with the module and qualified name of each class.
-Potentials are imported when first used (``_lookup``), because some need
-optional packages. Users call the registration functions; this module has
-nothing to call directly.
+A built-in whose module is not imported yet is imported by ``_lookup`` when it
+is first used, which matters for the potentials, because some need optional
+packages. Users call the registration functions; this module has nothing to
+call directly.
 """
 
 from __future__ import annotations
@@ -59,21 +64,23 @@ def _builtin_names(package: str, exclude: set[str]) -> dict[str, str]:
     }
 
 
-def _lookup(registry: dict, builtins: dict, name: str, kind: str) -> type:
-    """Return the class registered under ``name`` (case-insensitive), importing its module first if it is a built-in not yet imported.
+def _lookup(registry: dict, builtins: dict, name: str, kind: str):
+    """Return what is registered under ``name`` (case-insensitive), importing its module first if it is a built-in not yet imported.
+
+    Every kind of registry looks its names up with this function.
 
     Parameters
     ----------
     registry : dict
-        The registry, from lower-case name to class.
+        The registry, from lower-case name to class or function.
     builtins : dict of str to str
         The built-in names, each with its module name; ``_lookup`` imports it.
     name : str
-        The name to look up.
+        The name to look up, in any case; the error shows it as given.
     kind : str
-        What the registry holds, ``"potential"`` or ``"path"``; the error
-        names it, and the ``register_<kind>`` decorator and the user guide
-        section ``Your own <kind>``.
+        What the registry holds, for example ``"potential"``; the error names
+        it, the ``register_<kind>`` decorator and the user guide section
+        ``Your own <kind>``.
 
     Raises
     ------
@@ -81,19 +88,19 @@ def _lookup(registry: dict, builtins: dict, name: str, kind: str) -> type:
         If ``name`` is neither registered nor a built-in; the message lists
         the available names.
     """
-    name = name.lower()
-    if name not in registry and name in builtins:
+    key = name.lower() if isinstance(name, str) else name
+    if key not in registry and key in builtins:
         # The module's decorator registers the class. It is imported only now
         # because some built-ins need optional packages.
-        importlib.import_module(builtins[name])
-    if name not in registry:
+        importlib.import_module(builtins[key])
+    if key not in registry:
         raise ValueError(
             f"Unknown {kind} {name!r}. Available: "
             f"{', '.join(sorted(registry.keys() | builtins.keys()))}. To use your own, "
             f"register it with @register_{kind} (see 'Your own {kind}' in the "
             "user guide)."
         )
-    return registry[name]
+    return registry[key]
 
 
 def _register(
@@ -107,7 +114,6 @@ def _register(
     caller: str,
     kind: str,
     logger: logging.Logger,
-    fold_case: bool = False,
 ) -> None:
     """Check ``name`` and ``value``, then add ``value`` to ``registry`` under ``name``.
 
@@ -141,9 +147,6 @@ def _register(
         What the registry holds, for example ``"loss"``.
     logger : logging.Logger
         The caller's logger, for the warning on replacing a user name.
-    fold_case : bool, default False
-        Store and look up the name in lower case, as for schedulers, whose
-        names are matched case-insensitively.
 
     Raises
     ------
@@ -156,7 +159,7 @@ def _register(
         raise TypeError(f"{caller}: name must be a str; got {name!r}.")
     if not valid:
         raise TypeError(f"{caller}: {expected}; got {value!r}.")
-    key = name.lower() if fold_case else name
+    key = name.lower()
     # A built-in's entry is the module that defines it, or that module and the
     # class's qualified name; the second form tells apart the built-ins of one
     # module.
@@ -190,7 +193,6 @@ def _register_by_decorator(
     base: type | None = None,
     valid: Callable[[object], bool] | None = None,
     expected: str | None = None,
-    fold_case: bool = False,
 ) -> Callable:
     """Return the decorator that registers a class or function under ``name``, for ``register_<kind>``.
 
@@ -220,9 +222,6 @@ def _register_by_decorator(
         accepts, when that is not a subclass of one class.
     expected : str, optional
         What the value must be, for the error when ``valid`` returns False.
-    fold_case : bool, default False
-        Store and look up the name in lower case, as potentials, paths and
-        schedulers do.
 
     Raises
     ------
@@ -258,7 +257,6 @@ def _register_by_decorator(
             caller=caller,
             kind=kind,
             logger=logger,
-            fold_case=fold_case,
         )
         return value
 

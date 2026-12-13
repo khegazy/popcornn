@@ -40,7 +40,7 @@ def get_potential(name=None, calculator=None, **kwargs):
     Parameters
     ----------
     name : str, optional
-        The potential's name, case-insensitive; give either ``name`` or
+        The potential's name; give either ``name`` or
         ``calculator``. Analytic surfaces:
         ``"muller_brown"``, ``"wolfe_schlegel"``, ``"schwefel"``,
         ``"sphere"`` and ``"constant"``. Pair potentials for atoms:

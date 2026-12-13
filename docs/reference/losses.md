@@ -8,7 +8,9 @@ losses, chosen with {confval}`integrator_params.loss_names`.
 ## Built-in losses
 
 Each class is selected by its name in a configuration, and is the class that
-`BUILTIN_LOSSES` gives for the name:
+`BUILTIN_LOSSES` gives for the name. The registries hold every name in lower
+case, so `BUILTIN_LOSSES` and the unknown-name error list `e` and `f_mag` for
+the names written `E` and `F_mag` here:
 
 | Name | Class |
 | --- | --- |

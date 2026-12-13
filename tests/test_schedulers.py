@@ -524,8 +524,8 @@ class ExponentialRamp(lr_scheduler.LRScheduler):
 def test_registered_scheduler_is_used_by_name(
     scheduler_registry, mb_path_cpu, cheap_integrator_params
 ):
-    """Test 2. A registered scheduler works by name, matched
-    case-insensitively, with its own arguments, on a path scale."""
+    """Test 2. A registered scheduler works by name, with its
+    own arguments, on a path scale."""
     register_scheduler("exponential_ramp")(ExponentialRamp)
     integrator = ts_integrator(
         CPU,
@@ -648,7 +648,7 @@ def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradien
 @pytest.mark.parametrize(
     ("settings", "match"),
     [
-        ({"name": "butter", "strength": 1.0}, "name must be one of"),
+        ({"name": "butter", "strength": 1.0}, "Unknown envelope"),
         ({"name": "sine", "strength": 1.0, "order": 2.0}, "does not use order"),
         ({"name": "gauss", "strength": 1.0}, "needs variance"),
         (

@@ -62,9 +62,9 @@ def test_weighted_sum_matches_linear_combination():
     for name_a, name_b in pairs:
         terms = build_loss_terms([name_a, name_b], scales)
         combined, _ = evaluate_loss_sum(terms, time, path=None, cache=cache)
-        direct = scales[0] * LOSSES[name_a]().evaluate(cache) + scales[1] * LOSSES[
-            name_b
-        ]().evaluate(cache)
+        direct = scales[0] * LOSSES[name_a.lower()]().evaluate(cache) + scales[
+            1
+        ] * LOSSES[name_b.lower()]().evaluate(cache)
         assert torch.allclose(combined, direct), (
             f"weighted sum {name_a} + {name_b} did not match"
         )
@@ -295,8 +295,18 @@ def test_stray_kwargs_key_raises():
 
 
 def test_unknown_name_raises():
-    with pytest.raises(ValueError, match="Unknown path loss"):
+    with pytest.raises(ValueError, match="Unknown loss"):
         build_loss_terms(["not_a_real_loss"])
+
+
+def test_names_match_without_regard_to_case():
+    """``E`` and ``F_mag`` are the documented spellings, and any case finds the
+    loss; the same loss twice in two cases is a repeat, not two losses."""
+    terms = build_loss_terms(["E", "f_MAG"], kwargs={"f_MAG": {}})
+    assert [type(term.loss) for term in terms] == [LOSSES["e"], LOSSES["f_mag"]]
+    assert [term.name for term in terms] == ["E", "f_MAG"]
+    with pytest.raises(ValueError, match="same path loss twice"):
+        build_loss_terms(["E", "e"])
 
 
 def test_duplicate_name_raises():

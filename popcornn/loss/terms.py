@@ -24,8 +24,9 @@ from typing import TYPE_CHECKING, ClassVar
 import torch
 
 from popcornn.optimization.scheduler import ScheduledValue
+from popcornn.tools.registry import _lookup
 
-from .base_loss import LOSSES, BaseLoss
+from .base_loss import BUILTIN_LOSSES, LOSSES, BaseLoss
 
 if TYPE_CHECKING:
     from popcornn.integrator import PathIntegrator, SamplesCache
@@ -152,14 +153,11 @@ def build_loss_terms(
     seen: set[str] = set()
     terms: list[LossTerm] = []
     for name, scale in zip(names, scales, strict=True):
-        if name not in LOSSES:
-            raise ValueError(
-                f"Unknown path loss {name!r}; choose from {sorted(LOSSES)}."
-            )
-        if name in seen:
+        loss_class = _lookup(LOSSES, BUILTIN_LOSSES, name, "loss")
+        if name.lower() in seen:
             raise ValueError(f"Cannot use the same path loss twice: {name!r}.")
-        seen.add(name)
-        loss = LOSSES[name](**kwargs.get(name, {}))
+        seen.add(name.lower())
+        loss = loss_class(**kwargs.get(name, {}))
         # Check the instance's requires, which its constructor may set: it is
         # the one evaluate_loss_sum reads. A common slip is
         # requires = ("positions"), which is a string, not a tuple.

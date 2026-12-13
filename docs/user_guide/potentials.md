@@ -10,7 +10,7 @@ you pick or install a potential.
 
 Each {term}`stage` picks its own potential with
 {confval}`optimization_params.potential_params`: a
-{confval}`potential_params.name` (case-insensitive) plus that potential's
+{confval}`potential_params.name` plus that potential's
 own keys, which are the arguments of its class (linked in each section
 below).
 

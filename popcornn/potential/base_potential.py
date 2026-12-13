@@ -269,8 +269,7 @@ def register_potential(name: str):
     r"""Make a potential class usable by name, as a decorator.
 
     After registration, ``name`` works as ``potential_params: {name: ...}``
-    of a stage and in :func:`~popcornn.potential.get_potential`. Names are
-    case-insensitive. Import the file that defines the class before building
+    of a stage and in :func:`~popcornn.potential.get_potential`. Import the file that defines the class before building
     the run that uses the name, since names are looked up then (with
     ``Popcornn``, before ``optimize_path``). Registering a user name again
     replaces the earlier class and logs a warning, so that rerunning a
@@ -340,5 +339,4 @@ def register_potential(name: str):
         builtins=BUILTIN_POTENTIALS,
         base=BasePotential,
         logger=logger,
-        fold_case=True,
     )

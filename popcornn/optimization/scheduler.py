@@ -25,7 +25,7 @@ import math
 import torch
 from torch.optim import SGD, lr_scheduler
 
-from popcornn.tools.registry import _register_by_decorator
+from popcornn.tools.registry import _lookup, _register_by_decorator
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def register_scheduler(name: str):
     Parameters
     ----------
     name : str
-        The scheduler's name, matched case-insensitively. It cannot be a
+        The scheduler's name. It cannot be a
         built-in name (``BUILTIN_SCHEDULERS``), unless the class is that
         built-in's own, the class that ``BUILTIN_SCHEDULERS`` names; this is
         how ``Anneal`` registers itself.
@@ -128,7 +128,6 @@ def register_scheduler(name: str):
         "torch.optim.lr_scheduler.LRScheduler (not ReduceLROnPlateau, which "
         "steps on a measured loss)",
         logger=logger,
-        fold_case=True,
     )
 
 
@@ -233,7 +232,7 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
         The optimizer whose learning rate the scheduler changes.
     settings : dict
         ``{"name": <class name>, <argument>: <value>, ...}``. The name is
-        matched case-insensitively against ``SCHEDULERS``, for example
+        a key of ``SCHEDULERS``, for example
         ``"cosineannealinglr"`` or ``"anneal"``; the other keys are the
         class's arguments. ``SequentialLR`` and ``ChainedScheduler`` take
         ``schedulers`` as a list of such dicts, built on the same optimizer.
@@ -254,7 +253,8 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
     ValueError
         If the class rejects an argument's value (``anneal`` with
         ``total_iters: 0``, for example), the name is not in
-        ``SCHEDULERS``, a ``SequentialLR`` holds a
+        ``SCHEDULERS`` (``ReduceLROnPlateau`` is not: it steps on a measured
+        loss), a ``SequentialLR`` holds a
         ``SequentialLR`` or ``ChainedScheduler`` after its first scheduler,
         or a ``ChainedScheduler`` holds a scheduler that sets the value
         outright (``Anneal``, ``OneCycleLR``, ``CyclicLR``,
@@ -266,12 +266,9 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
             f"{{'name': 'cosineannealinglr', 'T_max': 100}}; got {settings!r}."
         )
     arguments = dict(settings)
-    name = arguments.pop("name").lower()
-    if name not in SCHEDULERS:
-        raise ValueError(
-            f"Unknown scheduler {settings['name']!r}; choose from {sorted(SCHEDULERS)} "
-            "(ReduceLROnPlateau is not supported: it steps on a measured loss)."
-        )
+    scheduler_class = _lookup(
+        SCHEDULERS, BUILTIN_SCHEDULERS, arguments.pop("name"), "scheduler"
+    )
     if "schedulers" in arguments:
         if not isinstance(arguments["schedulers"], list):
             raise TypeError(
@@ -291,13 +288,13 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
         # outlast its total_steps).
         for position, inner in enumerate(arguments["schedulers"]):
             if (
-                name == "sequentiallr"
+                scheduler_class is lr_scheduler.SequentialLR
                 and position > 0
                 and isinstance(
                     inner, lr_scheduler.SequentialLR | lr_scheduler.ChainedScheduler
                 )
             ) or (
-                name == "chainedscheduler"
+                scheduler_class is lr_scheduler.ChainedScheduler
                 and isinstance(
                     inner,
                     Anneal
@@ -315,7 +312,7 @@ def build_scheduler(optimizer, settings) -> lr_scheduler.LRScheduler:
                     "cosineannealingwarmrestarts or lambdalr, which set the value "
                     "outright (put them in sequentiallr instead)."
                 )
-    return SCHEDULERS[name](optimizer=optimizer, **arguments)
+    return scheduler_class(optimizer=optimizer, **arguments)
 
 
 def _finish_step(settings) -> int | None:
@@ -352,7 +349,7 @@ def _finish_step(settings) -> int | None:
         The step, or None when there is none or popcornn cannot tell. Before
         this step, or always when it is None, the value has not settled.
     """
-    cls = SCHEDULERS[settings["name"].lower()]
+    cls = _lookup(SCHEDULERS, BUILTIN_SCHEDULERS, settings["name"], "scheduler")
 
     def argument(key):
         """The setting ``key``, or the class's default for it."""

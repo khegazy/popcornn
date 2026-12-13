@@ -661,7 +661,7 @@ def register_path(name: str):
     r"""Make a path class usable by name, as a decorator.
 
     After registration, ``name`` works as ``path_params: {name: ...}`` and in
-    :func:`~popcornn.path.get_path`. Names are case-insensitive. Import the
+    :func:`~popcornn.path.get_path`. Import the
     file that defines the class before building the run that uses the name,
     since names are looked up then (with ``Popcornn``, when it is created).
     Registering a user name again replaces the earlier class and logs a
@@ -720,5 +720,4 @@ def register_path(name: str):
         builtins=BUILTIN_PATHS,
         base=BasePath,
         logger=logger,
-        fold_case=True,
     )

@@ -75,8 +75,7 @@ def register_loss(name: str):
 
     After registration, ``name`` works in ``loss_names`` and in the ``names``
     of the ``ts_time_loss`` and ``ts_region_loss`` settings, with
-    constructor arguments in ``loss_kwargs`` or ``kwargs``. Names are
-    case-sensitive. Import the file that defines the class before building the
+    constructor arguments in ``loss_kwargs`` or ``kwargs``. Import the file that defines the class before building the
     ``PathIntegrator`` or ``PathOptimizer`` that uses the name, since names are
     looked up then (with ``Popcornn``, before ``optimize_path``). Registering a
     user name again replaces the earlier class and logs a warning, so that

@@ -4,8 +4,8 @@
 ``register_envelope`` and ``register_scheduler`` are one decorator
 (``popcornn.tools.registry``) bound to five registries, so one set of tests,
 parametrized over the kinds, checks all of them. Each ``KINDS`` row holds what differs between the kinds: the
-registration function, the registry, the built-in names, whether names fold
-case, and a few values to register. Tests of one kind alone (a registered
+registration function, the registry, the entry point that looks a name up, the
+built-in names, and a few values to register. Tests of one kind alone (a registered
 class running in a ``Popcornn`` stage) are in the tests of that kind, except
 the import of a potential when it is first used, which is at the end of this
 file.
@@ -15,18 +15,22 @@ from __future__ import annotations
 
 import importlib
 import logging
+import re
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 import torch
 from torch.optim import lr_scheduler
 
+import popcornn.potential.sphere  # noqa: F401  (registered before a registry fixture takes its snapshot)
 from popcornn import potential
 from popcornn.integrator.envelopes import (
     BUILTIN_ENVELOPES,
     ENVELOPES,
+    IntegrationEnvelope,
     register_envelope,
     sine_envelope,
 )
@@ -34,6 +38,7 @@ from popcornn.loss import (
     BUILTIN_LOSSES,
     LOSSES,
     BaseLoss,
+    build_loss_terms,
     pVRE,
     pVREMag,
     register_loss,
@@ -41,6 +46,7 @@ from popcornn.loss import (
 from popcornn.optimization import (
     BUILTIN_SCHEDULERS,
     SCHEDULERS,
+    build_scheduler,
     register_scheduler,
 )
 from popcornn.path import (
@@ -62,6 +68,7 @@ from popcornn.potential import (
 )
 from popcornn.potential.morse import Morse
 from popcornn.tools import process_images
+from popcornn.tools.registry import _lookup
 from tests import CPU, MB_ENDPOINTS
 
 if TYPE_CHECKING:
@@ -77,12 +84,11 @@ class Kind:
     registry: dict
     builtins: dict
     expected_builtins: frozenset
-    folds_case: bool
     # What a registered value must be, as the error words it.
     expected: str
     # A fresh valid value to register under a user name.
     make_value: Callable
-    # A built-in name, spelled in the other case, and built-in values to
+    # A built-in name, spelled in upper case (the lookup builds it), and built-in values to
     # register under the name of another built-in, one from another module and,
     # for the kinds that have several built-ins in a module, one from the
     # same module.
@@ -94,8 +100,10 @@ class Kind:
     # A built-in module that can be reloaded, as autoreload does; None for the
     # schedulers, whose module also defines the registry.
     reload_module: str | None
-    # Builds one by an unknown name, for the kinds that have a lookup.
-    lookup: Callable | None
+    # Builds one by name, through the entry point that looks the name up.
+    lookup: Callable
+    # The page of docs/reference whose table lists every built-in name.
+    docs_page: str
 
     def module(self, name: str) -> str:
         """Return the module that defines the built-in ``name``."""
@@ -127,6 +135,19 @@ def _lookup_path(name):
     return get_path(name, images=images, device=CPU, dtype=torch.float64)
 
 
+def _lookup_loss(name):
+    return build_loss_terms([name])
+
+
+def _lookup_envelope(name):
+    return IntegrationEnvelope(name, strength=1.0)
+
+
+def _lookup_scheduler(name):
+    optimizer = torch.optim.SGD([torch.zeros(1)], lr=1.0)
+    return build_scheduler(optimizer, {"name": name, "step_size": 1})
+
+
 KINDS = [
     Kind(
         name="potential",
@@ -152,14 +173,14 @@ KINDS = [
                 "wolfe_schlegel",
             }
         ),
-        folds_case=True,
         expected="subclass of BasePotential",
         make_value=_subclass(BasePotential),
-        other_case="UMA",
+        other_case="SPHERE",
         foreign=(("harmonic", Morse),),
         qualified=False,
         reload_module="popcornn.potential.sphere",
         lookup=_lookup_potential,
+        docs_page="potentials",
     ),
     Kind(
         name="path",
@@ -169,7 +190,6 @@ KINDS = [
         expected_builtins=frozenset(
             {"linear", "mlp", "planted_softmax", "soft_one_hot"}
         ),
-        folds_case=True,
         expected="subclass of BasePath",
         make_value=_subclass(BasePath),
         other_case="MLP",
@@ -177,6 +197,7 @@ KINDS = [
         qualified=False,
         reload_module="popcornn.path.linear",
         lookup=_lookup_path,
+        docs_page="paths",
     ),
     Kind(
         name="loss",
@@ -185,8 +206,8 @@ KINDS = [
         builtins=BUILTIN_LOSSES,
         expected_builtins=frozenset(
             {
-                "E",
-                "F_mag",
+                "e",
+                "f_mag",
                 "geodesic",
                 "pvre",
                 "pvre_huber",
@@ -197,14 +218,14 @@ KINDS = [
                 "vre_error",
             }
         ),
-        folds_case=False,
         expected="subclass of BaseLoss",
         make_value=_subclass(BaseLoss),
         other_case="PVRE",
         foreign=(("vre", pVREMag), ("pvre_mag", pVRE)),
         qualified=True,
         reload_module="popcornn.loss.vre",
-        lookup=None,
+        lookup=_lookup_loss,
+        docs_page="losses",
     ),
     Kind(
         name="envelope",
@@ -212,14 +233,14 @@ KINDS = [
         registry=ENVELOPES,
         builtins=BUILTIN_ENVELOPES,
         expected_builtins=frozenset({"gauss", "poly", "sine", "sine_gauss"}),
-        folds_case=False,
         expected="must be a Python function",
         make_value=_make_envelope,
         other_case="SINE",
         foreign=(("gauss", sine_envelope),),
         qualified=False,
         reload_module="popcornn.integrator.envelopes.sine",
-        lookup=None,
+        lookup=_lookup_envelope,
+        docs_page="integration",
     ),
     Kind(
         name="scheduler",
@@ -245,7 +266,6 @@ KINDS = [
                 "steplr",
             }
         ),
-        folds_case=True,
         expected="subclass of torch.optim.lr_scheduler.LRScheduler",
         make_value=_subclass(lr_scheduler.LRScheduler),
         other_case="STEPLR",
@@ -255,7 +275,8 @@ KINDS = [
         ),
         qualified=True,
         reload_module=None,
-        lookup=None,
+        lookup=_lookup_scheduler,
+        docs_page="schedulers",
     ),
 ]
 
@@ -300,22 +321,19 @@ def test_the_decorator_registers_and_returns_the_value(kind):
     assert kind.registry["test_user"] is value
 
 
-def test_names_fold_case_as_the_kind_does(kind):
-    """Potentials and paths are matched case-insensitively and stored in lower
-    case, so a built-in is refused in any case. Losses and envelopes are
-    matched exactly: a name that differs from a built-in's only in case is a
-    different name and is accepted."""
+def test_names_are_case_insensitive_for_every_kind(kind):
+    """A name is stored in lower case and found in any case, so a built-in is
+    refused in any case, and the entry point of the kind builds a built-in
+    spelled in upper case."""
     value = kind.make_value()
     kind.register("Test_User")(value)
-    assert ("test_user" in kind.registry) == kind.folds_case
-    assert ("Test_User" in kind.registry) == (not kind.folds_case)
+    assert "test_user" in kind.registry
+    assert "Test_User" not in kind.registry
+    assert _lookup(kind.registry, kind.builtins, "TEST_USER", kind.name) is value
     assert kind.other_case.lower() in kind.builtins
-    if kind.folds_case:
-        with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
-            kind.register(kind.other_case)(kind.make_value())
-    else:
-        kind.register(kind.other_case)(value)
-        assert kind.registry[kind.other_case] is value
+    with pytest.raises(ValueError, match=f"built-in {kind.name}'s name"):
+        kind.register(kind.other_case)(kind.make_value())
+    kind.lookup(kind.other_case)
 
 
 # Only the potentials import their built-ins when first used.
@@ -398,15 +416,25 @@ def test_bad_input_raises_a_type_error(kind):
     assert "test_bad" not in kind.registry
 
 
-@pytest.mark.parametrize("kind_name", [k.name for k in KINDS if k.lookup])
-def test_an_unknown_name_raises_and_lists_the_available_ones(kind_name):
-    """A name popcornn does not provide raises a clear ``ValueError`` that lists
-    the available names and points to the decorator."""
-    kind = next(k for k in KINDS if k.name == kind_name)
-    with pytest.raises(ValueError, match=f"Unknown {kind.name} 'not_a_name'") as error:
-        kind.lookup("not_a_name")
-    assert sorted(kind.builtins)[0] in str(error.value)
-    assert f"register_{kind.name}" in str(error.value)
+def test_an_unknown_name_raises_and_lists_the_available_ones(kind):
+    """A name popcornn does not provide raises the same ``ValueError`` for every
+    kind, through the kind's own entry point; it shows the name as given,
+    lists the available names and points to the decorator and the guide."""
+    with pytest.raises(ValueError, match=f"Unknown {kind.name} 'Not_A_Name'") as error:
+        kind.lookup("Not_A_Name")
+    message = str(error.value)
+    assert sorted(kind.builtins)[0] in message
+    assert f"register_{kind.name}" in message
+    assert f"'Your own {kind.name}'" in message
+
+
+def test_the_reference_page_lists_every_built_in_name(kind):
+    """The table of built-ins on the kind's reference page has one row for each
+    built-in name (the losses ``E`` and ``F_mag`` are shown as documented, and
+    matched without regard to case)."""
+    page = Path(__file__).parent.parent / "docs" / "reference" / f"{kind.docs_page}.md"
+    rows = re.findall(r"^\| `(\w+)` \|", page.read_text(), re.M)
+    assert sorted(row.lower() for row in rows) == sorted(kind.builtins)
 
 
 def test_the_built_in_names_are_the_expected_ones(kind):

@@ -18,7 +18,12 @@ Python process (or, if you build a {class}`~popcornn.integrator.PathIntegrator`
 or {class}`~popcornn.optimization.PathOptimizer` yourself, before building
 it, since names are looked up then). A built-in name cannot be registered;
 registering one of your own names again (for example by running a
-notebook cell twice) replaces the earlier one and logs a warning.
+notebook cell twice) replaces the earlier one and logs a warning. Names are
+case-insensitive for every kind: `E` and `e` are the same loss, and `Bend` and
+`bend` the same path, so two names that differ only in case cannot both be
+registered. An unknown name raises `ValueError`, whatever the kind, with the
+message `Unknown <kind> 'name'. Available: ...`, which lists the available
+names.
 
 Import what you subclass or return from the package of its kind:
 `from popcornn.loss import BaseLoss`, `from popcornn.path import BasePath,
@@ -29,7 +34,7 @@ potential classes, which are imported from their own module
 model's package only when it is used.
 
 (custom-losses)=
-## Custom losses
+## Your own loss
 
 A {term}`path loss` is a quantity $\ell\big(x(t)\big)$ evaluated at one
 point of the path, for example the energy $E$ or the force magnitude
@@ -191,7 +196,7 @@ optimizer_params:
 ```
 
 `examples/run.py` imports no file of yours, so a YAML file that names your
-loss fails there with `Unknown path loss 'bond_length'`. Use a copy of it that
+loss fails there with `Unknown loss 'bond_length'`. Use a copy of it that
 imports the file that defines your class first, which registers it. With the
 `BondLength` class saved in `my_losses.py` next to it, this `my_run.py` runs
 a YAML file as `run.py` does (`python my_run.py --config my.yaml`) and writes
@@ -262,7 +267,7 @@ optimizer_params:
 | `register_loss: 'E' is a built-in loss's name` | The name is taken by a built-in loss. | Choose another name. |
 | `register_loss: the decorated class must be a subclass of BaseLoss` | An instance, or a class that does not subclass `BaseLoss`, was decorated. | Decorate the class itself, `@register_loss("name")`. |
 | `register_loss: give the loss's name, @register_loss('name')` | The decorator was written without the name, as `@register_loss`. | Write `@register_loss("name")`. |
-| `Unknown path loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
+| `Unknown loss 'name'` | The name was never registered, or was registered after the stage was built. | Import the file that defines the class before `optimize_path`. |
 | `Path loss 'name' requires 'x', which is not available here` | `requires` names a variable that does not exist, or one that this place does not provide (for example `reactant_energy` outside the TS loss). | Fix `requires`; see {ref}`the-variables`. |
 | `Path loss 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
 | `KeyError: 'x'` inside `evaluate` | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
@@ -316,13 +321,12 @@ optimizer_params:
    tend to decrease.
 
 (custom-schedulers)=
-## Custom schedulers
+## Your own scheduler
 
 Write a subclass of `torch.optim.lr_scheduler.LRScheduler` (not
 `ReduceLROnPlateau`, which steps on a measured loss) and register it under a
 name with the decorator
-{func}`~popcornn.optimization.register_scheduler`. Names are matched without
-regard to case. Its constructor takes the optimizer as `optimizer`, then its
+{func}`~popcornn.optimization.register_scheduler`. Its constructor takes the optimizer as `optimizer`, then its
 own arguments, which are the other keys of the scheduler dict. Its
 `get_lr()` returns one value per parameter group (popcornn's stand-in
 optimizer has one); `self.last_epoch` is the step, starting from 0, and
@@ -377,7 +381,7 @@ A registered learning-rate scheduler
 finish step.
 
 (custom-envelopes)=
-## Custom envelopes
+## Your own envelope
 
 An integration envelope's function (see {ref}`integration-envelope`) is a
 Python function `e(s, ...)` of the tensor `s` in $[0, 1]$, with $e(0) = 0$
@@ -419,7 +423,7 @@ you the same way. A parameter cannot be named `name`, `strength` or
 built-in envelopes are the functions `sine_envelope`, `poly_envelope`,
 `gauss_envelope` and `sine_gauss_envelope`, one per file of
 `popcornn/integrator/envelopes/`, and the name of the file is the name of the
-envelope in a configuration. Envelope names are case-sensitive.
+envelope in a configuration.
 
 (adding-your-own-potential)=
 ## Your own potential
@@ -478,10 +482,9 @@ which the `geodesic` loss needs;
 `calculate_conservative_forces_decomposed` computes the latter.
 
 The decorator {func}`~popcornn.potential.register_potential` makes the
-class usable by name, as in the example above; the name is
-case-insensitive. Save the class in a file of your own (here
-`my_potentials.py`), and import that file before building the run, so that the
-decorator has run when the name is looked up:
+class usable by name, as in the example above. Save the class in a file of
+your own (here `my_potentials.py`), and import that file before building the
+run, so that the decorator has run when the name is looked up:
 
 ```python
 import my_potentials  # noqa: F401  (registers "double_well")
@@ -559,7 +562,7 @@ A representation must:
   do this for you.
 
 The decorator {func}`~popcornn.path.register_path` makes the class usable by
-name, as in the example above; the name is case-insensitive. Save the class
+name, as in the example above. Save the class
 in a file of your own (here `my_paths.py`), and import that file before
 building `Popcornn`, so that the decorator has run when the name is looked
 up:

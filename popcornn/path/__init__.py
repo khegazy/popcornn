@@ -31,7 +31,7 @@ def get_path(name, **config):
     Parameters
     ----------
     name : str
-        Required. The representation's name, case-insensitive: ``"mlp"``,
+        Required. The representation's name: ``"mlp"``,
         popcornn's standard neural-network path, which the example
         configurations use; ``"linear"``, the straight line from reactant to
         product, which has nothing to optimize; or ``"planted_softmax"`` and

@@ -141,7 +141,7 @@ loss_schedulers:
 This one lowers the weight of a `vre` term from its configured scale to 0 over
 200 iterations, then holds it there; the convergence check waits until then
 ({confval}`optimizer_params.start_threshold_after`). `name` is any class of
-`torch.optim.lr_scheduler` (case-insensitive) except
+`torch.optim.lr_scheduler` except
 `reducelronplateau`, popcornn's own {class}`~popcornn.optimization.Anneal`
 (`anneal`), or a class added with
 {func}`~popcornn.optimization.register_scheduler`. Every other key is passed to the

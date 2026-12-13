@@ -28,7 +28,7 @@ change during a stage:
 Each scheduler is a dict `{name: <class>, <argument>: <value>, ...}` (the
 {ref}`scheduler-dict`). `name` is any class of
 [`torch.optim.lr_scheduler`](https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate),
-case-insensitive (`cosineannealinglr`, `steplr`, `sequentiallr`, …),
+(`cosineannealinglr`, `steplr`, `sequentiallr`, …),
 popcornn's `anneal` ({class}`~popcornn.optimization.Anneal`, below), or
 a class you add with {func}`~popcornn.optimization.register_scheduler` (see
 {ref}`custom-schedulers`). Every other key is passed to the class's
