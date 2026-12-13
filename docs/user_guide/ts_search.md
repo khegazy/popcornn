@@ -183,7 +183,8 @@ optimization (Supplementary Notes B.5 and D; the `sequentiallr` example in
 
 The classes behind the two TS losses are
 {class}`~popcornn.loss.TSTimeLoss` and
-{class}`~popcornn.loss.TSRegionLoss`.
+{class}`~popcornn.loss.TSRegionLoss`; the table in {ref}`ts-loss-classes` lists
+which setting selects which, with their settings.
 
 (ts-region-loss)=
 ### TS region loss
@@ -211,7 +212,8 @@ optimizer_params:
 ```
 
 Its path losses, built-in or {ref}`your own <custom-losses>`, read the
-same variables as the path integral's.
+same variables as the path integral's. The window names are in the table
+below; {ref}`ts-loss-classes` lists the class and the other settings.
 
 | `name` | Parameter | Window |
 | --- | --- | --- |

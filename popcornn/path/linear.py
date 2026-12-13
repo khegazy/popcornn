@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .base_path import BasePath, register_path
+
+if TYPE_CHECKING:
+    import torch
 
 
 @register_path("linear")
@@ -31,7 +36,7 @@ class Linear(BasePath):
         super().__init__(**kwargs)
         self._vec = self.final_position - self.initial_position
 
-    def get_positions(self, time: float):
+    def get_positions(self, time: torch.Tensor) -> torch.Tensor:
         """Compute the configuration on the straight line at each value of the path parameter.
 
         Parameters

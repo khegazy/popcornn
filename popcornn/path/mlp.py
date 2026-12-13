@@ -296,7 +296,7 @@ class MLP(BasePath):
 
         self.base = base if base is not None else Linear(**kwargs)
 
-    def get_positions(self, time: float):
+    def get_positions(self, time: torch.Tensor) -> torch.Tensor:
         """Compute the configuration at each value of the path parameter.
 
         Parameters

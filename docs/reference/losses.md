@@ -58,6 +58,7 @@ Subclass {class}`~popcornn.loss.BaseLoss` and register it with the decorator
    ~popcornn.loss.terms.LOSS_VARIABLES
 ```
 
+(ts-loss-classes)=
 ## TS losses
 
 Optional losses evaluated at, or around, the transition state (TS) that each
@@ -65,6 +66,13 @@ step's TS search finds, set with {confval}`optimizer_params.ts_time_loss` and
 {confval}`optimizer_params.ts_region_loss` (see
 {ref}`transition-state-losses`). {class}`~popcornn.optimization.PathOptimizer`
 builds them from those settings and evaluates them after each TS search.
+Each setting selects one class, and the settings of its dict
+are that class's arguments:
+
+| Setting | Class | Evaluates its path losses | Settings |
+| --- | --- | --- | --- |
+| `optimizer_params.ts_time_loss` | {class}`~popcornn.loss.TSTimeLoss` | At the TS, $t = t_\text{TS}$. | `names` (required), `scales`, `kwargs`, `schedulers`. |
+| `optimizer_params.ts_region_loss` | {class}`~popcornn.loss.TSRegionLoss` | Integrated over a window around the TS. | The same, and `window` (required) and `rtol`, `atol`. The `name` of the window is `fixed`, `samples`, `energy` or `barrier_fraction`; {ref}`ts-region-loss` defines each. |
 
 ```{eval-rst}
 .. autosummary::
