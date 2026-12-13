@@ -9,8 +9,10 @@ stage are documented on the {doc}`/configuration` page.
 an ASE calculator attached, running the stages of
 {func}`~popcornn.default_stages`.
 {func}`~popcornn.tools.import_run_config` reads a YAML configuration into
-those dicts, and {func}`~popcornn.tools.build_default_arg_parser` is the
-command line of the example script `examples/run.py`.
+those dicts, {func}`~popcornn.tools.build_default_arg_parser` is the
+command line of the example script `examples/run.py`, and
+{func}`~popcornn.tools.import_modules` imports the files of your own
+components that its `--import` option names.
 
 ```{eval-rst}
 .. autosummary::
@@ -20,5 +22,6 @@ command line of the example script `examples/run.py`.
    ~popcornn.find_ts
    ~popcornn.default_stages
    ~popcornn.tools.import_run_config
+   ~popcornn.tools.import_modules
    ~popcornn.tools.build_default_arg_parser
 ```

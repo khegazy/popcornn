@@ -195,27 +195,19 @@ optimizer_params:
     kwargs: {bond_length: {i: 0, j: 3, r0: 1.8}}
 ```
 
-`examples/run.py` imports no file of yours, so a YAML file that names your
-loss fails there with `Unknown loss 'bond_length'`. Use a copy of it that
-imports the file that defines your class first, which registers it. With the
-`BondLength` class saved in `my_losses.py` next to it, this `my_run.py` runs
-a YAML file as `run.py` does (`python my_run.py --config my.yaml`) and writes
-the path and the TS of an atomic system:
+`examples/run.py` imports your file when you give it with `--import` (a
+Python file or a module name; repeat the option for several), which registers
+the class before the run is built. Without it, a YAML file that names your
+loss fails with `Unknown loss 'bond_length'`. With the `BondLength` class
+saved in `my_losses.py`:
 
-```python
-from ase.io import write
-
-import my_losses  # noqa: F401  (registers bond_length, before optimize_path)
-from popcornn import Popcornn
-from popcornn.tools import build_default_arg_parser, import_run_config
-
-args = build_default_arg_parser().parse_args()
-config = import_run_config(args.config)
-reaction_path = Popcornn(**config.get("initialization_params", {}))
-reaction_path.optimize_path(*config.get("optimization_params", []))
-write("popcornn_path.xyz", reaction_path.get_discrete_path())
-write("popcornn_ts.xyz", reaction_path.get_ts())
+```bash
+python run.py --config my.yaml --import my_losses.py
 ```
+
+A path ending in `.py` is loaded from that file; any other name is imported
+as a module, so it must be on `sys.path`. In a script of your own, call
+{func}`popcornn.tools.import_modules` on the same list, or import your file.
 
 (choosing-the-place)=
 ### Choosing the place
@@ -513,9 +505,8 @@ reaction_path.optimize_path(
 The keys of `potential_params` other than `name` are passed to the
 constructor, so `height: 2.0` reaches `DoubleWell(height=2.0, ...)`. As for
 the losses, a YAML file that names your potential fails in
-`examples/run.py` with `Unknown potential 'double_well'`, because that script
-does not import your file; use a copy of it that does, as in the script of
-{ref}`custom-losses`. A built-in name (see
+`examples/run.py` with `Unknown potential 'double_well'` unless you give the
+file that defines it with `--import`, as in {ref}`custom-losses`. A built-in name (see
 {ref}`built-in-analytic-potentials`) cannot be registered, and a class that
 does not subclass `BasePotential` raises `TypeError`.
 
@@ -607,8 +598,8 @@ reaction_path.optimize_path(
 
 The keys of `path_params` other than `name` are passed to the constructor.
 As for potentials, a YAML file that names your path fails in
-`examples/run.py` with `Unknown path 'bend'`, because that script does not
-import your file. A built-in name (see {ref}`available-representations`)
+`examples/run.py` with `Unknown path 'bend'` unless you give the file that
+defines it with `--import`. A built-in name (see {ref}`available-representations`)
 cannot be registered, and a class that does not subclass `BasePath` raises
 `TypeError`.
 

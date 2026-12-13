@@ -93,7 +93,8 @@ path = reaction_path.get_discrete_path()  # list of ase.Atoms, positions only
 YAML, run with `python run.py --config my.yaml` from a copy of
 `examples/` (the file passes `initialization_params` to `Popcornn` and the
 list `optimization_params` to `optimize_path`; load it yourself with
-{func}`~popcornn.tools.import_run_config`):
+{func}`~popcornn.tools.import_run_config`; add `--import my_losses.py` for a
+file that registers your own loss, potential or path):
 
 ```yaml
 initialization_params:

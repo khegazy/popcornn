@@ -1,6 +1,9 @@
 """Run popcornn from a YAML configuration file and save the result.
 
-Usage: ``python run.py --config configs/muller_brown.yaml``. The file's
+Usage: ``python run.py --config configs/muller_brown.yaml``; add
+``--import my_losses.py`` (a module name or a ``.py`` file, repeatable) for a
+file that registers your own losses, potentials, paths, schedulers or
+envelopes, so that the YAML file can name them. The file's
 ``initialization_params`` are passed to ``Popcornn`` and its
 ``optimization_params`` (a list, one entry per stage) to
 ``Popcornn.optimize_path``. For atomic systems the optimized path is written
@@ -21,7 +24,7 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
-from popcornn.tools import build_default_arg_parser, import_run_config
+from popcornn.tools import build_default_arg_parser, import_modules, import_run_config
 
 if __name__ == "__main__":
     ###############################
@@ -31,6 +34,7 @@ if __name__ == "__main__":
     # Import configuration files
     args = build_default_arg_parser().parse_args()
     config = import_run_config(args.config)
+    import_modules(args.imports)  # registers your own components by name
 
     # Run the optimization
     my_path = Popcornn(

@@ -271,7 +271,9 @@ OVITO).
 (run-py-files)=
 ## Files written by `examples/run.py`
 
-`examples/run.py` passes the config's `initialization_params` to
+`examples/run.py` first imports the files given with `--import`, if any (they
+register your own losses, potentials and paths; see {ref}`custom-losses`), then
+passes the config's `initialization_params` to
 {class}`~popcornn.Popcornn` and its list of `optimization_params` to
 `optimize_path`, then writes these files to the current folder:
 
