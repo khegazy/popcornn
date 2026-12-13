@@ -12,6 +12,7 @@ import functools
 import math
 import numbers
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 from padaquad import adaptive_quadrature
@@ -91,6 +92,9 @@ class PathIntegrator:
     ``Popcornn`` builds one per stage from the stage's ``integrator_params``
     (see :ref:`integrator_params <integrator_params>`).
     """
+
+    # The key of a stage that sets this class, for error messages.
+    KEY: ClassVar[str] = "integrator_params"
 
     def __init__(
         self,
@@ -426,7 +430,7 @@ class PathIntegrator:
             ]
             if ignored:
                 raise ValueError(
-                    f"integrator_params has {', '.join(ignored)} but no loss_names, "
+                    f"{self.KEY} has {', '.join(ignored)} but no loss_names, "
                     "so they would be ignored. Set loss_names, or remove them."
                 )
             self.terms = []
@@ -436,10 +440,7 @@ class PathIntegrator:
                 loss_scales,
                 loss_kwargs,
                 schedulers=loss_schedulers,
-                where=(
-                    "integrator_params.loss_kwargs",
-                    "integrator_params.loss_schedulers",
-                ),
+                where=(f"{self.KEY}.loss_kwargs", f"{self.KEY}.loss_schedulers"),
             )
         self.integration_envelope = (
             None
@@ -447,7 +448,7 @@ class PathIntegrator:
             else _call_with_config(
                 IntegrationEnvelope,
                 integration_envelope,
-                "integrator_params.integration_envelope",
+                f"{self.KEY}.integration_envelope",
             )
         )
 

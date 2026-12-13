@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import re
 import sys
 from pathlib import Path
@@ -64,11 +65,13 @@ def import_modules(sources):
 
     Parameters
     ----------
-    sources : iterable of str or os.PathLike
+    sources : str, os.PathLike, or iterable of them
         Each is a module name that Python can import (``"my_losses"``, found
         on ``sys.path``), or a path ending in ``.py``, which is loaded from
         that file and registered in ``sys.modules`` under its file name
-        without the ``.py``.
+        without the ``.py``. Importing the same file again returns the module
+        that is already imported. A single str is one source, not a list of
+        characters.
 
     Returns
     -------
@@ -84,19 +87,31 @@ def import_modules(sources):
         the module Python could not find.
     ImportError
         If a file's name (without ``.py``) is already a module in
-        ``sys.modules``, which loading the file would replace.
+        ``sys.modules`` that does not come from that file, which loading the
+        file would replace.
     """
+    if isinstance(sources, str | os.PathLike):
+        sources = [sources]
     modules = []
     for source in map(str, sources):
         if source.endswith(".py"):
             path = Path(source)
             if not path.is_file():
                 raise FileNotFoundError(f"--import: no file {source!r}.")
-            if path.stem in sys.modules:
-                raise ImportError(
-                    f"--import {source!r}: a module named {path.stem!r} is already "
-                    "imported; rename the file."
-                )
+            imported = sys.modules.get(path.stem)
+            if imported is not None:
+                # The same file again is already imported, which registered its
+                # components; another file with this name would replace it.
+                if (
+                    Path(getattr(imported, "__file__", None) or "").resolve()
+                    != path.resolve()
+                ):
+                    raise ImportError(
+                        f"--import {source!r}: a module named {path.stem!r} is "
+                        "already imported from another file; rename the file."
+                    )
+                modules.append(imported)
+                continue
             spec = importlib.util.spec_from_file_location(path.stem, path)
             module = importlib.util.module_from_spec(spec)
             sys.modules[path.stem] = module

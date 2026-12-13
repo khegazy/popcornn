@@ -25,6 +25,7 @@ from popcornn.potential import (
     register_potential,
 )
 from popcornn.tools import process_images
+from popcornn.tools.registry import _call_with_config
 from tests import (
     CPU,
     MB_ENDPOINTS,
@@ -64,6 +65,20 @@ def test_images_may_still_be_given_by_position():
 @pytest.mark.parametrize(
     ("stage", "match"),
     [
+        (
+            {"potential_params": {"name": "morse", "device": "cpu"}},
+            (
+                r"potential_params: the key 'device' is set by popcornn; remove it\. "
+                r"Valid keys: name, calculator, alpha\."
+            ),
+        ),
+        (
+            {"potential_params": {"name": "morse", "alfa": 2.0}},
+            (
+                r"potential_params \(potential 'morse'\): unknown key 'alfa' "
+                r"\(did you mean 'alpha'\?\)\. Valid keys: alpha\."
+            ),
+        ),
         (
             {"num_optimizer_iteration": 3},
             (
@@ -173,6 +188,13 @@ def test_a_wrong_key_in_a_stage_names_where_it_is(
             ),
         ),
         (
+            {"integration_envelope": {"name": "sine", "strenght": 1.0}},
+            (
+                r"integrator_params.integration_envelope: unknown key 'strenght' "
+                r"\(did you mean 'strength'\?\); missing required key\(s\) 'strength'"
+            ),
+        ),
+        (
             {"loss_scales": [1.0]},
             "integrator_params has loss_scales but no loss_names",
         ),
@@ -269,6 +291,55 @@ def test_a_type_error_the_keys_do_not_explain_is_unchanged(potential_registry):
         get_potential("broken", images=images, device=CPU, dtype=torch.float64)
 
 
+def test_a_path_key_set_by_popcornn_lists_the_valid_keys_of_the_path():
+    with pytest.raises(TypeError) as info:
+        Popcornn(
+            MB_ENDPOINTS, path_params={"name": "mlp", "device": "cpu"}, device="cpu"
+        )
+    assert str(info.value).endswith(
+        "the key 'device' is set by popcornn; remove it. Valid keys: name, width, "
+        "depth, activation, kappa, base."
+    )
+
+
+def test_a_type_error_inside_a_constructor_that_takes_a_key_from_kwargs_is_unchanged(
+    potential_registry,
+):
+    """``foo`` is consumed from ``**kwargs``, so it looks unknown to the signature
+    check; the failing line is the constructor's own."""
+
+    @register_potential("popper")
+    class Popper(BasePotential):
+        def __init__(self, **kwargs):
+            self.foo = kwargs.pop("foo")
+            super().__init__(**kwargs)
+            self.size = len(5)
+
+        def forward(self, positions):
+            return PotentialOutput()
+
+    images = process_images(MB_ENDPOINTS, device=CPU, dtype=torch.float64)
+    common = {"images": images, "device": CPU, "dtype": torch.float64}
+    with pytest.raises(TypeError, match=r"^object of type 'int' has no len\(\)$"):
+        get_potential("popper", foo=1, **common)
+    # A wrong key is still found when the error comes from the base class's
+    # constructor, below the one that took ``foo``.
+    with pytest.raises(TypeError, match=r"potential_params.*unknown key 'oops'"):
+        get_potential("popper", foo=1, oops=2, **common)
+
+
+def test_call_with_config_reinterprets_only_the_error_of_the_call_itself():
+    def build(a, b=1):
+        return a + "x"
+
+    with pytest.raises(TypeError, match=r"^unsupported operand"):
+        _call_with_config(build, {"a": 1}, "where")
+    with pytest.raises(TypeError, match=r"^where: unknown key 'c'.*Valid keys: a, b"):
+        _call_with_config(build, {"a": 1, "c": 2}, "where")
+    with pytest.raises(TypeError, match=r"^where: missing required key\(s\) 'a'"):
+        _call_with_config(build, {}, "where")
+
+
 def test_a_config_that_is_not_a_dict_names_its_place(cheap_integrator_params):
     stage = mb_stage(cheap_integrator_params)
     stage["integrator_params"] = ["loss_names"]
@@ -315,10 +386,10 @@ def test_a_valid_run_logs_no_warning(caplog, cheap_integrator_params):
 # ---------------------------------------------------------------------------
 
 
-def _evaluate(name, mb_path_cpu):
-    terms = build_loss_terms([name])
+def _evaluate(name, path, scale=1.0):
+    terms = build_loss_terms([name], [scale])
     time = torch.linspace(0.1, 0.9, 5, dtype=torch.float64).unsqueeze(-1)
-    return evaluate_loss_sum(terms, time, mb_path_cpu)
+    return evaluate_loss_sum(terms, time, path)
 
 
 def test_a_loss_reading_a_variable_outside_requires_names_the_loss(
@@ -378,6 +449,24 @@ def test_a_loss_that_cuts_the_graph_names_the_loss(cut, loss_registry, mb_path_c
     assert "Path loss 'cutter' (Cutter)" in message
     assert "not attached to the autograd graph" in message
     assert ".detach(), .item()" in message
+
+
+@pytest.mark.parametrize("args", [(), ([1],)], ids=["no_args", "unhashable"])
+def test_a_key_error_that_names_no_variable_is_not_replaced(
+    args, loss_registry, mb_path_cpu
+):
+    """``raise KeyError`` and ``KeyError([...])`` have no variable name to explain."""
+
+    @register_loss("raises_key_error")
+    class RaisesKeyError(BaseLoss):
+        requires = ("energies",)
+
+        def evaluate(self, variables):
+            raise KeyError(*args)
+
+    with pytest.raises(KeyError) as info:
+        _evaluate("raises_key_error", mb_path_cpu)
+    assert info.value.args == args
 
 
 def test_a_loss_on_inputs_without_a_graph_is_accepted(loss_registry, mb_path_cpu):
@@ -467,6 +556,16 @@ class _Quadratic(BasePotential):
         return PotentialOutput(energies=energies, forces=forces)
 
 
+class _Retained(BasePotential):
+    """E = |x|^2, with forces from autograd that are cut from the graph (no ``create_graph``)
+    but leave the energy's graph in place, so that a loss of the energies can be differentiated."""
+
+    def forward(self, positions):
+        energies = (positions**2).sum(-1, keepdim=True)
+        forces = -torch.autograd.grad(energies.sum(), positions, retain_graph=True)[0]
+        return PotentialOutput(energies=energies, forces=forces)
+
+
 class _Linear(BasePotential):
     """E = sum(x): the forces are constant, so they carry no graph."""
 
@@ -488,37 +587,112 @@ def _path_on(potential_class, **kwargs):
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "field"),
+    ("kwargs", "field", "loss"),
     [
-        ({"cut": "energies"}, "energies"),
-        ({"cut": "forces"}, "forces"),
-        ({"create_graph": False}, "forces"),
+        ({"cut": "energies"}, "energies", "E"),
+        ({"cut": "forces"}, "forces", "F_mag"),
+        ({"create_graph": False}, "forces", "F_mag"),
     ],
     ids=["detached_energies", "detached_forces", "create_graph_false"],
 )
-def test_detached_potential_output_is_refused(kwargs, field):
+def test_a_loss_on_a_detached_potential_output_is_refused(kwargs, field, loss):
     path = _path_on(_Quadratic, **kwargs)
-    time = torch.linspace(0, 1, 5, dtype=torch.float64)
     with pytest.raises(ValueError) as info:
-        path(time, return_energies=True, return_forces=True)
+        _evaluate(loss, path)
     message = str(info.value)
     assert message.startswith(
-        f"Potential _Quadratic returned {field} that do not require"
+        f"Potential _Quadratic returned {field} that do not require gradients, "
+        f"but path loss {loss!r} uses them, so the {field} must be differentiable "
+        "functions of the positions"
     )
-    assert "differentiable functions of the positions" in message
+
+
+def test_outputs_that_no_loss_reads_may_be_detached():
+    """The forces are also computed for the TS search, where no gradient flows
+    through them: only a loss that reads an output needs it differentiable."""
+    path = _path_on(_Retained)
+    time = torch.linspace(0, 1, 5, dtype=torch.float64)
+    path(time, return_energies=True, return_forces=True)
+    loss, _ = _evaluate("E", path)
+    assert loss.requires_grad
+
+
+def test_a_stage_whose_forces_only_feed_the_ts_search_runs(
+    potential_registry, cheap_integrator_params
+):
+    """A potential that computes its forces without ``create_graph`` works with
+    a loss of the energies, as the TS tracking of the stage reads the forces."""
+    register_potential("retained_forces")(_Retained)
+    stage = mb_stage(cheap_integrator_params, potential="retained_forces")
+    stage["integrator_params"]["loss_names"] = ["E"]
+    mb_popcornn().optimize_path(stage)
+    stage["integrator_params"]["loss_names"] = ["F_mag"]
+    with pytest.raises(ValueError, match="path loss 'F_mag' uses them"):
+        mb_popcornn().optimize_path(stage)
 
 
 def test_attached_outputs_linear_energies_and_no_grad_are_accepted():
-    time = torch.linspace(0, 1, 5, dtype=torch.float64)
-    path_on_quadratic = _path_on(_Quadratic, cut="forces")
+    time = torch.linspace(0, 1, 5, dtype=torch.float64).unsqueeze(-1)
     with torch.no_grad():  # output writing and the like: nothing to differentiate
-        path_on_quadratic(time, return_energies=True, return_forces=True)
+        _evaluate("F_mag", _path_on(_Quadratic, cut="forces"))
     # Forces that are only constant are right as they are.
-    out = _path_on(_Linear)(time, return_energies=True, return_forces=True)
-    assert out.forces.shape == (5, 2)
-    # The built-in flat potential keeps its outputs attached.
-    out = make_path(MB_IMAGES, "constant", CPU, torch.float64)(
-        time, return_energies=True, return_forces=True
-    )
+    _evaluate("F_mag", _path_on(_Linear))
+    # The built-in flat potential keeps its outputs attached, so a loss may read them.
+    flat = make_path(MB_IMAGES, "constant", CPU, torch.float64)
+    for name in ("E", "F_mag"):
+        _evaluate(name, flat)
+    out = flat(time, return_energies=True, return_forces=True)
     assert out.energies.requires_grad
     assert torch.equal(out.forces, torch.zeros_like(out.forces))
+
+
+def test_constant_decomposed_forces_are_accepted_like_constant_forces(loss_registry):
+    """The exemption for forces of a linear energy covers ``forces_decomposed``."""
+
+    class LinearTerms(BasePotential):
+        def forward(self, positions):
+            terms = positions * torch.tensor([1.0, 2.0], dtype=positions.dtype)
+            energies = terms.sum(-1, keepdim=True)
+            return PotentialOutput(
+                energies=energies,
+                energies_decomposed=terms,
+                forces=self.calculate_conservative_forces(energies, positions),
+                forces_decomposed=self.calculate_conservative_forces_decomposed(
+                    terms, positions
+                ),
+            )
+
+    @register_loss("decomposed_forces")
+    class DecomposedForces(BaseLoss):
+        requires = ("forces_decomposed",)
+
+        def evaluate(self, variables):
+            return variables["forces_decomposed"].sum((-2, -1)).unsqueeze(-1)
+
+    _evaluate("decomposed_forces", _path_on(LinearTerms))
+
+
+def test_a_memory_error_is_not_reported_as_detached_forces(monkeypatch):
+    def out_of_memory(*args, **kwargs):
+        raise torch.OutOfMemoryError("CUDA out of memory.")
+
+    path = _path_on(_Quadratic, cut="forces")
+    monkeypatch.setattr(torch.autograd, "grad", out_of_memory)
+    with pytest.raises(torch.OutOfMemoryError):
+        _evaluate("F_mag", path)
+
+
+def test_a_term_with_weight_zero_is_not_checked(loss_registry):
+    """A monitor adds no gradient, so it may read a detached output or cut the graph."""
+
+    @register_loss("monitor")
+    class Monitor(BaseLoss):
+        requires = ("positions",)
+
+        def evaluate(self, variables):
+            return variables["positions"].detach().pow(2).sum(-1, keepdim=True)
+
+    _evaluate("monitor", _path_on(_Quadratic), scale=0.0)
+    _evaluate("F_mag", _path_on(_Quadratic, cut="forces"), scale=0.0)
+    with pytest.raises(ValueError, match="not attached to the autograd graph"):
+        _evaluate("monitor", _path_on(_Quadratic), scale=1.0)

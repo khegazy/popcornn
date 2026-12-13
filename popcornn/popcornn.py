@@ -30,11 +30,11 @@ from ase import Atoms
 from popcornn.integrator import PathIntegrator
 from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.optimization.optimizer import _check_trainable
-from popcornn.path import get_path
-from popcornn.potential import get_potential
+from popcornn.path import BUILTIN_PATHS, PATHS, get_path
+from popcornn.potential import BUILTIN_POTENTIALS, POTENTIALS, get_potential
 from popcornn.potential.calculator import _native_name
 from popcornn.tools import output_to_atoms, process_images
-from popcornn.tools.registry import _call_with_config
+from popcornn.tools.registry import _call_with_config, _lookup
 
 if TYPE_CHECKING:
     import numpy as np
@@ -524,6 +524,7 @@ class Popcornn:
                 get_path,
                 path_params,
                 "path_params",
+                keys_from=_lookup(PATHS, BUILTIN_PATHS, path_params["name"], "path"),
                 images=self.images,
                 device=self.device,
                 dtype=self.dtype,
@@ -656,7 +657,6 @@ class Popcornn:
         # built.
         if optimization_params:
             _check_trainable(self.path, "optimized")
-
         # Every stage's calculator is checked before the first stage runs, so
         # that one popcornn cannot run fails at once rather than after the
         # earlier stages. Other mistakes are reported by the stage itself, as
@@ -919,6 +919,16 @@ class Popcornn:
             get_potential,
             potential_params,
             "potential_params",
+            keys_from=(
+                None
+                if potential_params.get("name") is None
+                else _lookup(
+                    POTENTIALS,
+                    BUILTIN_POTENTIALS,
+                    potential_params["name"],
+                    "potential",
+                )
+            ),
             images=self.images,
             device=self.device,
             dtype=self.dtype,
@@ -929,7 +939,7 @@ class Popcornn:
         integrator = _call_with_config(
             PathIntegrator,
             integrator_params or {},
-            "integrator_params",
+            PathIntegrator.KEY,
             track_loss=self.track_loss,
             track_ts=track_ts,
             device=self.device,

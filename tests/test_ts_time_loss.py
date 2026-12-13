@@ -316,6 +316,7 @@ def _record_constructions(monkeypatch, events: list) -> None:
             events.append((_name, kwargs["track_ts"]))
             return _cls(*args, **kwargs)
 
+        build.KEY = getattr(cls, "KEY", None)  # PathIntegrator.KEY is read by Popcornn
         monkeypatch.setattr(popcornn.popcornn, name, build)
     search = BasePath.ts_search
 

@@ -52,6 +52,9 @@ For ``N`` values of ``t``, their shapes are: ``time`` ``[N, 1]``;
 is available, are in the variables table of
 :ref:`Custom losses <custom-losses>`.
 """
+# The four that come from the potential; evaluate_loss_sum checks that a loss
+# that reads one can be differentiated through it.
+_POTENTIAL_VARIABLES = LOSS_VARIABLES[3:]
 
 
 @dataclass
@@ -199,8 +202,8 @@ def build_loss_terms(
                 raise ValueError(
                     f"Path loss {name!r} requires {variable!r}, which is not "
                     f"available here. The variables available here are "
-                    f"{list(available)}; 'The variables' in "
-                    "docs/user_guide/extending.md says where each is available."
+                    f"{list(available)}; 'The variables' in the user guide's "
+                    "'Extending popcornn' page says where each is available."
                 )
         terms.append(
             LossTerm(
@@ -381,9 +384,12 @@ def evaluate_loss_sum(
     Raises
     ------
     ValueError
-        If a term's output is not of shape ``[N, 1]``, or, with autograd
-        enabled, a term's output is not attached to the autograd graph
-        although its variables are (the loss detached it).
+        If a term's output is not of shape ``[N, 1]``; or, with autograd
+        enabled and a weight that is not 0, a potential output that the term
+        requires (``energies``, ``forces``, ...) does not require gradients
+        (the potential detached it, or computed the forces with
+        ``create_graph=False``), or the term's output is not attached to the
+        autograd graph although its variables are (the loss detached it).
     KeyError
         If a term's ``evaluate`` reads a variable that is not in its
         ``requires``.
@@ -394,25 +400,73 @@ def evaluate_loss_sum(
     variables.update(extra_variables or {})
 
     expected = (eval_time.shape[0], 1)
+    positions = variables["positions"]  # None if the values came from elsewhere
     total = 0
     for term in terms:
         loss = term.loss
+        scale = term.scale.value
         inputs = {name: variables[name] for name in loss.requires}
+        # Both checks below are about the gradient of the loss, which a term with
+        # weight 0 (a monitor) does not add.
+        differentiated = torch.is_grad_enabled() and scale != 0
+        # A potential output that the loss reads must carry the graph to the
+        # positions, or the loss would move the path along a wrong gradient. It is
+        # checked here, where a loss reads it, and not where the potential returns
+        # it, since the forces are also computed for the TS search, which does
+        # not differentiate through them.
+        for name in loss.requires:
+            if (
+                not differentiated
+                or positions is None
+                or not positions.requires_grad
+                or name not in _POTENTIAL_VARIABLES
+                or variables[name].requires_grad
+            ):
+                continue
+            # Forces of an energy that is linear in the positions are constant,
+            # so they carry no graph and are right as they are
+            # (forces_decomposed follow energies_decomposed).
+            energies = variables.get(name.replace("forces", "energies"))
+            if (
+                name.startswith("forces")
+                and energies is not None
+                and energies.requires_grad
+            ):
+                try:
+                    gradient = torch.autograd.grad(
+                        energies.sum(), positions, create_graph=True
+                    )[0]
+                except torch.OutOfMemoryError:
+                    raise
+                except RuntimeError:
+                    pass  # the potential freed the graph (create_graph=False)
+                else:
+                    if not gradient.requires_grad:
+                        continue
+            raise ValueError(
+                f"Potential {type(path.potential).__name__} returned {name} that do "
+                f"not require gradients, but path loss {term.name!r} uses them, so "
+                f"the {name} must be differentiable functions of the positions: no "
+                ".detach(), .item() or numpy, and calculate_conservative_forces "
+                "with create_graph=True (the default). Otherwise the loss would "
+                "move the path along a wrong gradient."
+            )
         try:
             value = loss.evaluate(inputs)
         except KeyError as error:
             # A variable that popcornn computes but the loss did not ask for.
-            if error.args[0] not in variables or error.args[0] in loss.requires:
+            key = error.args[0] if error.args else None
+            if not isinstance(key, str) or key not in variables or key in loss.requires:
                 raise
             raise KeyError(
                 f"Path loss {term.name!r} ({type(loss).__name__}) read the variable "
-                f"{error.args[0]!r}, which is not in its requires {tuple(loss.requires)}. "
-                f"Add {error.args[0]!r} to requires; only those variables are passed "
+                f"{key!r}, which is not in its requires {tuple(loss.requires)}. "
+                f"Add {key!r} to requires; only those variables are passed "
                 "to evaluate."
             ) from error
         # Inputs that carry a graph and an output that does not: the loss cut it.
         if (
-            torch.is_grad_enabled()
+            differentiated
             and not value.requires_grad
             and any(v.requires_grad for v in inputs.values())
         ):
@@ -428,7 +482,7 @@ def evaluate_loss_sum(
                 f"Path loss {term.name!r} returned shape {tuple(value.shape)}; "
                 f"path losses must return shape {expected} here, one value per time."
             )
-        total = total + term.scale.value * value
+        total = total + scale * value
     if weight is not None:
         total = total * weight(eval_time)
 

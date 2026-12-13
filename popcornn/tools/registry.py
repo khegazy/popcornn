@@ -111,7 +111,14 @@ def _accepted_keys(function) -> tuple[dict[str, inspect.Parameter], bool]:
 
 
 def _call_with_config(
-    function, config, where: str, what: str | None = None, *, hidden=(), **supplied
+    function,
+    config,
+    where: str,
+    what: str | None = None,
+    *,
+    hidden=(),
+    keys_from=None,
+    **supplied,
 ):
     """Return ``function(**config, **supplied)``, with a clear ``TypeError`` if the config's keys do not fit ``function``.
 
@@ -120,8 +127,8 @@ def _call_with_config(
     the component is called, which key is wrong, and which keys are valid. The
     call is made first and the keys are examined only if it raised a
     ``TypeError``, so a valid config is never rejected here. A ``TypeError``
-    that the keys do not explain (one raised inside the constructor, for
-    example) is re-raised unchanged.
+    raised inside the constructor's own code, whose message does not name one
+    of the keys found wrong, is re-raised unchanged.
 
     Parameters
     ----------
@@ -141,6 +148,11 @@ def _call_with_config(
         Keys that ``function`` takes but the caller supplies itself, though
         they are inside ``config``: not listed as valid and not reported as
         missing. ``get_path`` hides ``images``, ``device`` and ``dtype``.
+    keys_from : callable, optional
+        The class that ``function`` builds from ``config``, when ``function``
+        is ``get_path`` or ``get_potential``: its keys are listed as valid
+        with those of ``function``. Only ``function``'s own keys are checked;
+        the class's keys are checked by the call that ``function`` makes.
     **supplied
         Arguments the caller adds to ``config``. They are likewise not
         listed or reported as missing, and a key of ``config`` that is also
@@ -149,11 +161,11 @@ def _call_with_config(
     Raises
     ------
     TypeError
-        If ``config`` is not a mapping, or ``function`` raised a ``TypeError``
-        and ``config`` has a key it does not take (with a suggestion when a
-        valid key is close), lacks one it requires, or holds one of
-        ``supplied``; the message names ``where`` and ``what``, the problems
-        and the valid keys.
+        If ``config`` is not a mapping, or the call of ``function`` raised a
+        ``TypeError`` because ``config`` has a key it does not take (with a
+        suggestion when a valid key is close), lacks one it requires, or holds
+        one of ``supplied``; the message names ``where`` and ``what``, the
+        problems and the valid keys.
     """
     if not isinstance(config, Mapping):
         raise TypeError(f"{where} must be a dict of keys; got {config!r}.")
@@ -162,29 +174,48 @@ def _call_with_config(
     except TypeError as error:
         try:
             keys, closed = _accepted_keys(function)
+            listed = (
+                keys if keys_from is None else {**keys, **_accepted_keys(keys_from)[0]}
+            )
         except ValueError:  # a partial whose positional arguments do not bind
             raise error from None
         skipped = {*hidden, *supplied}
-        shown = [name for name in keys if name not in skipped]
-        problems = []
+        own = [name for name in keys if name not in skipped]
+        shown = [name for name in listed if name not in skipped]
+        problems = []  # (key, text)
         for key in config:
             if key in supplied:
-                problems.append(f"the key {key!r} is set by popcornn; remove it")
-            elif closed and key not in keys:
-                close = difflib.get_close_matches(str(key), shown, n=1)
-                hint = f" (did you mean {close[0]!r}?)" if close else ""
-                problems.append(f"unknown key {key!r}{hint}")
+                problems.append((key, f"the key {key!r} is set by popcornn; remove it"))
+            elif key not in keys:
+                close = difflib.get_close_matches(str(key), own, n=1)
+                # Without a closed list of keys, a key that nothing close to it
+                # explains may be one that the constructor takes from its own
+                # **kwargs.
+                if closed or close:
+                    hint = f" (did you mean {close[0]!r}?)" if close else ""
+                    problems.append((key, f"unknown key {key!r}{hint}"))
         missing = [
             name
-            for name in shown
+            for name in own
             if keys[name].default is inspect.Parameter.empty and name not in config
         ]
         if missing:
-            problems.append(f"missing required key(s) {', '.join(map(repr, missing))}")
-        if not problems:
+            problems.append(
+                (missing[0], f"missing required key(s) {', '.join(map(repr, missing))}")
+            )
+        # Only an error of the call itself, or one that names a key found wrong
+        # (raised by a base class's constructor, below one that took another
+        # key from its own **kwargs), is about the config. A TypeError raised
+        # by the constructor's own code is not, even when a key that it takes
+        # from its **kwargs looks unknown here. The error of a call that does
+        # not bind has no frame below this one.
+        if error.__traceback__.tb_next is not None and not any(
+            f"'{key}'" in str(error) for key, _ in problems
+        ):
             raise
         raise TypeError(
-            f"{where}{f' ({what})' if what else ''}: {'; '.join(problems)}. "
+            f"{where}{f' ({what})' if what else ''}: "
+            f"{'; '.join(text for _, text in problems)}. "
             f"Valid keys: {', '.join(shown) or 'none'}."
         ) from error
 

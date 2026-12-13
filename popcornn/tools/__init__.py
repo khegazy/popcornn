@@ -2,8 +2,9 @@
 
 ``arg_parser`` builds the command-line parser of ``examples/run.py``, ``ase``
 holds the helpers for ``ase`` atoms (wrapping, unwrapping, neighbor graphs),
-``configs`` reads a run configuration file and imports the files that define your own components, ``images`` reads the endpoints and
-``registry`` is the part that the registration functions of potentials, paths,
+``configs`` reads a run configuration file and imports the files that
+define your own components, ``images`` reads the endpoints and ``registry``
+is the part that the registration functions of potentials, paths,
 losses, envelopes and schedulers share.
 """
 

@@ -264,7 +264,7 @@ optimizer_params:
 | `Path loss 'name': requires must be a tuple of variable names` | `requires` is a string, as in `("positions")`. | Add the comma: `("positions",)`. |
 | `register_loss: X must define evaluate` | The class does not define `evaluate`. | Implement `evaluate(self, variables)`. |
 | `Path loss 'name' (X) read the variable 'x', which is not in its requires` (a `KeyError`) | `evaluate` reads a variable missing from `requires`. | Add it to `requires`. |
-| `Path loss 'name' (X) returned a tensor that is not attached to the autograd graph` | `evaluate` detached its output (`.detach()`, `.item()`, `numpy`, `torch.no_grad`). | Compute the value with differentiable torch operations only. |
+| `Path loss 'name' (X) returned a tensor that is not attached to the autograd graph` | `evaluate` detached its output (`.detach()`, `.item()`, `numpy`, `torch.no_grad`); a loss with weight 0 is not checked. | Compute the value with differentiable torch operations only. |
 | `integrator_params.loss_kwargs.name (loss 'name'): unknown key ...` or `missing required key(s) ...` | The `loss_kwargs` entry does not fit the constructor. | Use the keys that the message lists. |
 | `Path loss 'name' returned shape (...)` | The output is not `[N, 1]`. | Keep the last dimension, for example with `keepdim=True`. |
 
@@ -517,7 +517,7 @@ does not subclass `BasePotential` raises `TypeError`.
 | `register_potential: the constructor of X must accept the keywords images, device, dtype` | `__init__` accepts neither `**kwargs` nor parameters named `images`, `device` and `dtype`, so popcornn cannot pass them. | Accept the three keywords, for example with `def __init__(self, ..., **kwargs)` and `super().__init__(**kwargs)`. |
 | `Potential X returned energies of shape (N,)` | `forward` returned the energies as `[N]`, or with more than one column, not `[N, 1]`. | Return one energy per configuration with shape `[N, 1]`, for example `energies.unsqueeze(-1)`. |
 | `Potential X returned forces of shape (...)` | The forces do not have the shape of the positions, `[N, D]`. | Return the force on every coordinate of every configuration. |
-| `Potential X returned forces that do not require gradients` (or `energies`) | `forward` detached its output, or computed the forces with `calculate_conservative_forces(..., create_graph=False)`. The loss would be differentiated along a wrong gradient. | Return outputs that are differentiable functions of the positions: no `.detach()`, `.item()` or numpy, and `create_graph=True` (the default). |
+| `Potential X returned forces that do not require gradients, but path loss 'name' uses them` (or `energies`) | `forward` detached its output, or computed the forces with `calculate_conservative_forces(..., create_graph=False)`, and the loss reads it. The loss would be differentiated along a wrong gradient. Outputs that no loss reads (the forces, when only the energies are in the loss) are not checked, nor are those of a loss with weight 0. | Return outputs that are differentiable functions of the positions: no `.detach()`, `.item()` or numpy, and `create_graph=True` (the default). |
 | `register_potential: X must define forward` | The class does not define `forward`. | Implement `forward(self, positions)`. |
 | `register_potential: 'name' is a built-in potential's name` | The name is taken by a built-in potential. | Choose another name. |
 | `Unknown potential 'name'` | The name was never registered, or was registered after the run was built. | Import the file that defines the class before building the run. |

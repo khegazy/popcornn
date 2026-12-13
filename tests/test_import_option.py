@@ -93,6 +93,31 @@ def test_a_file_named_like_an_imported_module_is_refused(tmp_path):
     assert sys.modules["json"].__file__ != str(file)
 
 
+def test_the_same_file_twice_is_imported_once(tmp_path, loss_registry, forget_modules):
+    """Importing a file again (two ``--import`` options, or a script that calls
+    ``import_modules`` twice) returns the module and does not register twice."""
+    file = tmp_path / "twice_losses.py"
+    file.write_text(LOSS_FILE)
+    first, second = import_modules([str(file), file])  # a str, then a Path
+    assert first is second is sys.modules["twice_losses"]
+    # Another file of the same name is another module, which is refused.
+    other = tmp_path / "elsewhere" / "twice_losses.py"
+    other.parent.mkdir()
+    other.write_text(LOSS_FILE)
+    with pytest.raises(ImportError, match="'twice_losses' is already imported from"):
+        import_modules([str(other)])
+    assert sys.modules["twice_losses"] is first
+
+
+def test_one_source_given_as_a_str_is_not_read_as_characters(
+    tmp_path, loss_registry, forget_modules
+):
+    file = tmp_path / "single_losses.py"
+    file.write_text(LOSS_FILE)
+    (module,) = import_modules(str(file))
+    assert module.__file__ == str(file)
+
+
 def test_a_file_that_fails_is_not_left_in_sys_modules(tmp_path):
     file = tmp_path / "failing_losses.py"
     file.write_text("raise RuntimeError('broken file')")

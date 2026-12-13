@@ -366,8 +366,8 @@ class PathOptimizer:
             losses[loss_class.KEY] = _call_with_config(
                 loss_class, settings, f"optimizer_params.{loss_class.KEY}", **arguments
             )
-        self.ts_time_loss = losses.get("ts_time_loss")
-        self.ts_region_loss = losses.get("ts_region_loss")
+        self.ts_time_loss = losses.get(popcornn.loss.TSTimeLoss.KEY)
+        self.ts_region_loss = losses.get(popcornn.loss.TSRegionLoss.KEY)
         if losses and not track_ts:
             raise ValueError(
                 f"{' and '.join(losses)} {'needs' if len(losses) == 1 else 'need'} "
@@ -384,7 +384,10 @@ class PathOptimizer:
         # each TS loss's terms (the region integrator's terms are the region
         # loss's own objects), and the integration envelope's parameters.
         # Stepping a constant one does nothing.
-        prefixes = {"ts_time_loss": "ts_scale", "ts_region_loss": "tsr_scale"}
+        prefixes = {
+            popcornn.loss.TSTimeLoss.KEY: "ts_scale",
+            popcornn.loss.TSRegionLoss.KEY: "tsr_scale",
+        }
         self.scheduled_values = {
             f"{prefix}_{term.name}": term.scale
             for prefix, terms in (
