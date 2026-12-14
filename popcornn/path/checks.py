@@ -131,7 +131,7 @@ def ts_search_inputs(
     Parameters
     ----------
     path : BasePath
-        The path that searches; its potential, device, dtype and ``t_init`` and ``t_final`` are read.
+        The path that searches; its potential is read.
     samples : SamplesCache or None
         The integrator's samples, if given.
     time : torch.Tensor or None
@@ -143,10 +143,8 @@ def ts_search_inputs(
     ------
     ValueError
         If ``torch.inference_mode()`` is enabled, ``max_batch`` is neither
-        None nor an integer >= 1, no potential is attached, neither or both of
-        ``samples`` and ``time`` are given, ``time`` is not one-dimensional
-        with at least two finite values in ``[t_init, t_final]``, or the
-        fields of ``samples`` have different lengths.
+        None nor an integer >= 1, no potential is attached, or neither or both
+        of ``samples`` and ``time`` are given.
     """
     if torch.is_inference_mode_enabled():
         raise ValueError(
@@ -173,23 +171,55 @@ def ts_search_inputs(
             "integral.samples) and time (the path parameter values at which "
             f"to evaluate the path); got {'both' if time is not None else 'neither'}."
         )
-    if time is not None:
-        grid = torch.as_tensor(time, device=path.device, dtype=path.dtype).detach()
-        if grid.ndim != 1 or len(grid) < 2:
-            raise ValueError(
-                "ts_search: time must be a 1-D tensor of at least 2 values of "
-                f"the path parameter, for example torch.linspace(0, 1, 101); "
-                f"got shape {tuple(grid.shape)}."
-            )
-        if not torch.isfinite(grid).all():
-            raise ValueError("ts_search: time has NaN or inf values.")
-        if grid.min() < path.t_init.item() or grid.max() > path.t_final.item():
-            raise ValueError(
-                f"ts_search: time must lie in [{path.t_init.item():g}, "
-                f"{path.t_final.item():g}]; got values from {grid.min().item():g} "
-                f"to {grid.max().item():g}."
-            )
-    elif not len(samples.time) == len(samples.energies) == len(samples.dEdt):
+
+
+def time_grid(grid: torch.Tensor, t_init: torch.Tensor, t_final: torch.Tensor) -> None:
+    """Check the path parameter values that ``ts_search`` evaluates.
+
+    Parameters
+    ----------
+    grid : torch.Tensor
+        The values, converted to the path's device and dtype.
+    t_init, t_final : torch.Tensor
+        The path's bounds, 0-d or of one element.
+
+    Raises
+    ------
+    ValueError
+        If ``grid`` is not one-dimensional with at least two values, has a
+        NaN or infinite value, or has a value outside ``[t_init, t_final]``.
+    """
+    if grid.ndim != 1 or len(grid) < 2:
+        raise ValueError(
+            "ts_search: time must be a 1-D tensor of at least 2 values of "
+            f"the path parameter, for example torch.linspace(0, 1, 101); "
+            f"got shape {tuple(grid.shape)}."
+        )
+    if not torch.isfinite(grid).all():
+        raise ValueError("ts_search: time has NaN or inf values.")
+    if grid.min() < t_init.item() or grid.max() > t_final.item():
+        raise ValueError(
+            f"ts_search: time must lie in [{t_init.item():g}, "
+            f"{t_final.item():g}]; got values from {grid.min().item():g} "
+            f"to {grid.max().item():g}."
+        )
+
+
+def sample_lengths(samples: SamplesCache) -> None:
+    """Check that the fields of the integrator's samples have the same length.
+
+    Parameters
+    ----------
+    samples : SamplesCache
+        The integrator's samples.
+
+    Raises
+    ------
+    ValueError
+        If ``samples.time``, ``samples.energies`` and ``samples.dEdt`` differ
+        in length.
+    """
+    if not len(samples.time) == len(samples.energies) == len(samples.dEdt):
         raise ValueError(
             "ts_search: samples.time, samples.energies and samples.dEdt "
             f"must have the same length; got {len(samples.time)}, "

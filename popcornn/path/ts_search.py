@@ -288,6 +288,7 @@ class TSSearch:
         checks.ts_search_inputs(self, samples, time, max_batch)
         if time is not None:
             grid = torch.as_tensor(time, device=self.device, dtype=self.dtype).detach()
+            checks.time_grid(grid, self.t_init, self.t_final)
             # dE/dt at each point from the forces and velocities, in batches,
             # sorted by t as the integrator's samples are.
             sample_time = grid.sort().values
@@ -303,6 +304,7 @@ class TSSearch:
                 )
             dEdt = torch.cat(slopes)
         else:
+            checks.sample_lengths(samples)
             sample_time, dEdt = samples.time, samples.dEdt
         if not torch.isfinite(dEdt).all():
             raise ValueError("ts_search: samples.dEdt has NaN or inf values.")
