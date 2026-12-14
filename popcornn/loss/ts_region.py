@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from typing import ClassVar
 
 import torch
 
 import popcornn.integrator
 
+from . import checks
 from .terms import TSLossResult, _TSLoss
 
 
@@ -124,37 +124,7 @@ class TSRegionLoss(_TSLoss):
             not a finite number >= 0.
         """
         super().__init__(names, scales, kwargs, schedulers)
-        forms = ", ".join(
-            f"{{'name': {name!r}, {parameter!r}: {values}}}"
-            for name, (parameter, values) in self._WINDOWS.items()
-        )
-        if (
-            not isinstance(window, dict)
-            or not isinstance(window.get("name"), str)
-            or window["name"] not in self._WINDOWS
-            or set(window) != {"name", self._WINDOWS[window["name"]][0]}
-        ):
-            raise ValueError(
-                f"ts_region_loss.window must be one of {forms}; got {window!r}."
-            )
-        parameter, values = self._WINDOWS[window["name"]]
-        value = window[parameter]
-        if isinstance(value, bool):  # a bool is an int to Python
-            valid = False
-        elif parameter == "n_samples":
-            valid = isinstance(value, int) and value >= 1
-        else:
-            valid = (
-                isinstance(value, int | float)
-                and math.isfinite(value)
-                and value > 0
-                and (parameter != "fraction" or value <= 1)
-            )
-        if not valid:
-            raise ValueError(
-                f"The {window['name']!r} TS region window needs {parameter} "
-                f"to be {values}; got {value!r}."
-            )
+        checks.ts_region_window(window, self._WINDOWS)
         self.window = window
         # The region integrator: the stage integrator's settings, with no
         # loss names, since its terms are this loss's own (set below).
@@ -207,11 +177,7 @@ class TSRegionLoss(_TSLoss):
             If the window's bounds are not increasing.
         """
         t_i, t_f = self._bounds(path, samples)
-        if not bool(t_i < t_f):
-            raise ValueError(
-                f"The TS region window {self.window!r} gave the bounds "
-                f"[{float(t_i)}, {float(t_f)}], which are not increasing."
-            )
+        checks.increasing_bounds(self.window, t_i, t_f)
         region_integral = self.integrator.integrate_path(
             path, t_init=t_i, t_final=t_f, settings_from=integrator
         )

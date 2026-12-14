@@ -26,6 +26,7 @@ import torch
 from popcornn.optimization.scheduler import ScheduledValue
 from popcornn.tools.registry import _call_with_config, _lookup
 
+from . import checks
 from .base_loss import BUILTIN_LOSSES, LOSSES, BaseLoss
 
 if TYPE_CHECKING:
@@ -148,11 +149,7 @@ def build_loss_terms(
     elif not isinstance(scales, Iterable):
         scales = [scales]
 
-    if len(names) != len(scales):
-        raise ValueError(
-            f"Number of path loss names ({len(names)}) does not match "
-            f"number of scales ({len(scales)})."
-        )
+    checks.scale_count(names, scales)
 
     # Names are case-insensitive, so the keys of kwargs and schedulers are
     # matched to the names without regard to case; the terms keep the spelling
@@ -167,12 +164,7 @@ def build_loss_terms(
             raise ValueError(
                 f"{place} has two keys that differ only in case: {sorted(per_term)}."
             )
-        stray = set(folded[label]) - {str(name).lower() for name in names}
-        if stray:
-            raise ValueError(
-                f"{place} has keys that are not in the loss names: {sorted(stray)}; "
-                f"the names are {list(names)}. Each key must be one of the names."
-            )
+        checks.loss_keys(place, set(folded[label]), names)
 
     available = (*LOSS_VARIABLES, *extra_variables)
     seen: set[str] = set()
@@ -189,22 +181,7 @@ def build_loss_terms(
             f"{where[0]}.{name}",
             f"loss {name!r}",
         )
-        # Check the instance's requires, which its constructor may set: it is
-        # the one evaluate_loss_sum reads. A common slip is
-        # requires = ("positions"), which is a string, not a tuple.
-        if isinstance(loss.requires, str):
-            raise ValueError(
-                f"Path loss {name!r}: requires must be a tuple of variable names, "
-                f"such as ({loss.requires!r},); got a string."
-            )
-        for variable in loss.requires:
-            if variable not in available:
-                raise ValueError(
-                    f"Path loss {name!r} requires {variable!r}, which is not "
-                    f"available here. The variables available here are "
-                    f"{list(available)}; 'The variables' in the user guide's "
-                    "'Extending popcornn' page says where each is available."
-                )
+        checks.requires(name, loss, available)
         terms.append(
             LossTerm(
                 name=name,
@@ -409,48 +386,15 @@ def evaluate_loss_sum(
         # Both checks below are about the gradient of the loss, which a term with
         # weight 0 (a monitor) does not add.
         differentiated = torch.is_grad_enabled() and scale != 0
-        # A potential output that the loss reads must carry the graph to the
-        # positions, or the loss would move the path along a wrong gradient. It is
-        # checked here, where a loss reads it, and not where the potential returns
-        # it, since the forces are also computed for the TS search, which does
-        # not differentiate through them.
-        for name in loss.requires:
-            if (
-                not differentiated
-                or positions is None
-                or not positions.requires_grad
-                or name not in _POTENTIAL_VARIABLES
-                or variables[name].requires_grad
-            ):
-                continue
-            # Forces of an energy that is linear in the positions are constant,
-            # so they carry no graph and are right as they are
-            # (forces_decomposed follow energies_decomposed).
-            energies = variables.get(name.replace("forces", "energies"))
-            if (
-                name.startswith("forces")
-                and energies is not None
-                and energies.requires_grad
-            ):
-                try:
-                    gradient = torch.autograd.grad(
-                        energies.sum(), positions, create_graph=True
-                    )[0]
-                except torch.OutOfMemoryError:
-                    raise
-                except RuntimeError:
-                    pass  # the potential freed the graph (create_graph=False)
-                else:
-                    if not gradient.requires_grad:
-                        continue
-            raise ValueError(
-                f"Potential {type(path.potential).__name__} returned {name} that do "
-                f"not require gradients, but path loss {term.name!r} uses them, so "
-                f"the {name} must be differentiable functions of the positions: no "
-                ".detach(), .item() or numpy, and calculate_conservative_forces "
-                "with create_graph=True (the default). Otherwise the loss would "
-                "move the path along a wrong gradient."
-            )
+        checks.potential_graph(
+            path,
+            term.name,
+            loss,
+            variables,
+            positions,
+            differentiated,
+            _POTENTIAL_VARIABLES,
+        )
         try:
             value = loss.evaluate(inputs)
         except KeyError as error:
@@ -464,24 +408,8 @@ def evaluate_loss_sum(
                 f"Add {key!r} to requires; only those variables are passed "
                 "to evaluate."
             ) from error
-        # Inputs that carry a graph and an output that does not: the loss cut it.
-        if (
-            differentiated
-            and not value.requires_grad
-            and any(v.requires_grad for v in inputs.values())
-        ):
-            raise ValueError(
-                f"Path loss {term.name!r} ({type(loss).__name__}) returned a tensor "
-                "that is not attached to the autograd graph, so its gradient cannot "
-                "move the path. Compute the value from the entries of `variables` "
-                "with torch operations only: no .detach(), .item(), torch.no_grad "
-                "or numpy."
-            )
-        if tuple(value.shape) != expected:
-            raise ValueError(
-                f"Path loss {term.name!r} returned shape {tuple(value.shape)}; "
-                f"path losses must return shape {expected} here, one value per time."
-            )
+        checks.attached_value(term.name, loss, value, inputs, differentiated)
+        checks.value_shape(term.name, value, expected)
         total = total + scale * value
     if weight is not None:
         total = total * weight(eval_time)
@@ -499,16 +427,7 @@ def _path_gradient(path, outputs, params, **kwargs):
     here.
     """
     grads = torch.autograd.grad(outputs, params, allow_unused=True, **kwargs)
-    unused = [g is None for g in grads]
-    if any(unused):
-        names = {id(p): name for name, p in path.named_parameters()}
-        raise ValueError(
-            f"Path {type(path).__name__}: the loss does not depend on the "
-            f"parameter(s) {[names[id(p)] for p, u in zip(params, unused, strict=True) if u]}, "
-            "so they get no gradient. get_positions must use every parameter "
-            "the path defines (remove one that it does not use, or set "
-            "requires_grad=False)."
-        )
+    checks.used_parameters(path, params, grads)
     return grads
 
 
