@@ -3,53 +3,19 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.metadata
-import re
 
 import torch
 from fairchem.core import FAIRChemCalculator, pretrained_mlip
 from fairchem.core.datasets import data_list_collater
 from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
 
+from . import checks
 from .base_potential import (
     BasePotential,
     PotentialOutput,
     _calculator_template,
     register_potential,
 )
-
-# The first fairchem-core release whose UMA model runs mixed periodic boundary
-# conditions, such as [True, True, False] for a slab: 2.21.0 ("Allow mixed
-# PBC", facebookresearch/fairchem#2013). Up to 2.20.0, the model asserts at
-# its first evaluation that pbc is all True or all False, and fairchem's
-# calculator raises MixedPBCError.
-_FAIRCHEM_MIXED_PBC = (2, 21)
-
-
-def _check_mixed_pbc(pbc):
-    """Raise ``ValueError`` for mixed periodic boundary conditions if the installed fairchem-core cannot run them.
-
-    Nothing is checked when ``pbc`` is None or the version cannot be read, so that fairchem itself decides.
-    """
-    if pbc is None or pbc.all() or not pbc.any():
-        return
-    try:
-        version = importlib.metadata.version("fairchem-core")
-    except importlib.metadata.PackageNotFoundError:
-        return
-    match = re.match(r"(\d+)\.(\d+)", version)
-    if (
-        match is None
-        or tuple(int(part) for part in match.groups()) >= _FAIRCHEM_MIXED_PBC
-    ):
-        return
-    raise ValueError(
-        f"The images have periodic boundary conditions {pbc.tolist()}, some True and "
-        f"some False, which UMA runs only with fairchem-core 2.21.0 or later; "
-        f"fairchem-core {version} is installed. Upgrade fairchem-core, or set pbc "
-        "True along all three cell vectors (atoms.pbc = True, with enough vacuum "
-        "along the non-periodic one) on every image."
-    )
 
 
 @register_potential("uma")
@@ -87,24 +53,15 @@ class UMA(BasePotential):
         """
         super().__init__(**kwargs)
         images = kwargs["images"]
-        _check_mixed_pbc(images.pbc)
+        checks.uma_pbc(images.pbc)
+        checks.uma_model_source(calculator, model_name, task_name)
         if calculator is None:
-            if model_name is None or task_name is None:
-                raise ValueError(
-                    "The uma potential needs model_name and task_name, or a "
-                    "FAIRChemCalculator as 'calculator'."
-                )
             fairchem_calculator = self._load_model(model_name, task_name)
             # popcornn's own calculator: nothing to attach to the TS. The
             # template has the charge and spin only if the images set them,
             # so that fairchem fills in its own defaults below.
             template = _calculator_template(images, from_first_image=False)
         else:
-            if model_name is not None or task_name is not None:
-                raise ValueError(
-                    "Give the uma potential either a calculator or model_name and "
-                    "task_name, not both; the calculator's own model and task are used."
-                )
             fairchem_calculator = calculator
             # Stored outside nn.Module's registry, so that the calculator's weights
             # never join the path's parameters or its state_dict.
@@ -161,15 +118,7 @@ class UMA(BasePotential):
         data["pos"] = data["pos"].to(predictor.inference_settings.base_precision_dtype)
         with self._cuda_device_context(data["pos"].device):
             model = predictor.model.module  # the eager model, even if compiled
-            if not hasattr(model, "output_heads"):
-                # fairchem's nitro kernels (its default inference settings on a
-                # GPU in fairchem-core 2.26) replace the model with one whose
-                # forces have no autograd graph.
-                raise RuntimeError(
-                    "the predictor runs fairchem's nitro kernels, whose forces popcornn "
-                    "cannot differentiate; build it with inference_settings='batch' "
-                    "to run it natively"
-                )
+            checks.uma_nitro_kernels(model)
             model.on_predict_check(data)
             head = model.output_heads["energyandforcehead"].head
             training = head.training

@@ -23,8 +23,6 @@ python run.py --config configs/wolfe.yaml
 ```
 
 **What to expect.** The run writes `popcornn_path.pdf`, the path drawn on
-the contours of the potential with the TS marked. On an A100 it took 21 s,
-108 iterations of which took 3.5 s (see the {doc}`index` table), timed on
-the surface with $0.2x$ that earlier releases used; on a CPU, the surface
-with $0.3x$ takes 72 iterations where that one took 54. The number of
-iterations depends on the seed and the machine.
+the contours of the potential with the TS marked. On an A100 it took 11 s,
+97 iterations of which took 2.2 s (see the {doc}`index` table). The number
+of iterations depends on the seed and the machine.

@@ -41,6 +41,8 @@ import pkgutil
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from . import checks
+
 if TYPE_CHECKING:
     import logging
     from collections.abc import Callable
@@ -249,13 +251,7 @@ def _lookup(registry: dict, builtins: dict, name: str, kind: str):
         # The module's decorator registers the class. It is imported only now
         # because some built-ins need optional packages.
         importlib.import_module(builtins[key])
-    if key not in registry:
-        raise ValueError(
-            f"Unknown {kind} {name!r}. Available: "
-            f"{', '.join(sorted(registry.keys() | builtins.keys()))}. To use your own, "
-            f"register it with @register_{kind} (see 'Your own {kind}' in the "
-            "user guide)."
-        )
+    checks.unknown_name(registry, builtins, key, name, kind)
     return registry[key]
 
 
@@ -331,11 +327,7 @@ def _register(
         raise ValueError(
             f"{caller}: {name!r} is a built-in {kind}'s name; choose another name."
         )
-    if key in registry:
-        logger.warning(
-            f"{caller}: {name!r} named {registry[key].__name__}; "
-            f"it now names {value.__name__}."
-        )
+    checks.replaced_name(logger, registry, key, caller, name, value)
     registry[key] = value
 
 
@@ -418,20 +410,7 @@ def _register_by_decorator(
             else valid(value)
         )
         if is_valid and base is not None:
-            for method in overrides:
-                if getattr(value, method) is getattr(base, method):
-                    raise TypeError(
-                        f"{caller}: {value.__name__} must define {method}; the "
-                        f"one it inherits from {base.__name__} is a placeholder."
-                    )
-            try:
-                inspect.signature(value).bind_partial(**dict.fromkeys(keywords))
-            except TypeError as error:
-                raise TypeError(
-                    f"{caller}: the constructor of {value.__name__} must accept "
-                    f"the keywords {', '.join(keywords)} (for example, a **kwargs "
-                    f"parameter passed to super().__init__(**kwargs)) ({error})."
-                ) from error
+            checks.decorated_class(caller, value, base, overrides, keywords)
         _register(
             registry,
             builtins,

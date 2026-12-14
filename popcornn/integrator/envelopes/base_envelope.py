@@ -13,10 +13,10 @@ import inspect
 import logging
 from typing import TYPE_CHECKING
 
-import torch
-
 from popcornn.optimization.scheduler import ScheduledValue
 from popcornn.tools.registry import _builtin_names, _lookup, _register_by_decorator
+
+from . import checks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,7 +30,7 @@ Each is a function ``e(s, <parameter>=<default>, ...)`` of ``s`` in [0, 1],
 with ``e(0) = 0`` and ``e(1) = 1``. Its arguments after ``s`` are its
 parameters, which can be scheduled; one without a default is required.
 """
-BUILTIN_ENVELOPES = _builtin_names(__package__, {"base_envelope"})
+BUILTIN_ENVELOPES = _builtin_names(__package__, {"base_envelope", "checks"})
 """The built-in envelopes, each name with the module that defines it, which ``register_envelope`` cannot replace.
 
 A built-in envelope is named by its module in ``popcornn/integrator/envelopes/``:
@@ -208,20 +208,12 @@ class IntegrationEnvelope:
                 1:
             ]
         }
-        for parameter in parameters:
-            if parameter not in defaults:
-                raise ValueError(
-                    f"The {name!r} integration envelope does not use {parameter}."
-                )
+        checks.unknown_parameters(name, parameters, defaults)
         values = {
             parameter: parameters.get(parameter, default)
             for parameter, default in defaults.items()
         }
-        for parameter, value in values.items():
-            if value is inspect.Parameter.empty:
-                raise ValueError(
-                    f"The {name!r} integration envelope needs {parameter}."
-                )
+        checks.missing_parameters(name, values)
         schedulers = schedulers or {}
         # The scheduled parameters: strength and the envelope's own.
         self.settings = {
@@ -232,52 +224,8 @@ class IntegrationEnvelope:
             )
             for parameter, value in {"strength": strength, **values}.items()
         }
-        stray = set(schedulers) - set(self.settings)
-        if stray:
-            raise ValueError(
-                f"integration_envelope.schedulers has keys {sorted(stray)}, which "
-                f"are not parameters of the {name!r} envelope: {list(self.settings)}."
-            )
-        self._check_settings()
-
-    def _check_settings(self) -> tuple[float, dict[str, float]]:
-        """Check the current, possibly scheduled, values and return them.
-
-        Returns
-        -------
-        tuple of (float, dict)
-            ``strength`` and the envelope's other parameters by name.
-
-        Raises
-        ------
-        ValueError
-            If ``strength`` is below 0, or the envelope rejects its parameters,
-            does not return a tensor of the shape of ``s``, or is not 0 at
-            s = 0 and 1 at s = 1 (to 1e-10).
-        """
-        parameters = {name: setting.value for name, setting in self.settings.items()}
-        strength = parameters.pop("strength")
-        if strength < 0:
-            raise ValueError(
-                f"integration_envelope.strength must be >= 0; it is {strength} "
-                "(scheduled values included)."
-            )
-        # s = 0 and s = 1, of shape [N, 1] like the s of __call__, where an
-        # envelope that returns another shape would broadcast w(t) L(t) to
-        # [N, N].
-        s = torch.tensor([[0.0], [1.0]], dtype=torch.float64)
-        ends = self.function(s, **parameters)
-        if not (
-            isinstance(ends, torch.Tensor)
-            and ends.shape == s.shape
-            and torch.allclose(ends.to(s.dtype), s, rtol=0.0, atol=1e-10)
-        ):
-            raise ValueError(
-                f"The {self.name!r} integration envelope must return a tensor of "
-                f"the shape of s, 0 at s = 0 and 1 at s = 1; at s = {s.tolist()} "
-                f"with {parameters} it gives {ends!r}."
-            )
-        return strength, parameters
+        checks.scheduler_keys(name, schedulers, self.settings)
+        checks.settings(self)
 
     def __call__(self, time, t_init, t_final):
         """Return the weight :math:`w(t)` at ``time`` for the bounds ``t_init`` and ``t_final``.
@@ -301,7 +249,7 @@ class IntegrationEnvelope:
             parameters, does not return a tensor of the shape of ``s``, or is
             not 0 at ``s = 0`` and 1 at ``s = 1`` (to 1e-10).
         """
-        strength, parameters = self._check_settings()
+        strength, parameters = checks.settings(self)
         s = 1 - (time - (t_init + t_final) / 2).abs() / ((t_final - t_init) / 2)
         # Rounding can put s slightly below 0 at a bound (the Clenshaw-Curtis
         # and Runge-Kutta methods evaluate panel ends), where s ** order is

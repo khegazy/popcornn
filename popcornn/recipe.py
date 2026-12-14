@@ -11,29 +11,23 @@ is where to go to change more than its keywords allow.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
-from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
+from popcornn import checks
 from popcornn.popcornn import Popcornn
 from popcornn.potential.calculator import _native_name
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from ase import Atoms
     from ase.calculators.calculator import BaseCalculator
 
 logger = logging.getLogger(__name__)
-
-# find_ts warns when the largest force on an atom of the reactant or the
-# product is above this, in eV/Å (ASE's force unit). popcornn assumes the
-# endpoints are minima of the potential (docs/user_guide/structures.md,
-# "endpoints-must-be-minima"); the docs relax them to 0.01 eV/Å, and this
-# looser value warns only about endpoints that were clearly not relaxed on
-# the calculator, for example ones relaxed with DFT or another model.
-_ENDPOINT_FMAX_WARNING = 0.05
 
 
 def default_stages(
@@ -112,11 +106,7 @@ def default_stages(
     >>> reaction_path = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})  # doctest: +SKIP
     >>> converged = reaction_path.optimize_path(*stages)  # doctest: +SKIP
     """
-    if not isinstance(potential_params, Mapping):
-        raise TypeError(
-            "potential_params must be a dict, for example {'calculator': calc} or "
-            f"{{'name': 'uma', ...}}; got {potential_params!r}."
-        )
+    checks.default_stages_potential_params(potential_params)
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     on_cpu = torch.device(device).type == "cpu"
@@ -279,26 +269,7 @@ def find_ts(
     >>> ts.calc is calc  # doctest: +SKIP
     True
     """
-    for key in ("images", "track_ts"):
-        if key in popcornn_kwargs:
-            raise TypeError(
-                f"find_ts() does not take {key!r}: it passes the reactant, the "
-                "intermediates and the product as the images, and needs the TS "
-                "search. Use Popcornn with default_stages to change it."
-            )
-    if isinstance(intermediates, (Atoms, str)):
-        raise TypeError(
-            "intermediates must be a sequence of ase.Atoms, for example "
-            "[atoms] or ase.io.read('neb.traj', index=':'); got a "
-            f"{type(intermediates).__name__}."
-        )
-    images = [reactant, *intermediates, product]
-    for index, image in enumerate(images):
-        if not isinstance(image, Atoms):
-            raise TypeError(
-                "find_ts takes ase.Atoms; image "
-                f"{index} (0 is the reactant) is a {type(image).__name__}."
-            )
+    checks.find_ts_inputs(reactant, intermediates, product, popcornn_kwargs)
     calculator = _choose_calculator(reactant, product, calculator)
     _native_name(calculator)  # raises TypeError for a calculator popcornn cannot run
 
@@ -326,28 +297,14 @@ def find_ts(
     )
     with reaction_path._log_outputs():
         for name, endpoint in (("reactant", reactant), ("product", product)):
-            _check_endpoint(name, endpoint, calculator)
+            checks.endpoint_forces(logger, name, endpoint, calculator)
 
     converged = reaction_path.optimize_path(*stages)
     found = reaction_path.path.ts.found
     with reaction_path._log_outputs():
-        if not found:
-            logger.warning(
-                "No transition state: the final path has no peak between the "
-                "reactant and the product that is higher than both, so find_ts "
-                "returns None for the TS, and the path, whose energies show the "
-                "profile. Check that the endpoints are minima of your calculator; "
-                "see 'When there is no TS' in the user guide."
-            )
-        elif not converged[-1]:
-            force = reaction_path.path.ts.metrics()["ts_force_norm"]
-            logger.warning(
-                f"The TS stage ran all {num_optimizer_iterations} iterations "
-                "without reaching its threshold (TS force norm "
-                f"{force:.4f} eV/Å; the recipe targets 0.05 eV/Å). Refine the TS "
-                "with a saddle-point optimizer, or raise num_optimizer_iterations; "
-                "see 'If a stage does not converge' in the user guide."
-            )
+        checks.ts_outcome(
+            logger, converged, reaction_path.path.ts, num_optimizer_iterations
+        )
 
     # The path first and the TS last: the calculator caches the results of its
     # last call, which then belong to the TS that carries it.
@@ -369,61 +326,12 @@ def _choose_calculator(reactant, product, calculator):
     found, or if the endpoints carry calculators of different classes.
     """
     if calculator is not None:
-        if isinstance(calculator, SinglePointCalculator):
-            raise ValueError(
-                "calculator is a SinglePointCalculator, which holds stored results "
-                "and cannot compute new ones; pass the calculator itself."
-            )
+        checks.stored_calculator(calculator)
         return calculator
     attached = [atoms.calc for atoms in (reactant, product) if atoms.calc is not None]
     live = [calc for calc in attached if not isinstance(calc, SinglePointCalculator)]
-    if not live:
-        stored = (
-            " The endpoints carry only a SinglePointCalculator, as ase.io.read "
-            "attaches to structures read with their energies; it holds stored "
-            "results and cannot compute new ones."
-            if attached
-            else ""
-        )
-        raise ValueError(
-            "find_ts needs your ASE calculator: attach it to the reactant "
-            f"(reactant.calc = calc) or pass calculator=calc.{stored}"
-        )
-    if len(live) == 2 and type(live[0]) is not type(live[1]):
-        raise ValueError(
-            "The reactant and the product carry calculators of different classes, "
-            f"{type(live[0]).__name__} and {type(live[1]).__name__}; attach the "
-            "same calculator to both, or pass calculator=calc."
-        )
+    checks.attached_calculators(attached, live)
     return live[0]
-
-
-def _check_endpoint(name, endpoint, calculator):
-    """Call the calculator on a copy of an endpoint, and warn if its largest force is large.
-
-    An error of the calculator propagates with a note naming the endpoint.
-    The force on an atom fixed by ``FixAtoms`` is zero, as ASE reports it.
-    """
-    probe = endpoint.copy()
-    probe.calc = calculator
-    try:
-        probe.get_potential_energy()
-        forces = probe.get_forces()
-    except Exception as error:
-        error.add_note(
-            f"Raised by your calculator on the {name}, which find_ts evaluates "
-            "before the run to check that the calculator works."
-        )
-        raise
-    fmax = float(np.sqrt((forces**2).sum(axis=1)).max()) if len(forces) else 0.0
-    if fmax > _ENDPOINT_FMAX_WARNING:
-        logger.warning(
-            f"The largest force on an atom of the {name} is {fmax:.3f} eV/Å on "
-            "your calculator. popcornn keeps the endpoints as given and assumes "
-            "they are minima of the potential; relax them on the same calculator "
-            "first (for example BFGS(atoms).run(fmax=0.01)), or the run may find "
-            "no TS. See 'Relax the endpoints' in the user guide."
-        )
 
 
 def _at_positions(reactant, image, index):
@@ -431,11 +339,7 @@ def _at_positions(reactant, image, index):
 
     Raises ``ValueError`` if ``image`` has other atoms than the reactant.
     """
-    if not np.array_equal(image.numbers, reactant.numbers):
-        raise ValueError(
-            f"Image {index} (0 is the reactant) has other atoms than the reactant; "
-            "every image needs the same atoms in the same order."
-        )
+    checks.same_atoms(reactant, image, index)
     copy = reactant.copy()
     copy.positions = image.positions
     return copy

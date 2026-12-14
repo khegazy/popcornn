@@ -9,6 +9,7 @@ from newtonnet.data.neighbors import RadiusGraph
 from newtonnet.utils.ase_interface import MLAseCalculator
 from torch_geometric.data import Batch, Data
 
+from . import checks
 from .base_potential import (
     BasePotential,
     PotentialOutput,
@@ -66,22 +67,11 @@ class NewtonNet(BasePotential):
             cell vector.
         """
         super().__init__(**kwargs)
-        if (model_path is None) == (calculator is None):
-            raise ValueError(
-                "The newtonnet potential needs either model_path or a NewtonNet "
-                "MLAseCalculator as 'calculator', not both or neither."
-            )
+        checks.model_source(
+            "newtonnet", model_path, calculator, "a NewtonNet MLAseCalculator"
+        )
         if calculator is None:
-            if self.pbc is not None and self.pbc.any():
-                raise ValueError(
-                    "The newtonnet potential loaded from model_path passes a zero cell "
-                    "to the model, so it cannot evaluate periodic images (pbc is "
-                    f"{self.pbc.tolist()}). For a molecule, set pbc False on every "
-                    "image (atoms.pbc = False); for a periodic system, pass a NewtonNet "
-                    "MLAseCalculator as 'calculator' instead of model_path (Python only; "
-                    "see 'Your own ASE calculator' in the user guide), which passes "
-                    "the cell of the images to the model."
-                )
+            checks.newtonnet_pbc(self.pbc)
             self.model = self._load_model(model_path)
             # Neighbor-graph builder with the cutoff radius the model was built
             # with.

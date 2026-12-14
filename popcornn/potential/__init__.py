@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from popcornn.tools.registry import _call_with_config, _lookup
 
+from . import checks
 from .base_potential import (
     BUILTIN_POTENTIALS,
     CONSTRUCTOR_KEYWORDS,
@@ -26,7 +27,7 @@ from .base_potential import (
     PotentialOutput,
     register_potential,
 )
-from .calculator import _check_native, _native_name
+from .calculator import _native_name
 
 
 def get_potential(name=None, calculator=None, **kwargs):
@@ -112,11 +113,7 @@ def get_potential(name=None, calculator=None, **kwargs):
     >>> output.energies.shape, output.forces.shape
     (torch.Size([2, 1]), torch.Size([2, 2]))
     """
-    if (name is None) == (calculator is None):
-        raise ValueError(
-            "Give a potential either a 'name' or a 'calculator' (an ASE calculator), "
-            f"not {'both' if name is not None else 'neither'}."
-        )
+    checks.name_or_calculator(name, calculator)
     if calculator is None:
         return _call_with_config(
             _lookup(POTENTIALS, BUILTIN_POTENTIALS, name, "potential"),
@@ -125,18 +122,13 @@ def get_potential(name=None, calculator=None, **kwargs):
             f"potential {name!r}",
             hidden=(*CONSTRUCTOR_KEYWORDS, "calculator"),
         )
-    extra = set(kwargs) - set(CONSTRUCTOR_KEYWORDS)
-    if extra:
-        raise TypeError(
-            "With a calculator, potential_params takes no other key; the "
-            f"calculator sets everything else. Got {sorted(extra)}."
-        )
+    checks.calculator_keys(kwargs, CONSTRUCTOR_KEYWORDS)
     native = _native_name(calculator)
     try:
         potential = _lookup(POTENTIALS, BUILTIN_POTENTIALS, native, "potential")(
             calculator=calculator, **kwargs
         )
-        problem = potential._native_problem() or _check_native(
+        problem = potential._native_problem() or checks.native_model(
             potential, calculator, kwargs["images"]
         )
     except Exception as error:
@@ -147,9 +139,5 @@ def get_potential(name=None, calculator=None, **kwargs):
             "which it runs itself (see 'Your own ASE calculator' in the user guide)."
         )
         raise
-    if problem is not None:
-        raise ValueError(
-            f"popcornn cannot run the {type(calculator).__name__}'s model itself: "
-            f"{problem}."
-        )
+    checks.native_problem(calculator, problem)
     return potential

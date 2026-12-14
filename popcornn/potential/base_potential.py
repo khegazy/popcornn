@@ -259,7 +259,9 @@ class BasePotential(nn.Module):
 
 POTENTIALS: dict[str, type[BasePotential]] = {}
 """Every potential class by its lower-case name in a config: the built-in ones, each added when its module is first imported, and those added with ``register_potential``."""
-BUILTIN_POTENTIALS = _builtin_names(__package__, {"base_potential", "calculator"})
+BUILTIN_POTENTIALS = _builtin_names(
+    __package__, {"base_potential", "calculator", "checks"}
+)
 """The built-in potentials, each name with the module that defines it, which ``register_potential`` cannot replace.
 
 A built-in potential is named by its module in ``popcornn/potential/``: ``uma.py`` is ``"uma"``."""

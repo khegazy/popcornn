@@ -7,6 +7,7 @@ import warnings
 
 import torch
 
+from . import checks
 from .base_potential import (
     BasePotential,
     PotentialOutput,
@@ -107,49 +108,20 @@ class Orb(BasePotential):
             periodic Coulomb forces cannot be differentiated.
         """
         super().__init__(**kwargs)
-        if model_name is None:
-            raise ValueError(
-                "The orb potential needs model_name, the name of an Orb model in "
-                "orb_models.forcefield.pretrained.ORB_PRETRAINED_MODELS, such as "
-                "'orb-v3-conservative-inf-omat'. model_path, if given, holds your "
-                "own weights (a state_dict) for that model's architecture; a model "
-                "saved whole with torch.save is no longer accepted."
-            )
-        if self.pbc is not None and self.pbc.any() and not self.pbc.all():
-            raise ValueError(
-                "Orb models take pbc that is all True or all False, not "
-                f"{self.pbc.tolist()} (orb-models raises NotImplementedError for "
-                "it). For a slab with vacuum above it, set atoms.pbc = True on every "
-                "image."
-            )
+        checks.orb_model_name(model_name)
+        checks.orb_pbc(self.pbc)
         self.use_autograd = use_autograd
         self.model, self.adapter = self._load_model(model_name, model_path)
         self._model_dtype = next(self.model.parameters()).dtype
         self._conservative = hasattr(self.model, "grad_forces_name")
-        if not self._conservative and "forces" not in self.model.heads:
-            raise ValueError(
-                f"The Orb model {model_name!r} has neither conservative forces nor a "
-                "force head."
-            )
+        checks.orb_force_head(model_name, self._conservative, self.model)
         # The structure each configuration is converted from, with the
         # info (charge, spin), cell and pbc of the first image.
         self._template = _calculator_template(kwargs["images"])
-        if self._expects_charge_and_spin() and not {"charge", "spin"} <= set(
-            self._template.info
-        ):
-            raise ValueError(
-                f"The Orb model {model_name!r} is conditioned on the total charge "
-                "and spin: set atoms.info['charge'] and atoms.info['spin'] (the "
-                "spin multiplicity, 1 for a closed-shell singlet) on the images."
-            )
-        if getattr(self.model, "coulomb_module", None) is not None and (
-            self.pbc is not None and self.pbc.any()
-        ):
-            raise ValueError(
-                f"The Orb model {model_name!r} adds periodic Coulomb forces that "
-                "orb-models detaches from the autograd graph, so popcornn cannot "
-                "differentiate them; use it with pbc False."
-            )
+        checks.orb_charge_spin(
+            model_name, self._expects_charge_and_spin(), self._template.info
+        )
+        checks.orb_coulomb(model_name, self.model, self.pbc)
 
     def _expects_charge_and_spin(self):
         """Whether the model is conditioned on total charge and spin, as ``ORBCalculator`` decides it."""
@@ -225,11 +197,7 @@ class Orb(BasePotential):
         from orb_models.forcefield import pretrained  # noqa: PLC0415
 
         loaders = pretrained.ORB_PRETRAINED_MODELS
-        if model_name not in loaders:
-            raise ValueError(
-                f"Unknown Orb model {model_name!r}; orb-models knows "
-                f"{', '.join(sorted(loaders))}."
-            )
+        checks.orb_model_known(model_name, loaders)
         load_kwargs = {
             "device": self.device,
             "precision": "float64"

@@ -32,6 +32,14 @@ run the slow tests of the files your change touches as well. The docstring
 examples of an MLIP wrapper whose package you have not installed fail to
 import; the collection errors of those modules are expected.
 
+### How long the tests take
+
+The table is kept in `tests/README.md` and shown here.
+
+```{include} ../../tests/README.md
+:start-after: <!-- timings -->
+```
+
 ## Source map
 
 What each folder of `popcornn/` holds, and where to find the total loss, the

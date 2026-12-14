@@ -10,6 +10,8 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.geometry import find_mic
 
+from . import checks
+
 # fairchem is imported inside _radius_graph_fairchem rather than here, because
 # importing it is slow and most uses of this module do not need it.
 
@@ -269,12 +271,7 @@ def _radius_graph_mic(
     hold a copy within the cutoff (see :func:`_radius_graph_periodic`).
     """
     if pbc is not None and pbc.any():
-        if cutoff is None:
-            raise ValueError(
-                "A periodic neighbor list needs a cutoff: with periodic boundary "
-                "conditions every atom has infinitely many periodic copies, so "
-                "there is no finite sum over all pairs. Set the potential's cutoff."
-            )
+        checks.neighbor_cutoff(cutoff)
         return _radius_graph_periodic(positions, cell, pbc, cutoff)
 
     device = positions.device

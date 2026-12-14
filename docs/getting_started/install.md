@@ -10,6 +10,12 @@ interatomic potential ({term}`MLIP`) need.
 pip install popcornn
 ```
 
+This step takes about 2.5 min: 146 s in each of two runs on a NERSC
+Perlmutter GPU node held alone (2026-12-14), each in a fresh Python 3.12
+conda environment with pip's cache off. It downloads 136 packages for
+popcornn 0.7.0, mostly PyTorch with its CUDA libraries and `fairchem-core`,
+and the environment then takes 6.1 GB. On a slower network it takes longer.
+
 The example configurations and `examples/run.py` are not part of the
 package; to run them, also get the repository (below) or download its
 `examples/` folder.
@@ -27,11 +33,10 @@ pip install -e ./popcornn
 `pip install -e` is an editable install: after you pull updates from the
 repository, you do not need to reinstall.
 
-This step takes about 2.5 min: 153 s and 158 s in two runs on a NERSC
-Perlmutter node (2026-11-25), each in a fresh Python 3.12 environment with
-pip's cache off. It downloads 137 packages, mostly PyTorch with its CUDA
-libraries and `fairchem-core`, and the environment then takes 6.1 GB. On a
-slower network it takes longer.
+This step takes about 2.5 min: 143 s in each of two runs, measured as for
+the PyPI install above. It downloads 130 packages, since the source no longer
+requires `pytest`, `pytest-cov` and `matplotlib`, and the environment again
+takes 6.1 GB.
 
 ## What each potential needs
 

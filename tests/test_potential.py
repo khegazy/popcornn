@@ -906,7 +906,7 @@ def test_uma_by_name_leaves_missing_charge_and_spin_to_fairchem(info):
 @pytest.mark.slow
 def test_uma_by_name_runs_a_slab_with_mixed_pbc():
     """fairchem-core 2.21.0 and later run mixed pbc, such as a slab's [True, True, False]; by name, UMA matches fairchem's calculator."""
-    from popcornn.potential.uma import _FAIRCHEM_MIXED_PBC  # noqa: PLC0415
+    from popcornn.potential.checks import _FAIRCHEM_MIXED_PBC  # noqa: PLC0415
 
     version = importlib.metadata.version("fairchem-core")
     if tuple(int(part) for part in version.split(".")[:2]) < _FAIRCHEM_MIXED_PBC:
@@ -944,7 +944,7 @@ def test_uma_by_name_runs_a_slab_with_mixed_pbc():
 
 def test_uma_mixed_pbc_raises_on_fairchem_that_cannot_run_it(monkeypatch):
     """Before 2.21.0, fairchem's UMA asserts at its first evaluation that pbc is all True or all False; popcornn raises ValueError when the potential is built, before any model is loaded."""
-    from popcornn.potential import uma  # noqa: PLC0415
+    from popcornn.potential import checks  # noqa: PLC0415
 
     version = importlib.metadata.version
     monkeypatch.setattr(
@@ -964,10 +964,10 @@ def test_uma_mixed_pbc_raises_on_fairchem_that_cannot_run_it(monkeypatch):
             device=cpu,
             dtype=torch.float32,
         )
-    uma._check_mixed_pbc(torch.tensor([True, True, True]))
-    uma._check_mixed_pbc(torch.tensor([False, False, False]))
+    checks.uma_pbc(torch.tensor([True, True, True]))
+    checks.uma_pbc(torch.tensor([False, False, False]))
     monkeypatch.setattr(importlib.metadata, "version", lambda name: "2.21.0")
-    uma._check_mixed_pbc(images.pbc)
+    checks.uma_pbc(images.pbc)
 
 
 @pytest.mark.parametrize(

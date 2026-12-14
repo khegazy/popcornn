@@ -20,19 +20,17 @@ import json
 import logging
 import sys
 import time
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import torch
 from ase import Atoms
 
+from popcornn import checks
 from popcornn.integrator import PathIntegrator
 from popcornn.optimization import PathOptimizer, initialize_path
-from popcornn.optimization.optimizer import _check_trainable
 from popcornn.path import BUILTIN_PATHS, PATHS, PathOutput, TSResult, get_path
 from popcornn.potential import BUILTIN_POTENTIALS, POTENTIALS, get_potential
-from popcornn.potential.calculator import _native_name
 from popcornn.tools import output_to_atoms, process_images
 from popcornn.tools.registry import _call_with_config, _lookup
 
@@ -217,44 +215,6 @@ class _StageLogger:
         if self._metrics_fh is not None:
             self._metrics_fh.close()
             self._metrics_fh = None
-
-
-def _check_potential_params(potential_params, stage_idx):
-    """Check a stage's ``potential_params`` before its potential is built.
-
-    It must be a dict with either a ``name`` or a ``calculator`` (a key set to
-    None counts as absent), and a calculator must be one popcornn can run
-    natively.
-
-    Raises
-    ------
-    ValueError
-        If ``potential_params`` is not such a dict.
-    TypeError
-        If the calculator is not one popcornn can run (see
-        :func:`~popcornn.potential.get_potential`).
-    """
-    if not isinstance(potential_params, Mapping) or (
-        (potential_params.get("name") is None)
-        == (potential_params.get("calculator") is None)
-    ):
-        raise ValueError(
-            f"Stage {stage_idx}: potential_params must be a dict with either "
-            "the potential's 'name', for example {'name': 'muller_brown'}, or "
-            "your ASE calculator, {'calculator': calc}; got "
-            f"{potential_params!r}."
-        )
-    if potential_params.get("calculator") is not None:
-        _check_calculator(potential_params["calculator"], stage_idx)
-
-
-def _check_calculator(calculator, stage_idx):
-    """Raise ``TypeError``, noting the stage, if popcornn cannot run ``calculator``."""
-    try:
-        _native_name(calculator)
-    except TypeError as error:
-        error.add_note(f"In the potential_params of stage {stage_idx}.")
-        raise
 
 
 def _checked_init(init):
@@ -472,11 +432,7 @@ class Popcornn:
             the fit through intermediate images gives a loss that is NaN or
             infinite.
         """
-        if not isinstance(path_params, Mapping) or "name" not in path_params:
-            raise ValueError(
-                "path_params must be a dict with the path's 'name', for example "
-                f"{{'name': 'mlp'}}; got {path_params!r}."
-            )
+        checks.path_params_name(path_params)
         # Set device
         if device is None:
             device = (
@@ -654,32 +610,10 @@ class Popcornn:
             ``loss_names``. A calculator popcornn cannot run raises
             before the first stage runs.
         """
-        # A path with nothing to train fails here, before any potential is
-        # built.
-        if optimization_params:
-            _check_trainable(self.path, "optimized")
-        # Every stage's calculator is checked before the first stage runs, so
-        # that one popcornn cannot run fails at once rather than after the
-        # earlier stages. Other mistakes are reported by the stage itself, as
-        # before.
-        for i, params in enumerate(optimization_params):
-            potential_params = (
-                params.get("potential_params") if isinstance(params, Mapping) else None
-            )
-            if (
-                isinstance(potential_params, Mapping)
-                and potential_params.get("name") is None
-                and potential_params.get("calculator") is not None
-            ):
-                _check_calculator(potential_params["calculator"], i)
+        checks.optimize_path_inputs(self.path, optimization_params)
         self.converged = []
         with self._log_outputs():
-            if not optimization_params:
-                logger.warning(
-                    "optimize_path was called with no stages, so the path is not "
-                    "optimized. Pass one dict per stage (with run.py, a YAML file "
-                    "key named optimization_params holding a list)."
-                )
+            checks.no_stages(logger, optimization_params)
             for i, params in enumerate(optimization_params):
                 self.converged.append(
                     _call_with_config(
@@ -768,18 +702,7 @@ class Popcornn:
             last stage (which clears the TS), or ``optimize_path`` has not
             run. Also if the images were not ``ase.Atoms``.
         """
-        if not ts.found:
-            raise ValueError(
-                "No transition state: the path has no peak between its endpoints "
-                "that is higher than both endpoints, track_ts was off in the last "
-                "stage of optimize_path, or optimize_path has not run."
-            )
-        if not issubclass(self.images.image_type, Atoms):
-            raise ValueError(
-                "ts_to_atoms needs images that are ase.Atoms; these images are "
-                "coordinates, so read the fields of the TSResult instead (for "
-                "example run.path.ts.positions)."
-            )
+        checks.ts_to_atoms_inputs(ts, self.images)
         calculator = getattr(self.path.potential, "calculator", None)
         if calculator is not None:
             # The user's calculator: the TS is a copy of their first image (its
@@ -902,21 +825,12 @@ class Popcornn:
         # The stage's track_ts wins; without one, the constructor's applies.
         if track_ts is None:
             track_ts = self.track_ts
-        if not isinstance(track_ts, bool):
-            raise TypeError(
-                f"track_ts must be True or False, got {track_ts!r} "
-                f"({type(track_ts).__name__}) in stage {stage_idx}."
-            )
-
-        if not track_ts and (ts_search_rtol is not None or ts_search_atol is not None):
-            logger.warning(
-                f"Stage {stage_idx}: ts_search_rtol and ts_search_atol are ignored, "
-                "because track_ts is off in this stage. Turn track_ts on, or "
-                "remove them."
-            )
+        checks.stage_track_ts(
+            logger, track_ts, ts_search_rtol, ts_search_atol, stage_idx
+        )
 
         # The stage's potential, attached to the path.
-        _check_potential_params(potential_params, stage_idx)
+        checks.stage_potential_params(potential_params, stage_idx)
         potential = _call_with_config(
             get_potential,
             potential_params,
@@ -983,22 +897,9 @@ class Popcornn:
             integrator=integrator,
             track_ts=track_ts,
         )
-        # A convergence check that starts after the stage's last iteration can
-        # never end it early. Warn, since the start may come from the schedules
-        # rather than from a value the user set.
-        if (
-            optimizer.threshold is not None
-            and optimizer.start_threshold_after >= num_optimizer_iterations
-        ):
-            logger.warning(
-                f"Stage {stage_idx}: the convergence check starts at iteration "
-                f"{optimizer.start_threshold_after} (start_threshold_after, or the "
-                "step at which the schedules stop changing), but the stage runs "
-                f"only {num_optimizer_iterations} iterations, so threshold="
-                f"{optimizer.threshold:g} can never end it early. Lower "
-                "start_threshold_after, shorten the schedules, or raise "
-                "num_optimizer_iterations."
-            )
+        checks.late_convergence_check(
+            logger, optimizer, num_optimizer_iterations, stage_idx
+        )
 
         # A stage with track_ts off runs no TS search, so no TS of an earlier
         # stage may survive into its rows, its stage-end line or path.ts. It is

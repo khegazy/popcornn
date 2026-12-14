@@ -7,6 +7,7 @@ import math
 import torch
 from torch import nn
 
+from . import checks
 from .base_path import BasePath, register_path
 from .linear import Linear
 
@@ -91,11 +92,7 @@ class SoftOneHot(BasePath):
         """
         super().__init__(**kwargs)
         self.n = int(n)
-        if self.n < 2:
-            raise ValueError(
-                f"SoftOneHot needs n >= 2 bumps, since the initial centers are "
-                f"spaced 2 / (n - 1) apart; got n={n!r}."
-            )
+        checks.soft_one_hot_bumps(n)
         self.k = float(k)
 
         D = self.final_position.shape[-1]

@@ -208,6 +208,29 @@ version, popcornn raises `ValueError` when it builds the potential, and
       task_name: oc20
 ```
 
+(uma-weights-cache)=
+fairchem downloads the weights of a model at first use into
+`~/.cache/fairchem`, and takes a file lock there while it does. On a compute
+node of NERSC Perlmutter, whose home filesystem refuses file locks, the run
+stops with `OSError: [Errno 524] Unknown error 524`, raised from `fcntl.flock`
+inside `huggingface_hub` (observed with fairchem-core 2.26.0 and
+`gg3.yaml`). Set the environment variable `FAIRCHEM_CACHE_DIR` (read by
+fairchem-core 2.26 in `fairchem/core/_config.py`) to a folder on a filesystem
+that allows file locks, such as `$PSCRATCH/fairchem_cache` on Perlmutter,
+before the run:
+
+```bash
+export FAIRCHEM_CACHE_DIR=$PSCRATCH/fairchem_cache
+python run.py --config configs/gg3.yaml
+```
+
+The weights are downloaded into that folder at the first run (17 s for
+`uma-s-1p1` on a Perlmutter GPU node) and read from it afterwards.
+Setting `HF_HUB_OFFLINE=1` skips the download and its lock only when the
+cache already holds the revision of the weights that your version of
+fairchem asks for; when it does not, the run stops with
+`LocalEntryNotFoundError` instead.
+
 (mace)=
 ### `mace`
 

@@ -29,7 +29,5 @@ python run.py --config configs/loss_example.yaml
 
 **What to expect.** The run writes `popcornn_path.pdf`, the path drawn on
 the contours of the potential with the TS marked when one was found. On an
-A100 it took 26 s, 186 iterations of which took 9.9 s (see the
-{doc}`index` table), timed on the surface with $0.2x$ that earlier releases
-used; on a CPU, the surface with $0.3x$ takes 187 iterations where that one
-took 186.
+A100 it took 16 s, 187 iterations of which took 8.4 s (see the
+{doc}`index` table).

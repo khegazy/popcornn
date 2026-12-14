@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from . import checks
 from .base_path import BasePath, register_path
 from .linear import Linear
 
@@ -235,11 +236,7 @@ class MLP(BasePath):
         if activation.lower() == "softmax":
             # Special case: a normalized basis of bumps along the path, with
             # kappa used as the softmax's sharpness. See _SquaredSoftmax.
-            if depth != 2:
-                raise ValueError(
-                    f"activation='softmax' requires depth=2 (softmax in interior "
-                    f"layers loses the partition-of-unity geometry); got depth={depth}"
-                )
+            checks.softmax_depth(depth)
             self.activation = _SquaredSoftmax(tau=kappa)
         else:
             # The elementwise activations: the classes left out need
@@ -261,11 +258,7 @@ class MLP(BasePath):
                     "LogSoftmax",
                 )
             }
-            if activation.lower() not in activation_dict:
-                raise ValueError(
-                    f"Unknown activation {activation!r}; choose 'softmax' or one "
-                    f"of {sorted(activation_dict)}."
-                )
+            checks.activation_name(activation, activation_dict)
             base_activation = activation_dict[activation.lower()]()
             if kappa != 1.0:
                 self.activation = _SharpActivation(base_activation, kappa)

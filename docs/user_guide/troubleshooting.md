@@ -101,6 +101,12 @@ entry is a short diagnosis; follow its link for the details and the fix.
 
 ## Unexpected errors
 
+- **`OSError: [Errno 524] Unknown error 524` while loading UMA** (`name:
+  uma`), raised from `fcntl.flock` inside `huggingface_hub`. The folder
+  where fairchem caches the weights is on a filesystem that refuses file
+  locks, such as the home directory on a Perlmutter compute node. Point
+  `FAIRCHEM_CACHE_DIR` at a folder on another filesystem. See
+  {ref}`the weights cache of UMA <uma-weights-cache>`.
 - **`TypeError: integrator_params: unknown key 'rtoll' (did you mean
   'rtol'?)`.** A misspelled key in any section of the configuration. The
   message starts with where the key sits (`initialization_params`,

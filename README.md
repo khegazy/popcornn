@@ -85,6 +85,8 @@ cd examples
 python run.py --config configs/muller_brown.yaml
 ```
 
+The [examples page](https://khegazy.github.io/popcornn/examples/index.html)
+lists every configuration, what it needs and how long it takes to run.
 [Getting started](https://khegazy.github.io/popcornn/getting_started/index.html)
 goes from here to a run on your own reaction.
 

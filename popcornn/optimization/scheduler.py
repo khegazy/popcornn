@@ -25,6 +25,7 @@ import math
 import torch
 from torch.optim import SGD, lr_scheduler
 
+from popcornn.optimization import checks
 from popcornn.tools.registry import (
     _call_with_config,
     _lookup,
@@ -186,22 +187,7 @@ class Anneal(lr_scheduler.LRScheduler):
             If ``end_value`` is not finite, ``total_iters`` is not an
             integer >= 1, or ``shape`` is not one of the two shapes.
         """
-        if isinstance(end_value, bool) or not (
-            isinstance(end_value, int | float) and math.isfinite(end_value)
-        ):
-            raise ValueError(
-                f"anneal: end_value must be a finite number; got {end_value!r}."
-            )
-        if isinstance(total_iters, bool) or not (
-            isinstance(total_iters, int) and total_iters >= 1
-        ):
-            raise ValueError(
-                f"anneal: total_iters must be an integer >= 1; got {total_iters!r}."
-            )
-        if shape not in self.SHAPES:
-            raise ValueError(
-                f"anneal: shape must be one of {self.SHAPES}; got {shape!r}."
-            )
+        checks.anneal_settings(end_value, total_iters, shape, self.SHAPES)
         self.end_value = float(end_value)
         self.total_iters = total_iters
         self.shape = shape
@@ -268,59 +254,21 @@ def build_scheduler(optimizer, settings, where="scheduler") -> lr_scheduler.LRSc
         outright (``Anneal``, ``OneCycleLR``, ``CyclicLR``,
         ``CosineAnnealingWarmRestarts`` or ``LambdaLR``).
     """
-    if not isinstance(settings, dict) or not isinstance(settings.get("name"), str):
-        raise TypeError(
-            f"{where} must be a dict with a str 'name', such as "
-            f"{{'name': 'cosineannealinglr', 'T_max': 100}}; got {settings!r}."
-        )
+    checks.scheduler_settings(settings, where)
     arguments = dict(settings)
     scheduler_class = _lookup(
         SCHEDULERS, BUILTIN_SCHEDULERS, arguments.pop("name"), "scheduler"
     )
     if "schedulers" in arguments:
-        if not isinstance(arguments["schedulers"], list):
-            raise TypeError(
-                f"{where}: schedulers must be a list of scheduler dicts "
-                f"({settings['name']}); got {arguments['schedulers']!r}."
-            )
+        checks.scheduler_list(where, settings["name"], arguments["schedulers"])
         arguments["schedulers"] = [
             build_scheduler(optimizer, inner, f"{where}.schedulers[{position}]")
             for position, inner in enumerate(arguments["schedulers"])
         ]
-        # Two combinations torch builds but cannot run as meant. SequentialLR
-        # restarts each later scheduler with step(0), which SequentialLR and
-        # ChainedScheduler do not accept: a TypeError at the milestone, in the
-        # middle of a stage. ChainedScheduler composes schedulers that each
-        # change the value of the previous step. The five classes below set
-        # the value from their own formula, ignoring the value of the previous
-        # step, so they undo the others (and onecyclelr raises once the others
-        # outlast its total_steps).
         for position, inner in enumerate(arguments["schedulers"]):
-            if (
-                scheduler_class is lr_scheduler.SequentialLR
-                and position > 0
-                and isinstance(
-                    inner, lr_scheduler.SequentialLR | lr_scheduler.ChainedScheduler
-                )
-            ) or (
-                scheduler_class is lr_scheduler.ChainedScheduler
-                and isinstance(
-                    inner,
-                    Anneal
-                    | lr_scheduler.OneCycleLR
-                    | lr_scheduler.CyclicLR
-                    | lr_scheduler.CosineAnnealingWarmRestarts
-                    | lr_scheduler.LambdaLR,
-                )
-            ):
-                raise ValueError(
-                    f"{settings['name']} cannot hold {type(inner).__name__} at "
-                    f"position {position} of its schedulers: sequentiallr can hold "
-                    "sequentiallr or chainedscheduler only first, and "
-                    "chainedscheduler cannot hold anneal, onecyclelr, cycliclr, "
-                    "cosineannealingwarmrestarts or lambdalr, which set the value "
-                    "outright (put them in sequentiallr instead)."
-                )
+            checks.scheduler_combination(
+                scheduler_class, inner, position, settings["name"]
+            )
     return _call_with_config(
         scheduler_class,
         arguments,

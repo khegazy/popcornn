@@ -10,6 +10,7 @@ from popcornn import Popcornn
 from popcornn.path import (
     MLP,
     BasePath,
+    checks,
     get_path,
     register_path,
 )
@@ -788,7 +789,7 @@ def test_the_built_in_paths_pass_the_endpoint_check_and_it_changes_nothing(
     path = get_path(name, images=images, device=CPU, dtype=dtype)
     rng_state = torch.get_rng_state()
     parameters = [parameter.detach().clone() for parameter in path.parameters()]
-    path._check_endpoints()
+    checks.endpoints(path)
     assert torch.equal(torch.get_rng_state(), rng_state)
     for parameter, before in zip(path.parameters(), parameters, strict=True):
         assert torch.equal(parameter.detach(), before)

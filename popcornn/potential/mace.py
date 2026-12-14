@@ -7,6 +7,7 @@ from torch.nn.functional import one_hot
 from torch_geometric.data import Data
 from torch_geometric.nn import radius_graph
 
+from . import checks
 from .base_potential import (
     BasePotential,
     PotentialOutput,
@@ -75,27 +76,14 @@ class MACE(BasePotential):
             cell vector.
         """
         super().__init__(**kwargs)
-        if (model_path is None) == (calculator is None):
-            raise ValueError(
-                "The mace potential needs either model_path or a MACECalculator as "
-                "'calculator', not both or neither."
-            )
+        checks.model_source("mace", model_path, calculator, "a MACECalculator")
         if calculator is not None:
             # Stored outside nn.Module's registry, so that the calculator's weights
             # never join the path's parameters or its state_dict.
             object.__setattr__(self, "calculator", calculator)
             self._template = _calculator_template(kwargs["images"])
             return
-        if self.pbc is not None and self.pbc.any():
-            raise ValueError(
-                "The mace potential loaded from model_path builds its neighbor graph "
-                "without periodic copies, so it cannot evaluate periodic images (pbc "
-                f"is {self.pbc.tolist()}). For a molecule or cluster, set pbc False "
-                "on every image (atoms.pbc = False); for a periodic system, pass a "
-                "MACECalculator as 'calculator' instead of model_path (Python only; "
-                "see 'Your own ASE calculator' in the user guide), which builds the "
-                "neighbor list with periodic copies."
-            )
+        checks.mace_pbc(self.pbc)
         self.model = self._load_model(model_path)
         # One-hot element encoding over the elements the model was trained on,
         # in the model's order.

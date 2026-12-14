@@ -19,6 +19,7 @@ from popcornn.potential import CONSTRUCTOR_KEYWORDS, BasePotential, PotentialOut
 from popcornn.tools import Images, wrap_positions
 from popcornn.tools.registry import _builtin_names, _register_by_decorator
 
+from . import checks
 from .ts_search import TSResult, TSSearch
 
 logger = logging.getLogger(__name__)
@@ -201,38 +202,6 @@ class BasePath(TSSearch, torch.nn.Module):
         """
         raise NotImplementedError
 
-    def _check_endpoints(self) -> None:
-        """Raise ``ValueError`` unless ``get_positions`` returns the reactant at ``t = 0`` and the product at ``t = 1``.
-
-        The positions are evaluated once, with the path's parameters as built
-        and without autograd, and compared with ``initial_position`` and
-        ``final_position`` (in the dtype and on the device of the
-        endpoints). The tolerance is ten times the machine epsilon of the
-        path's dtype, relative to each coordinate and absolute at that fraction
-        of the largest endpoint coordinate (at least 1), which allows for the
-        rounding of ``x0 + t * (x1 - x0)`` in the straight-line path, up to
-        half a unit in the last place of ``x0``. A path that starts or ends
-        elsewhere would report the barrier between other endpoints than the
-        ones given.
-        """
-        with torch.no_grad():
-            actual = self.get_positions(torch.cat([self.t_init, self.t_final]))
-        expected = torch.stack([self.initial_position, self.final_position])
-        tolerance = 10 * torch.finfo(self.dtype).eps
-        if actual.shape != expected.shape or not torch.allclose(
-            actual.to(expected),
-            expected,
-            rtol=tolerance,
-            atol=tolerance * expected.abs().max().clamp(min=1),
-        ):
-            raise ValueError(
-                f"Path {type(self).__name__}: get_positions must return the reactant "
-                "at t = 0 and the product at t = 1 (checked with the path's "
-                "parameters as built), but it returned different positions "
-                f"(tolerance {tolerance:.1e}).\n"
-                f"Expected, at t = 0 and t = 1:\n{expected}\nActual:\n{actual}"
-            )
-
     def calculate_velocities(self, t, create_graph=True):
         """Compute the path's velocity :math:`dx/dt` at each point by autograd.
 
@@ -265,47 +234,6 @@ class BasePath(TSSearch, torch.nn.Module):
             create_graph=create_graph,
             vectorize=True,
         ).transpose(0, 1)[:, :, 0]
-
-    def _check_output(
-        self,
-        potential_output,
-        positions: torch.Tensor,
-        return_energies: bool,
-        return_energies_decomposed: bool,
-        return_forces: bool,
-        return_forces_decomposed: bool,
-    ):
-        """Raise ``ValueError`` if the attached potential did not return a requested field, or returned the energies or forces in the wrong shape.
-
-        Not every potential fills every field of ``PotentialOutput`` (most
-        have no decomposed energies or forces), so the missing field is
-        reported here, where the request was made, rather than as a failure
-        later in the loss. For the same reason, energies that are not of shape
-        ``[N, 1]`` (for example ``[N]``) and forces that are not of the shape
-        of ``positions`` are reported here, not as a failure in the TS search.
-        """
-        name = type(self.potential).__name__
-        if return_energies and potential_output.energies is None:
-            raise ValueError(f"Potential {name} cannot calculate energies")
-        if return_energies_decomposed and potential_output.energies_decomposed is None:
-            raise ValueError(f"Potential {name} cannot calculate energies_decomposed")
-        if return_forces and potential_output.forces is None:
-            raise ValueError(f"Potential {name} cannot calculate forces")
-        if return_forces_decomposed and potential_output.forces_decomposed is None:
-            raise ValueError(f"Potential {name} cannot calculate forces_decomposed")
-        if return_energies and potential_output.energies.shape != (len(positions), 1):
-            raise ValueError(
-                f"Potential {name} returned energies of shape "
-                f"{tuple(potential_output.energies.shape)}; they must have shape "
-                f"[N, 1] = {(len(positions), 1)}, one energy per configuration "
-                "(for example energies.unsqueeze(-1))."
-            )
-        if return_forces and potential_output.forces.shape != positions.shape:
-            raise ValueError(
-                f"Potential {name} returned forces of shape "
-                f"{tuple(potential_output.forces.shape)}; they must have shape "
-                f"[N, D] = {tuple(positions.shape)}, the shape of the positions."
-            )
 
     def forward(
         self,
@@ -383,7 +311,8 @@ class BasePath(TSSearch, torch.nn.Module):
                 else positions.detach().requires_grad_(True)
             )
             potential_output = self.potential(potential_positions)
-            self._check_output(
+            checks.potential_output(
+                self.potential,
                 potential_output,
                 potential_positions,
                 return_energies=return_energies,
@@ -452,7 +381,7 @@ class BasePath(TSSearch, torch.nn.Module):
 
 PATHS: dict[str, type[BasePath]] = {}
 """Every path class by its lower-case name in a config: the built-in ones, each added when its module is imported, and those added with ``register_path``."""
-BUILTIN_PATHS = _builtin_names(__package__, {"base_path", "ts_search"})
+BUILTIN_PATHS = _builtin_names(__package__, {"base_path", "checks", "ts_search"})
 """The built-in paths, each name with the module that defines it, which ``register_path`` cannot replace.
 
 A built-in path is named by its module in ``popcornn/path/``: ``mlp.py`` is ``"mlp"``."""
