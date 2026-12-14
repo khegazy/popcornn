@@ -71,14 +71,7 @@ class NewtonNet(BasePotential):
             "newtonnet", model_path, calculator, "a NewtonNet MLAseCalculator"
         )
         if calculator is None:
-            checks.model_path_pbc(
-                "newtonnet",
-                self.pbc,
-                "passes a zero cell to the model",
-                "a molecule",
-                "a NewtonNet MLAseCalculator",
-                "passes the cell of the images to the model",
-            )
+            checks.newtonnet_pbc(self.pbc)
             self.model = self._load_model(model_path)
             # Neighbor-graph builder with the cutoff radius the model was built
             # with.

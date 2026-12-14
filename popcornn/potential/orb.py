@@ -114,7 +114,7 @@ class Orb(BasePotential):
         self.model, self.adapter = self._load_model(model_name, model_path)
         self._model_dtype = next(self.model.parameters()).dtype
         self._conservative = hasattr(self.model, "grad_forces_name")
-        checks.orb_force_head(model_name, self._conservative, self.model.heads)
+        checks.orb_force_head(model_name, self._conservative, self.model)
         # The structure each configuration is converted from, with the
         # info (charge, spin), cell and pbc of the first image.
         self._template = _calculator_template(kwargs["images"])

@@ -83,14 +83,7 @@ class MACE(BasePotential):
             object.__setattr__(self, "calculator", calculator)
             self._template = _calculator_template(kwargs["images"])
             return
-        checks.model_path_pbc(
-            "mace",
-            self.pbc,
-            "builds its neighbor graph without periodic copies",
-            "a molecule or cluster",
-            "a MACECalculator",
-            "builds the neighbor list with periodic copies",
-        )
+        checks.mace_pbc(self.pbc)
         self.model = self._load_model(model_path)
         # One-hot element encoding over the elements the model was trained on,
         # in the model's order.

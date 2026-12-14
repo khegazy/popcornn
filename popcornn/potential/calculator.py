@@ -32,7 +32,7 @@ _CALCULATOR_METHODS = (
 )
 
 
-def _native_name(calculator):  # noqa: RET503 (the last line always raises)
+def _native_name(calculator):
     """Return the name of the potential that runs ``calculator``'s model natively.
 
     popcornn's losses differentiate the forces with respect to the positions, which it does exactly by running the calculator's PyTorch model itself. So the calculator's class, or a base class, must be one of ``_NATIVE_CALCULATORS``, and neither a subclass nor the calculator object itself may override how the energy and forces are computed: a restraint added that way, for example, would be bypassed.
@@ -54,4 +54,4 @@ def _native_name(calculator):  # noqa: RET503 (the last line always raises)
         ]
         checks.native_overrides(calculator, cls, overridden)
         return _NATIVE_CALCULATORS[key]
-    checks.unsupported_calculator(calculator)
+    raise checks.unsupported_calculator(calculator)

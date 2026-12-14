@@ -2,8 +2,9 @@
 
 Each function holds a check that would otherwise sit in the middle of the
 constructor or the function it protects; the callers import this module and
-call ``checks.<name>``. ``native_model`` is the exception: it returns the
-problem it finds, as text, or None.
+call ``checks.<name>``. ``native_model`` and ``unsupported_calculator`` are the
+exceptions: the first returns the problem it finds, as text, or None, and the
+second returns the error for the caller to raise.
 """
 
 from __future__ import annotations
@@ -105,25 +106,27 @@ def native_overrides(calculator: object, base: type, overridden: list[str]) -> N
         )
 
 
-def unsupported_calculator(calculator: object) -> None:
-    """Raise ``TypeError`` for a calculator whose PyTorch model popcornn cannot run itself.
+def unsupported_calculator(calculator: object) -> TypeError:
+    """Return the ``TypeError`` for a calculator whose PyTorch model popcornn cannot run itself.
+
+    It is returned, not raised, so that the caller's ``raise`` stays in view.
 
     Parameters
     ----------
     calculator : ase.calculators.calculator.Calculator
         Your own calculator, none of whose classes is a native one.
 
-    Raises
-    ------
+    Returns
+    -------
     TypeError
-        Always.
+        The error to raise.
     """
     stored = (
         " A SinglePointCalculator holds stored results only."
         if isinstance(calculator, SinglePointCalculator)
         else ""
     )
-    raise TypeError(
+    return TypeError(
         f"popcornn cannot use {type(calculator).__name__} as a potential.{stored} Its losses "
         "differentiate the forces, which popcornn does exactly by running the "
         "calculator's PyTorch model itself; it can do this for the calculators of "
@@ -281,30 +284,13 @@ def model_source(
         )
 
 
-def model_path_pbc(
-    name: str,
-    pbc: torch.Tensor | None,
-    limit: str,
-    molecule: str,
-    calculator_class: str,
-    benefit: str,
-) -> None:
-    """Check that images are not periodic, for a potential loaded from ``model_path``, which cannot evaluate periodic images.
+def mace_pbc(pbc: torch.Tensor | None) -> None:
+    """Check that the images are not periodic, for a MACE potential loaded from ``model_path``.
 
     Parameters
     ----------
-    name : str
-        The potential's name.
     pbc : torch.Tensor or None
         The periodic boundary conditions of the images, if they have any.
-    limit : str
-        Why the model cannot evaluate periodic images, as a verb phrase.
-    molecule : str
-        The non-periodic systems the potential suits, named in the advice.
-    calculator_class : str
-        How the advice names the calculator to pass instead.
-    benefit : str
-        What that calculator does for periodic images, as a relative clause.
 
     Raises
     ------
@@ -313,12 +299,38 @@ def model_path_pbc(
     """
     if pbc is not None and pbc.any():
         raise ValueError(
-            f"The {name} potential loaded from model_path {limit}, so it cannot "
-            f"evaluate periodic images (pbc is {pbc.tolist()}). For {molecule}, set "
-            "pbc False on every image (atoms.pbc = False); for a periodic "
-            f"system, pass {calculator_class} as 'calculator' instead of "
-            "model_path (Python only; see 'Your own ASE calculator' in the "
-            f"user guide), which {benefit}."
+            "The mace potential loaded from model_path builds its neighbor graph "
+            "without periodic copies, so it cannot evaluate periodic images (pbc "
+            f"is {pbc.tolist()}). For a molecule or cluster, set pbc False "
+            "on every image (atoms.pbc = False); for a periodic system, pass a "
+            "MACECalculator as 'calculator' instead of model_path (Python only; "
+            "see 'Your own ASE calculator' in the user guide), which builds the "
+            "neighbor list with periodic copies."
+        )
+
+
+def newtonnet_pbc(pbc: torch.Tensor | None) -> None:
+    """Check that the images are not periodic, for a NewtonNet potential loaded from ``model_path``.
+
+    Parameters
+    ----------
+    pbc : torch.Tensor or None
+        The periodic boundary conditions of the images, if they have any.
+
+    Raises
+    ------
+    ValueError
+        If the images are periodic along any cell vector.
+    """
+    if pbc is not None and pbc.any():
+        raise ValueError(
+            "The newtonnet potential loaded from model_path passes a zero cell "
+            "to the model, so it cannot evaluate periodic images (pbc is "
+            f"{pbc.tolist()}). For a molecule, set pbc False on every "
+            "image (atoms.pbc = False); for a periodic system, pass a NewtonNet "
+            "MLAseCalculator as 'calculator' instead of model_path (Python only; "
+            "see 'Your own ASE calculator' in the user guide), which passes "
+            "the cell of the images to the model."
         )
 
 
@@ -528,7 +540,7 @@ def orb_model_known(model_name: str, known: dict) -> None:
         )
 
 
-def orb_force_head(model_name: str, conservative: bool, heads: dict) -> None:
+def orb_force_head(model_name: str, conservative: bool, model: torch.nn.Module) -> None:
     """Check that an Orb model gives forces, either conservative or from a force head.
 
     Parameters
@@ -537,15 +549,15 @@ def orb_force_head(model_name: str, conservative: bool, heads: dict) -> None:
         The model's name.
     conservative : bool
         Whether the model has conservative forces.
-    heads : dict
-        The model's output heads.
+    model : torch.nn.Module
+        The loaded model; its ``heads`` are read only if it is not conservative.
 
     Raises
     ------
     ValueError
         If the model has neither.
     """
-    if not conservative and "forces" not in heads:
+    if not conservative and "forces" not in model.heads:
         raise ValueError(
             f"The Orb model {model_name!r} has neither conservative forces nor a "
             "force head."
