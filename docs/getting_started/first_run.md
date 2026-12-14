@@ -9,15 +9,20 @@ prints. It takes a few seconds on a CPU.
 ```python
 from popcornn import Popcornn
 
-mep = Popcornn(
+reaction_path = Popcornn(
     images=[[-0.558, 1.442], [0.623, 0.028]],  # reactant, product
     path_params={"name": "mlp"},
     device="cpu",
 )
-converged = mep.optimize_path(
+converged = reaction_path.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
-        "integrator_params": {"path_integrand_names": "pvre", "rtol": 1.0},
+        "integrator_params": {
+            "loss_names": "pvre",
+            "rtol": 1.0,
+            "max_batch": 1000,  # on a CPU, cap the points per call
+            "trade_speed_for_memory": False,  # saves nothing on a CPU
+        },
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -25,9 +30,9 @@ converged = mep.optimize_path(
         "num_optimizer_iterations": 1000,
     }
 )
-ts = mep.get_ts()  # a dict for two-dimensional images
-print(converged, ts["ts_time"], ts["ts_positions"], ts["ts_energies"])
-path = mep.get_discrete_path()  # 101 points [x, y]
+ts = reaction_path.path.ts  # the transition state: a TSResult
+print(converged, ts.found, ts.time, ts.positions, ts.energy)
+path = reaction_path.get_discrete_path()  # 101 points [x, y]
 ```
 
 - {class}`~popcornn.Popcornn` takes the {term}`images` (here two points, the
@@ -38,8 +43,9 @@ path = mep.get_discrete_path()  # 101 points [x, y]
   see {ref}`loss-functions`), the optimizer and the stopping rule
   (`threshold`; see {ref}`convergence`). It returns one flag per stage,
   True if the stage met its threshold.
-- {meth}`~popcornn.Popcornn.get_ts` returns the TS of the final path, and
-  {meth}`~popcornn.Popcornn.get_discrete_path` the path itself (see
+- `reaction_path.path.ts`, a {class}`~popcornn.path.TSResult`, holds the TS of
+  the final path (`found` is False when there is none), and
+  {meth}`~popcornn.Popcornn.get_discrete_path` returns the path itself (see
   {ref}`output-structures`).
 
 ## From a YAML config

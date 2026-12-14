@@ -5,13 +5,14 @@ from the docstrings. Most runs need only {class}`~popcornn.Popcornn` and a
 configuration: the meaning and default of every configuration key is on the
 {doc}`/configuration` page. The pages below are for looking up a class's own
 settings (for example the keys of one potential), for writing your own
-integrands, schedulers or potentials, and for using popcornn's parts outside
+path losses, schedulers or potentials, and for using popcornn's parts outside
 a `Popcornn` run.
 
 ```{toctree}
 :hidden:
 :maxdepth: 1
 
+source_map
 popcornn
 potentials
 paths
@@ -21,6 +22,11 @@ integration
 schedulers
 io
 ```
+
+{doc}`Where the code is <source_map>`
+: What each folder and file of `popcornn/` holds, and where to find the total
+  loss, the path evaluation, the integral, the TS search and the schedules.
+  Start here to find a class or a step in the code.
 
 {doc}`Run popcornn <popcornn>`
 : The {class}`~popcornn.Popcornn` class, which holds the images and the path,
@@ -40,18 +46,19 @@ io
   (for example `width` of the neural-network path), and for the base class
   and the TS search.
 
-{doc}`Losses and integrands <losses>`
-: The integrands, the quantities along the path whose integral is the loss,
-  with their names in `path_integrand_names`, and how to register your own.
+{doc}`Losses <losses>`
+: The path losses, the quantities along the path whose integral is the loss,
+  with their names in `loss_names`, how to register your own, and the TS
+  losses.
 
-{doc}`Optimization and TS losses <optimization>`
-: The optimizer of one stage, the losses it reports at each step, the TS
-  losses, and the fit of the starting path through intermediate images.
+{doc}`Optimization <optimization>`
+: The optimizer of one stage, the losses it reports at each step, and the fit
+  of the starting path through intermediate images.
 
 {doc}`Integration <integration>`
 : The path integrator, which computes the loss's gradient by adaptive
   quadrature (numerical integration that places more evaluation points where
-  the integrand changes quickly), and the integration envelope, a weight on
+  the integrated function changes quickly), and the integration envelope, a weight on
   the integral that depends on the path parameter `t`.
 
 {doc}`Schedulers <schedulers>`

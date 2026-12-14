@@ -21,7 +21,7 @@ run.optimize_path(
     {
         "potential_params": {"name": "repel"},
         "track_ts": False,
-        "integrator_params": {"path_integrand_names": "geodesic"},
+        "integrator_params": {"loss_names": "geodesic"},
         "optimizer_params": adam,
     },
     # Stage 2: move the path across the lowest barrier on the MLIP. In Python,
@@ -32,11 +32,11 @@ run.optimize_path(
             "model_name": "uma-s-1p1",
             "task_name": "omol",
         },
-        "integrator_params": {"path_integrand_names": "pvre"},
+        "integrator_params": {"loss_names": "pvre"},
         "optimizer_params": adam,
     },
 )
-ts = run.get_ts()  # the transition state, as an ase.Atoms
+ts = run.ts_to_atoms(run.path.ts)  # the transition state, as an ase.Atoms
 ```
 
 From `ase.Atoms` with your own ASE calculator of UMA, MACE or NewtonNet attached, one call runs the same two stages on it, and the TS comes back with the calculator attached:
@@ -128,7 +128,8 @@ errors. Also the starting point for AI agents.
 | Set up an MLIP (UMA, MACE, Orb, ...) | {doc}`user_guide/potentials` |
 | Read the progress table or the metrics file | {doc}`user_guide/output` |
 | Diagnose a run that misbehaves | {doc}`user_guide/troubleshooting` |
-| Write my own integrand, potential, path or scheduler | {doc}`user_guide/extending` |
+| Write my own path loss, potential, path or scheduler | {doc}`user_guide/extending` |
+| Find where a class or step is in the code | {doc}`reference/source_map` |
 | See the math behind the convergence recipe | {doc}`theory/derivation` |
 
 **For AI agents:** the site's root has

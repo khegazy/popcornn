@@ -20,7 +20,7 @@ from popcornn import Popcornn
 def _stage(integrator_params, num_optimizer_iterations, threshold=None):
     return {
         "potential_params": {"name": "muller_brown"},
-        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
+        "integrator_params": {**integrator_params, "loss_names": "pvre"},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 1e-3},
             "threshold": threshold,
@@ -37,16 +37,16 @@ def _run(integrator_params, **popcornn_kwargs):
     cap, stage 3 has no trigger: the progress table has 3 stage headers,
     3 column headers, 5 rows, 1 "converged" line, and 3 "stage done" lines.
     """
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
         device="cpu",
         dtype="float64",
         **popcornn_kwargs,
     )
-    assert mep.converged is None
+    assert reaction_path.converged is None
 
-    converged = mep.optimize_path(
+    converged = reaction_path.optimize_path(
         _stage(
             integrator_params, 3, threshold=1e10
         ),  # trigger fires on the first iteration
@@ -55,15 +55,15 @@ def _run(integrator_params, **popcornn_kwargs):
         ),  # unreachable trigger: iteration cap hit
         _stage(integrator_params, 2, threshold=None),  # trigger disabled
     )
-    return mep, converged
+    return reaction_path, converged
 
 
 def test_optimize_path_returns_per_stage_converged_flags(cheap_integrator_params):
-    mep, converged = _run(cheap_integrator_params)
+    reaction_path, converged = _run(cheap_integrator_params)
 
     assert converged == [True, False, False]
     assert all(type(flag) is bool for flag in converged)
-    assert mep.converged == converged
+    assert reaction_path.converged == converged
 
 
 @pytest.mark.parametrize(
@@ -110,7 +110,7 @@ def test_progress_log_outputs(
 def test_log_file_fixed_at_construction(tmp_path, monkeypatch, cheap_integrator_params):
     """A relative log_file names one file even if the working directory changes later."""
     monkeypatch.chdir(tmp_path)
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
         device="cpu",
@@ -119,7 +119,7 @@ def test_log_file_fixed_at_construction(tmp_path, monkeypatch, cheap_integrator_
         quiet=True,
     )
     monkeypatch.chdir(tmp_path / "logs")  # has no "logs" subfolder
-    mep.optimize_path(_stage(cheap_integrator_params, 1))
+    reaction_path.optimize_path(_stage(cheap_integrator_params, 1))
     # stage header, column header, 1 row, stage-done line
     assert (
         len((tmp_path / "logs" / "run.log").read_text(encoding="utf-8").splitlines())
@@ -146,16 +146,16 @@ def test_zero_iteration_stage_returns_unconverged_and_keeps_path(
 ):
     """A stage with num_optimizer_iterations=0 only runs the stage-end
     diagnostic: it reports False and does not move the path."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
         device="cpu",
         dtype="float64",
         quiet=True,
     )
-    before = [p.detach().clone() for p in mep.path.parameters()]
-    assert mep.optimize_path(_stage(cheap_integrator_params, 0)) == [False]
+    before = [p.detach().clone() for p in reaction_path.path.parameters()]
+    assert reaction_path.optimize_path(_stage(cheap_integrator_params, 0)) == [False]
     assert all(
         torch.equal(old, new)
-        for old, new in zip(before, mep.path.parameters(), strict=True)
+        for old, new in zip(before, reaction_path.path.parameters(), strict=True)
     )

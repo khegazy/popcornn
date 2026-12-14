@@ -10,7 +10,7 @@ you pick or install a potential.
 
 Each {term}`stage` picks its own potential with
 {confval}`optimization_params.potential_params`: a
-{confval}`potential_params.name` (case-insensitive) plus that potential's
+{confval}`potential_params.name` plus that potential's
 own keys, which are the arguments of its class (linked in each section
 below).
 
@@ -23,7 +23,7 @@ optimization_params:
     ...
 ```
 
-In Python, {func}`~popcornn.potentials.get_potential` builds a potential by
+In Python, {func}`~popcornn.potential.get_potential` builds a potential by
 the same name. An unknown name raises `ValueError`.
 
 In Python, a stage can instead take the ASE calculator you already use, with {confval}`potential_params.calculator` in place of `name`, and {func}`~popcornn.find_ts` reads it from your structures; see {ref}`your-own-ase-calculator`. This is the simplest way to run popcornn on an MLIP.
@@ -55,11 +55,11 @@ ts, path = find_ts(reactant, product)
 With `Popcornn`, give it as the stage's potential:
 
 ```python
-mep.optimize_path(
+reaction_path.optimize_path(
     {"potential_params": {"name": "repel"}, ...},  # geodesic interpolation
     {"potential_params": {"calculator": calc}, ...},  # the TS-finding stage
 )
-ts = mep.get_ts()  # ts.calc is calc
+ts = reaction_path.ts_to_atoms(reaction_path.path.ts)  # ts.calc is calc
 ```
 
 A calculator is a Python object, so it cannot be given in a YAML file; there, use the potential's `name` and keys as before. The two ways can be mixed: a stage by name, such as `repel`, followed by a stage on a calculator.
@@ -74,7 +74,7 @@ With a calculator, `potential_params` takes no other key. popcornn hands the cal
 
 **What popcornn does not do to your calculator.** It does not copy it, retrain it, or change its settings: the model's weights never join the path's parameters, and the calculator's model runs in its own precision and on its own device, with the positions converted to them and the results converted back. The calculator's `results` afterwards are those of the last structure it evaluated.
 
-**The TS comes back with the calculator.** {meth}`~popcornn.Popcornn.get_ts` attaches the calculator of the last stage to the TS and computes the energy and forces there, so `ts.get_potential_energy()`, `ts.get_forces()`, `ase.io.write` and a saddle-point optimizer all use it directly. An ASE calculator holds the results of its last call only: ASE recomputes them when you ask the TS again after using the calculator on another structure, but `ase.io.write` reads them as they are, so write the TS before you use the calculator elsewhere, or call `ts.get_potential_energy()` again first. A last stage given by `name` returns the TS with its energy and forces frozen in a `SinglePointCalculator`, as before.
+**The TS comes back with the calculator.** {meth}`~popcornn.Popcornn.ts_to_atoms` attaches the calculator of the last stage to the TS and computes the energy and forces there, so `ts.get_potential_energy()`, `ts.get_forces()`, `ase.io.write` and a saddle-point optimizer all use it directly. An ASE calculator holds the results of its last call only: ASE recomputes them when you ask the TS again after using the calculator on another structure, but `ase.io.write` reads them as they are, so write the TS before you use the calculator elsewhere, or call `ts.get_potential_energy()` again first. A last stage given by `name` returns the TS with its energy and forces frozen in a `SinglePointCalculator`, as before.
 
 (built-in-analytic-potentials)=
 ## Built-in analytic and pair potentials
@@ -87,15 +87,15 @@ eV, except `repel`, whose energy is unitless.
 
 | `name` | What it is |
 | --- | --- |
-| `muller_brown` | The two-dimensional Müller–Brown surface ({class}`~popcornn.potentials.muller_brown.MullerBrown`): three minima connected by two saddle points, with a curved minimum-energy path. The classic benchmark for reaction-path methods (Müller and Brown, 1979, [doi:10.1007/BF00547608](https://doi.org/10.1007/BF00547608)). |
-| `wolfe_schlegel` | The two-dimensional Wolfe–Quapp surface ({class}`~popcornn.potentials.wolfe_schlegel.WolfeSchlegel`), $E = 10\,(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.3x + 0.1y)$, ten times Eq. 11 of Quapp, 2005, [doi:10.1063/1.1885467](https://doi.org/10.1063/1.1885467). It has three minima and three saddle points, so a path can cross different saddles. Earlier popcornn releases used $0.2x$ in place of $0.3x$, which moves the stationary points by up to 0.035. |
-| `schwefel` | The Schwefel function ({class}`~popcornn.potentials.schwefel.Schwefel`), a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. It is the standard form, $E = 418.9829\,D - \sum_i x_i \sin\sqrt{|x_i|}$ (Schwefel 26 in A. Gavana's [global optimization benchmarks](http://infinity77.net/global_optimization/test_functions_nd_S.html)), whose global minimum, at $x_i \approx 420.9687$, has an energy near 0. |
-| `sphere` | A quadratic bowl ({class}`~popcornn.potentials.sphere.Sphere`), $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
-| `constant` | A flat surface ({class}`~popcornn.potentials.constant.Constant`): the energy `scale` (default 1.0) and zero force everywhere, in any number of dimensions. Every path has the same energy on it; it checks the machinery, not a reaction. |
-| `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potentials.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell it sums over every periodic copy within `cutoff`, which it then needs (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
-| `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potentials.morse.MorsePotential`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
-| `harmonic` | A test surface, like `morse` ({class}`~popcornn.potentials.harmonic.HarmonicPotential`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
-| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potentials.repel.RepelPotential`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` integrand in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
+| `muller_brown` | The two-dimensional Müller–Brown surface ({class}`~popcornn.potential.muller_brown.MullerBrown`): three minima connected by two saddle points, with a curved minimum-energy path. The classic benchmark for reaction-path methods (Müller and Brown, 1979, [doi:10.1007/BF00547608](https://doi.org/10.1007/BF00547608)). |
+| `wolfe_schlegel` | The two-dimensional Wolfe–Quapp surface ({class}`~popcornn.potential.wolfe_schlegel.WolfeSchlegel`), $E = 10\,(x^4 + y^4 - 2x^2 - 4y^2 + xy + 0.3x + 0.1y)$, ten times Eq. 11 of Quapp, 2005, [doi:10.1063/1.1885467](https://doi.org/10.1063/1.1885467). It has three minima and three saddle points, so a path can cross different saddles. Earlier popcornn releases used $0.2x$ in place of $0.3x$, which moves the stationary points by up to 0.035. |
+| `schwefel` | The Schwefel function ({class}`~popcornn.potential.schwefel.Schwefel`), a rugged surface with many local minima, in any number of dimensions. It also returns its energy split into one term per coordinate. It is the standard form, $E = 418.9829\,D - \sum_i x_i \sin\sqrt{|x_i|}$ (Schwefel 26 in A. Gavana's [global optimization benchmarks](http://infinity77.net/global_optimization/test_functions_nd_S.html)), whose global minimum, at $x_i \approx 420.9687$, has an energy near 0. |
+| `sphere` | A quadratic bowl ({class}`~popcornn.potential.sphere.Sphere`), $E = \sum_i x_i^2$, in any number of dimensions. It has no saddle point; it checks the machinery, not a reaction. |
+| `constant` | A flat surface ({class}`~popcornn.potential.constant.Constant`): the energy `scale` (default 1.0) and zero force everywhere, in any number of dimensions. Every path has the same energy on it; it checks the machinery, not a reaction. |
+| `lennard_jones` | The 12-6 Lennard-Jones pair potential ({class}`~popcornn.potential.lennard_jones.LennardJones`), with the same $\varepsilon$ and $\sigma$ for every pair. In a periodic cell it sums over every periodic copy within `cutoff`, which it then needs (see {ref}`potentials-and-the-cell`). Used for tests on Lennard-Jones clusters (`examples/configs/lj13.yaml`). |
+| `morse` | A test surface for checking the machinery, not a model of any chemistry ({class}`~popcornn.potential.morse.Morse`): a Morse potential between every pair of atoms, bonded or not, with a well depth of 1 eV at the sum of their covalent radii, so all atoms attract each other toward bonding distance. Uses plain distances between the positions wrapped into the cell, so with periodic images the energy jumps when an atom crosses a cell face. |
+| `harmonic` | A test surface, like `morse` ({class}`~popcornn.potential.harmonic.Harmonic`): a harmonic spring between every pair of atoms, bonded or not, with its minimum at the sum of their covalent radii, smoothly switched off beyond `r_max`. Uses plain distances, as `morse` does. |
+| `repel` | A soft repulsion between every pair of atoms ({class}`~popcornn.potential.repel.Repel`), the coordinates of geodesic interpolation (Zhu et al., 2019, [doi:10.1063/1.5090303](https://doi.org/10.1063/1.5090303)); periodic cells are handled as for `lennard_jones`, with a default `cutoff` there. Use it with the `geodesic` path loss in a first stage, to remove atom clashes; see {ref}`why-a-separate-repel-pre-step`. |
 
 The analytic surfaces take no keys besides `name`, except `scale` for
 `constant`. For the pair potentials, distances are in Å and energies in eV
@@ -103,7 +103,7 @@ The analytic surfaces take no keys besides `name`, except `scale` for
 radii from `ase.data.covalent_radii`; each class's page gives its formula
 and keys. The pair potentials and `schwefel` also return their energy and
 force split into terms (one per atom pair, or per coordinate), which the
-`geodesic` integrand needs.
+`geodesic` path loss needs.
 
 **`repel` and the paper.** `repel`'s `alpha` and `beta` default to the
 values of Hegazy et al., 2026,
@@ -133,7 +133,7 @@ the potential that needs it. All of them need `ase.Atoms` images.
 | `mace` | [MACE](https://github.com/ACEsuit/mace) | `pip install mace-torch`, plus `pyg-lib` (see the note below). | Molecules only; periodic systems with your `MACECalculator` (Python). |
 | `orb` | [Orb](https://github.com/orbital-materials/orb-models) | `pip install "orb-models>=0.6"` (tested with 0.6.2 and 0.7.0). The weights download from Orbital Materials at first use. | Molecules and periodic systems, with `pbc` all True or all False. |
 | `newtonnet` | [NewtonNet](https://github.com/THGLab/NewtonNet) | Install per the upstream README. | Molecules only; periodic systems with your `MLAseCalculator` (Python). |
-| `leftnet` (or `left`) | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
+| `leftnet` | [LEFTNet](https://github.com/yuanqidu/LEFTNet) | The LEFTNet code must be importable, so that the saved model can be loaded. | Molecules of H, C, N and O only. |
 | `ani` | [TorchANI](https://github.com/aiqm/torchani) | `pip install torchani`. | Molecules only. |
 
 "Molecules only" means that the wrapper builds the list of neighboring
@@ -183,7 +183,7 @@ Keys: `model_name`, a UMA checkpoint name such as `uma-s-1p1`, and
 `task_name`, the chemical domain whose output the model uses: `omol`
 (molecules), `omat` (inorganic materials), `oc20` (catalysis on surfaces),
 `odac` (metal-organic frameworks) or `omc` (molecular crystals). Both are
-required; see {class}`~popcornn.potentials.uma.UMAPotential`. In Python, your own `FAIRChemCalculator` as `{"calculator": calc}` replaces both, with its own task, precision, device and inference settings (see {ref}`your-own-ase-calculator`).
+required; see {class}`~popcornn.potential.uma.UMA`. In Python, your own `FAIRChemCalculator` as `{"calculator": calc}` replaces both, with its own task, precision, device and inference settings (see {ref}`your-own-ase-calculator`).
 
 The wrapper also passes the total charge, the spin and the tags from the
 images to the model. Only `omol` uses the charge and the spin; a charge or
@@ -212,7 +212,7 @@ version, popcornn raises `ValueError` when it builds the potential, and
 ### `mace`
 
 Key: `model_path`, a MACE model saved whole with `torch.save` (not a state
-dictionary); see {class}`~popcornn.potentials.mace.MacePotential`.
+dictionary); see {class}`~popcornn.potential.mace.MACE`.
 
 In Python, passing your `MACECalculator` (for example from `mace_off()` or `mace_mp()`) as `{"calculator": calc}` avoids the limits below: popcornn then builds each configuration's input as the calculator does, with periodic copies and the calculator's precision, head and units (see {ref}`your-own-ase-calculator`). The rest of this section is about `name: mace`.
 
@@ -254,7 +254,7 @@ such as `orb-v3-conservative-inf-omat` (materials),
 own weights for that model's architecture, such as fine-tuned ones (a
 checkpoint of the model's `state_dict`, local path or URL), by default the
 published weights; and `use_autograd`; see
-{class}`~popcornn.potentials.orb.OrbPotential`. `orb-models` 0.6 or later
+{class}`~popcornn.potential.orb.Orb`. `orb-models` 0.6 or later
 is needed; the wrapper was tested with 0.6.2 and 0.7.0.
 
 ```yaml
@@ -328,7 +328,7 @@ leave a margin.
 
 Key: `model_path`, a NewtonNet checkpoint as accepted by NewtonNet's
 `MLAseCalculator`, so no conversion is needed; see
-{class}`~popcornn.potentials.newtonnet.NewtonNetPotential`.
+{class}`~popcornn.potential.newtonnet.NewtonNet`.
 
 ### `leftnet`
 
@@ -336,7 +336,7 @@ Keys: `model_path`, a LEFTNet model saved whole with `torch.save`, with
 `forward` and `forward_autograd` methods that return
 `(energies, forces)`, and `use_autograd`, which picks `forward_autograd`
 (true) or `forward` (false); see
-{class}`~popcornn.potentials.leftnet.LeftNetPotential`. There is no
+{class}`~popcornn.potential.leftnet.LeftNet`. There is no
 published file of this form: build the model with the LEFTNet code, load
 your trained weights, and save the whole model with
 `torch.save(model, path)`.
@@ -349,7 +349,7 @@ images that contain any other element.
 
 Key: `model_path`, a TorchANI model saved whole with `torch.save`, which
 accepts `(atomic_numbers, positions)`; see
-{class}`~popcornn.potentials.ani.AniPotential`.
+{class}`~popcornn.potential.ani.ANI`.
 
 TorchANI's pretrained models, such as `torchani.models.ANI2x()`, take
 atomic numbers by default (`periodic_table_index=True` in their signature)

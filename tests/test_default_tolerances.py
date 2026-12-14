@@ -3,7 +3,7 @@
 Compares the default tolerances (``method="gk7"``, ``rtol=1.0``, ``atol=0.0``,
 ``max_iter=5``) with a tight reference on the T1x reaction (C3H8O2, 13 atoms;
 the same reaction as ``examples/configs/gg3.xyz``) with the Morse potential and
-the ``pvre`` integrand. Three quantities are compared:
+the ``pvre`` loss. Three quantities are compared:
 
 - the direction of the integrated gradient (cosine with the reference),
 - its size (relative error ``|g - g_ref| / |g_ref|``),
@@ -25,7 +25,7 @@ import pytest
 import torch
 
 from popcornn import Popcornn
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import IMAGES_DIR, TEST_SEED, make_path, starting_mesh
 
 pytestmark = [
@@ -50,12 +50,12 @@ MESH_SEEDS = range(10)
 # - max_batch=4000: every node of every integration here fits in one batch, and
 #   memory grows linearly in the batch with integrate_gradient=False.
 COMMON = {
-    "path_integrand_names": "pvre",
+    "loss_names": "pvre",
     "integrate_gradient": False,
     "max_batch": 4000,
     "runtime_checks": True,  # tests raise on NaN/Inf (popcornn's default is False)
 }
-# Tight reference. Its integrand has corners (where dE/dt changes sign), so even
+# Tight reference. Its integrated function has corners (where dE/dt changes sign), so even
 # these tolerances leave a relative gradient difference of up to 1.6e-3 between
 # starting meshes 0-5.
 TIGHT = {"method": "gk21", "rtol": 1e-8, "atol": 1e-12, "max_iter": 50}
@@ -110,7 +110,7 @@ def _optimize(**integrator_params) -> tuple[torch.Tensor, torch.Tensor]:
     tuple[torch.Tensor, torch.Tensor]
         Positions at ``T_RECORD`` before and after optimizing, each [21, 39].
     """
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=IMAGES,
         path_params=PATH_PARAMS,
         device="cpu",
@@ -118,8 +118,8 @@ def _optimize(**integrator_params) -> tuple[torch.Tensor, torch.Tensor]:
         seed=PATH_SEED,
         quiet=True,
     )
-    start = mep.path(T_RECORD).positions.detach().clone()
-    mep.optimize_path(
+    start = reaction_path.path(T_RECORD).positions.detach().clone()
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "morse"},
             "integrator_params": {
@@ -131,7 +131,7 @@ def _optimize(**integrator_params) -> tuple[torch.Tensor, torch.Tensor]:
             "num_optimizer_iterations": NUM_ITERATIONS,
         }
     )
-    return start, mep.path(T_RECORD).positions.detach()
+    return start, reaction_path.path(T_RECORD).positions.detach()
 
 
 @pytest.fixture(scope="module")

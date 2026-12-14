@@ -14,11 +14,11 @@ initialization_params:      # passed to Popcornn(...)
   path_params: {name: mlp}
 optimization_params:        # passed to Popcornn.optimize_path(*stages)
   - potential_params: {name: repel}        # stage 0
-    integrator_params: {path_integrand_names: geodesic}
+    integrator_params: {loss_names: geodesic}
     optimizer_params: {optimizer: {name: adam, lr: 0.01}, threshold: 0.1}
     track_ts: false
   - potential_params: {name: uma, model_name: uma-s-1p1, task_name: omol}
-    integrator_params: {path_integrand_names: pvre}
+    integrator_params: {loss_names: pvre}
     optimizer_params: {optimizer: {name: adam, lr: 0.01}, threshold: 0.1}
 ```
 
@@ -46,8 +46,16 @@ Reading the entries:
   `TypeError`: in `initialization_params` when `Popcornn(...)` is called, and
   in a stage (its own keys, `potential_params`, `integrator_params`,
   `optimizer_params`, or a TS-loss dict) when the stage is built, before its
-  first iteration. A required key that is missing raises an error that names
-  it; its entry below says which error and when.
+  first iteration. The message names where the key sits
+  (`initialization_params`, `integrator_params`,
+  `integrator_params.loss_kwargs.bond_length`, `optimizer_params.ts_time_loss`,
+  ...), the component, the valid keys and, when one is close, a suggestion such
+  as `did you mean 'max_batch'?`. A required key that is missing raises an
+  error that names it in the same way. Where the config sets something that
+  would be ignored, popcornn raises an error (`loss_scales`, `loss_kwargs` or
+  `loss_schedulers` without `loss_names`) or logs a warning (`ts_search_rtol`
+  or `ts_search_atol` in a stage with `track_ts` off, `start_threshold_after`
+  with no `threshold`, `optimize_path` called with no stages).
 
 (initialization_params)=
 ## `initialization_params`
@@ -64,9 +72,9 @@ representation, and the settings shared by every stage.
 
 The path representation. `name` picks it, and every other key is passed to
 that representation's class: see {doc}`reference/paths` for each class's
-keys, such as `width` and `depth` of {class}`~popcornn.paths.MLPpath`.
+keys, such as `width` and `depth` of {class}`~popcornn.path.MLP`.
 
-```{popcornn-config} popcornn.paths.get_path
+```{popcornn-config} popcornn.path.get_path
 :prefix: path_params
 ```
 
@@ -89,23 +97,23 @@ explains the usual two-stage recipe.
 The energy model of the stage. `name` picks it, and every other key is passed
 to that potential's class: see {doc}`reference/potentials` for each class's
 keys, such as `model_name` and `task_name` of
-{class}`~popcornn.potentials.uma.UMAPotential`. In Python, `calculator` can take the place of `name`: your own ASE calculator object (see {ref}`your-own-ase-calculator`).
+{class}`~popcornn.potential.uma.UMA`. In Python, `calculator` can take the place of `name`: your own ASE calculator object (see {ref}`your-own-ase-calculator`).
 
-```{popcornn-config} popcornn.potentials.get_potential
+```{popcornn-config} popcornn.potential.get_potential
 :prefix: potential_params
 ```
 
 (integrator_params)=
 ### `integrator_params`
 
-The loss of the stage (which integrands are integrated along the path, and
+The loss of the stage (which path losses are integrated along the path, and
 with which weights) and the numerical integration that evaluates it.
 popcornn integrates by *adaptive quadrature* from the
 [padaquad](https://khegazy.github.io/padaquad/) package: it splits the range
 of `t` into panels and keeps splitting a panel until its error estimate is
-small enough. {doc}`user_guide/losses` describes the integrands.
+small enough. {doc}`user_guide/losses` describes the path losses.
 
-```{popcornn-config} popcornn.tools.PathIntegrator
+```{popcornn-config} popcornn.integrator.PathIntegrator
 :prefix: integrator_params
 :exclude: track_loss, track_ts, device, dtype
 ```
@@ -126,12 +134,12 @@ transition-state (TS) losses.
 
 A *scheduler* changes a value once per iteration. Every value popcornn can
 schedule (the learning rate {confval}`optimizer_params.lr_scheduler`, the
-weight of each integrand {confval}`integrator_params.path_integrand_schedulers`,
+weight of each path loss {confval}`integrator_params.loss_schedulers`,
 and the parameters of the {confval}`integrator_params.integration_envelope`)
 takes a dict of the same form:
 
 ```yaml
-path_integrand_schedulers:
+loss_schedulers:
   vre:
     name: anneal        # popcornn's anneal, or a torch.optim.lr_scheduler class
     end_value: 0.0
@@ -141,10 +149,10 @@ path_integrand_schedulers:
 This one lowers the weight of a `vre` term from its configured scale to 0 over
 200 iterations, then holds it there; the convergence check waits until then
 ({confval}`optimizer_params.start_threshold_after`). `name` is any class of
-`torch.optim.lr_scheduler` (case-insensitive) except
-`reducelronplateau`, popcornn's own {class}`~popcornn.tools.scheduler.Anneal`
+`torch.optim.lr_scheduler` except
+`reducelronplateau`, popcornn's own {class}`~popcornn.optimization.Anneal`
 (`anneal`), or a class added with
-{func}`~popcornn.tools.register_scheduler`. Every other key is passed to the
+{func}`~popcornn.optimization.register_scheduler`. Every other key is passed to the
 class's constructor. The scheduled value starts from its configured value,
 every scheduler steps once per iteration, and each stage restarts them. See
 {doc}`user_guide/schedules` for examples.

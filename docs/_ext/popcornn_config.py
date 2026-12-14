@@ -10,7 +10,7 @@ code and every key can be linked with ``{confval}`` (MyST) or ``:confval:``
 
 Usage, in a MyST page::
 
-    ```{popcornn-config} popcornn.tools.integrator.PathIntegrator
+    ```{popcornn-config} popcornn.integrator.PathIntegrator
     :prefix: integrator_params
     :exclude: track_loss, track_ts, device, dtype
     ```

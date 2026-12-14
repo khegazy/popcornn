@@ -15,7 +15,7 @@ optimization_params:
   - potential_params:
       name: repel
     integrator_params:
-      path_integrand_names: geodesic
+      loss_names: geodesic
       rtol: 1.0
     optimizer_params:
       optimizer:
@@ -31,7 +31,7 @@ optimization_params:
       # name: newtonnet
       # model_path: path/to/newtonnet/best_model.pt
     integrator_params:
-      path_integrand_names: pvre
+      loss_names: pvre
       rtol: 1.0
     optimizer_params:
       optimizer:

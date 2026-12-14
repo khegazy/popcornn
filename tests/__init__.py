@@ -13,15 +13,16 @@ from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
 
 from popcornn import Popcornn
+from popcornn.integrator import PathIntegrator
 from popcornn.optimization.optimizer import PathOptimizer
-from popcornn.paths import get_path
-from popcornn.potentials import get_potential
-from popcornn.potentials.lennard_jones import LennardJones
-from popcornn.tools import Images, PathIntegrator, process_images
+from popcornn.path import get_path
+from popcornn.potential import get_potential
+from popcornn.potential.lennard_jones import LennardJones
+from popcornn.tools import Images, process_images
 
 if TYPE_CHECKING:
     from popcornn.optimization.optimizer import StepLosses
-    from popcornn.paths.base_path import BasePath
+    from popcornn.path.base_path import BasePath
 
 # Test data, found relative to this package so tests run from any directory.
 IMAGES_DIR = Path(__file__).parent / "images"
@@ -36,11 +37,11 @@ TEST_SEED = 0
 
 # Limit for comparing a computation with an independent closed-form or explicit
 # reference that differs from it only by rounding, relative to the reference's
-# largest value. Used by test_potentials.py (pair potentials against a pair loop),
+# largest value. Used by test_potential.py (pair potentials against a pair loop),
 # test_integrator_gradient.py (the sphere's exact pvre loss and gradient) and
 # test_ts_time_loss.py (the TS loss's gradient against autograd by hand; measured
 # worst 0 in float64 and float32 over starting_mesh(0..9), CPU and A100, 2026-11-30)
-# and test_custom_integrands.py (a barrier TS loss against the TS search's barrier;
+# and test_custom_losses.py (a barrier TS loss against the TS search's barrier;
 # measured 0 in float64 and float32, CPU and A100, 2026-12-01).
 # Measured worst for the pair potentials, CPU and A100 (2026-11-14): float64
 # 1.7e-15, float32 1.4e-6. The float32 value assumes coordinates within a few
@@ -61,7 +62,7 @@ ADDITION_ROUNDING_LIMIT = 1e-15
 # rises all the way along the path, so the path has no TS. Used by
 # test_ts_end_to_end.py and test_ts_time_loss.py.
 NO_TS_IMAGES = [[0.0, 0.0], [1.0, 1.0]]
-# The part of Popcornn.get_ts's message that names a path without a peak.
+# The part of Popcornn.ts_to_atoms's message that names a path without a peak.
 NO_TS_MESSAGE = "no peak between its endpoints that is higher than both endpoints"
 # The part of PathOptimizer's warning on the first step of a stage whose path
 # has no TS, when a TS loss is set.
@@ -123,7 +124,7 @@ def starting_mesh(seed: int) -> torch.Tensor:
     segments, each with 4 sorted random points; the first segment is shifted
     to start at 0 and the last to end at 1, giving 12 points (11 subintervals).
     Irregular on purpose: an evenly spaced mesh can put a corner of the
-    integrand (for example t = 0.5 on the sphere path) on a panel boundary and
+    integrated function (for example t = 0.5 on the sphere path) on a panel boundary and
     integrate it exactly, which hides quadrature errors.
 
     Parameters
@@ -200,7 +201,7 @@ def stage_metrics(log_path: Path, stage_idx: int) -> list[dict]:
 
 # ---------------------------------------------------------------------------
 # Helpers of the TS-loss tests (test_ts_time_loss.py, test_ts_region_loss.py,
-# test_custom_integrands.py)
+# test_custom_losses.py)
 # ---------------------------------------------------------------------------
 
 CPU = torch.device("cpu")
@@ -248,8 +249,8 @@ def ts_integrator(
     """
     return PathIntegrator(
         **{
-            "path_integrand_names": ["pvre"],
-            "path_integrand_scales": [pvre_scale],
+            "loss_names": ["pvre"],
+            "loss_scales": [pvre_scale],
             "rtol": 1.0,
             "atol": 0.0,
             "max_batch": 500,
@@ -308,7 +309,7 @@ def step_without_update(
     return losses, flat_grad(path)
 
 
-def integrand_reference(
+def loss_reference(
     path: BasePath,
     names: list[str],
     scales: list[float],
@@ -317,21 +318,21 @@ def integrand_reference(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """``sum_k weights_k sum_j scales_j l_j(x(times_k))`` and its flat gradient, by hand.
 
-    Independent of the integrand classes, ``evaluate_integrand_sum``, the
+    Independent of the path loss classes, ``evaluate_loss_sum``, the
     integrators and the optimizer: ``E`` is the energy and ``F_mag`` the norm
     of the force, both read from one ``path`` call, and the gradient comes
     from ``torch.autograd.grad``. Without ``times`` it is the TS loss: the
-    sum at ``path.ts_time`` with weight 1. With quadrature nodes and weights
-    it is a quadrature of the integral of the weighted integrands.
+    sum at ``path.ts.time`` with weight 1. With quadrature nodes and weights
+    it is a quadrature of the integral of the weighted path losses.
 
     Parameters
     ----------
     path : BasePath
         The path; its TS fields are read when ``times`` is None.
     names, scales : list
-        Integrand names (``E`` or ``F_mag``) and their weights.
+        Loss names (``E`` or ``F_mag``) and their weights.
     times : torch.Tensor, optional
-        Times, shape ``[K, 1]``; default ``path.ts_time``.
+        Times, shape ``[K, 1]``; default ``path.ts.time``.
     weights : torch.Tensor, optional
         Weights of the times, shape ``[K]``; default ones.
 
@@ -341,7 +342,7 @@ def integrand_reference(
         The detached value (0-d) and the flat ``[D]`` gradient.
     """
     if times is None:
-        times = path.ts_time.detach().reshape(1, 1)
+        times = path.ts.time.detach().reshape(1, 1)
     if weights is None:
         weights = torch.ones(times.shape[0], dtype=times.dtype, device=times.device)
     out = path(times, return_energies=True, return_forces=True)
@@ -366,7 +367,7 @@ def gauss_legendre(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Gauss-Legendre nodes and weights, ``GL_NODES`` on each interval between
     consecutive ``edges``, in the path's dtype and device: the ``times``
-    (``[K, 1]``) and ``weights`` (``[K]``) of ``integrand_reference``."""
+    (``[K, 1]``) and ``weights`` (``[K]``) of ``loss_reference``."""
     x, w = np.polynomial.legendre.leggauss(GL_NODES)
     times, weights = [], []
     for lo, hi in itertools.pairwise(edges):
@@ -383,7 +384,7 @@ def mb_stage(
     integrator_params: dict, n_iter: int = 1, potential: str = "muller_brown", **keys
 ) -> dict:
     """A stage dict on ``potential`` (Muller-Brown by default), as a YAML
-    config would give it; pvre unless ``integrator_params`` names integrands.
+    config would give it; pvre unless ``integrator_params`` names losses.
 
     ``keys`` are extra stage keys (``track_ts``) or, under ``optimizer``,
     extra ``optimizer_params`` (the TS-loss keys).
@@ -392,7 +393,7 @@ def mb_stage(
     optimizer_params.update(keys.pop("optimizer", {}))
     return {
         "potential_params": {"name": potential},
-        "integrator_params": {"path_integrand_names": "pvre", **integrator_params},
+        "integrator_params": {"loss_names": "pvre", **integrator_params},
         "optimizer_params": optimizer_params,
         "num_optimizer_iterations": n_iter,
         **keys,
@@ -417,7 +418,7 @@ class PopcornnLennardJonesCalculator(Calculator):
     MACE and NewtonNet), none of which CI can run. The
     ``native_lennard_jones`` fixture registers this calculator as one, with
     :class:`NativeLennardJones` as its potential, so that tests of calculator
-    stages, ``get_ts`` and ``find_ts`` run anywhere. Both compute the same
+    stages, ``ts_to_atoms`` and ``find_ts`` run anywhere. Both compute the same
     function, so popcornn's check of a native calculator passes, as it does
     for a real one. ``cutoff`` is ``lennard_jones``'s, which a periodic
     structure needs.

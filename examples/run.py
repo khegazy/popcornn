@@ -1,6 +1,9 @@
 """Run popcornn from a YAML configuration file and save the result.
 
-Usage: ``python run.py --config configs/muller_brown.yaml``. The file's
+Usage: ``python run.py --config configs/muller_brown.yaml``; add
+``--import my_losses.py`` (a module name or a ``.py`` file, repeatable) for a
+file that registers your own losses, potentials, paths, schedulers or
+envelopes, so that the YAML file can name them. The file's
 ``initialization_params`` are passed to ``Popcornn`` and its
 ``optimization_params`` (a list, one entry per stage) to
 ``Popcornn.optimize_path``. For atomic systems the optimized path is written
@@ -21,7 +24,7 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
-from popcornn.tools import build_default_arg_parser, import_run_config
+from popcornn.tools import build_default_arg_parser, import_modules, import_run_config
 
 if __name__ == "__main__":
     ###############################
@@ -31,6 +34,7 @@ if __name__ == "__main__":
     # Import configuration files
     args = build_default_arg_parser().parse_args()
     config = import_run_config(args.config)
+    import_modules(args.imports)  # registers your own components by name
 
     # Run the optimization
     my_path = Popcornn(
@@ -42,19 +46,21 @@ if __name__ == "__main__":
 
     # Write the final images, or plot them on the contours of a 2D potential
     final_images = my_path.get_discrete_path()
-    # get_ts raises ValueError when the final path has no peak higher than
-    # both endpoints or the last stage ran with track_ts off. Its message
-    # lists every possible reason, not the one that applies; see "When there
-    # is no TS" in docs/user_guide/ts_search.md.
-    try:
-        ts_image = my_path.get_ts()
-    except ValueError as error:
-        warnings.warn(f"No transition state found: {error}", stacklevel=1)
-        ts_image = None
+    # The TS is missing when the final path has no peak higher than both
+    # endpoints or the last stage ran with track_ts off; see "When there is
+    # no TS" in docs/user_guide/ts_search.md.
+    ts = my_path.path.ts
+    if not ts.found:
+        warnings.warn(
+            "No transition state found: the path has no peak between its endpoints "
+            "that is higher than both endpoints, or track_ts was off in the last "
+            "stage of optimize_path.",
+            stacklevel=1,
+        )
     if isinstance(final_images[0], Atoms):
         write("popcornn_path.xyz", final_images)
-        if ts_image is not None:
-            write("popcornn_ts.xyz", ts_image)
+        if ts.found:
+            write("popcornn_ts.xyz", my_path.ts_to_atoms(ts))
     else:
         path = np.array(final_images)
         pad = np.ptp(path, axis=0).max() / 3
@@ -77,11 +83,7 @@ if __name__ == "__main__":
         energies = point_energies[: x.size].reshape(x.shape)
         # Contours are set from the TS energy, or without a TS from the
         # highest energy on the drawn path.
-        ts_energy = (
-            ts_image["ts_energies"][0][0]
-            if ts_image is not None
-            else point_energies[x.size :].max()
-        )
+        ts_energy = ts.energy.item() if ts.found else point_energies[x.size :].max()
         levels = np.arange(
             energies.min(), energies.max(), (ts_energy - energies.min()) / 5
         )  # spaced so that five levels lie below the TS energy
@@ -97,10 +99,9 @@ if __name__ == "__main__":
         )  # vmax centers the colormap, whose middle is white, on the TS energy
         # (without a TS, on the path's highest energy)
         plt.plot(path[:, 0], path[:, 1], color="k", linewidth=2)
-        if ts_image is not None:
-            ts = np.array(ts_image["ts_positions"])
+        if ts.found:
             plt.scatter(
-                ts[:, 0], ts[:, 1], marker="x", color="tab:red", label="TS", zorder=3
+                *ts.positions.numpy(), marker="x", color="tab:red", label="TS", zorder=3
             )
             plt.legend(loc="upper left")
         plt.gca().set(aspect="equal", xticks=[], yticks=[])

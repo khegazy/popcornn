@@ -114,7 +114,7 @@ initialization_params:
 optimization_params:
   - potential_params: {name: repel}
     integrator_params:
-      path_integrand_names: geodesic
+      loss_names: geodesic
       rtol: 1.0
     optimizer_params:
       optimizer: {name: adam, lr: 0.01}
@@ -126,7 +126,7 @@ optimization_params:
       model_name: uma-s-1p1
       task_name: omol
     integrator_params:
-      path_integrand_names: pvre
+      loss_names: pvre
       rtol: 1.0                 # relative error tolerance of the integral
     optimizer_params:
       optimizer:
@@ -218,7 +218,7 @@ To change a setting of the recipe, run its stages through `Popcornn` yourself; t
 ```python
 from popcornn import Popcornn, default_stages
 
-mep = Popcornn(
+reaction_path = Popcornn(
     images=[reactant, product],
     path_params={"name": "mlp"},
     track_loss=True,  # also show the loss in the progress table
@@ -226,9 +226,11 @@ mep = Popcornn(
 # Or {"name": "uma", ...} as in the YAML.
 stages = default_stages({"calculator": reactant.calc})
 stages[1]["num_optimizer_iterations"] = 2000
-converged = mep.optimize_path(*stages)
-write("popcornn_path.xyz", mep.get_discrete_path())
-write("popcornn_ts.xyz", mep.get_ts())  # with the calculator attached, as from find_ts
+converged = reaction_path.optimize_path(*stages)
+write("popcornn_path.xyz", reaction_path.get_discrete_path())
+write(
+    "popcornn_ts.xyz", reaction_path.ts_to_atoms(reaction_path.path.ts)
+)  # with the calculator attached, as from find_ts
 ```
 
 ## 4. Read the result
@@ -242,9 +244,9 @@ write("popcornn_ts.xyz", mep.get_ts())  # with the calculator attached, as from 
   `ts_force_norm` (eV/Å) of the final path. Compare `ts_force_norm` with
   your target; `barrier=—` means no TS (see {ref}`when-there-is-no-ts`).
 - **`popcornn_path.xyz`** holds the path as 101 structures: with their energies and forces when written from `find_ts`, positions only from `run.py` or `get_discrete_path()`;
-  **`popcornn_ts.xyz`** holds the TS with its energy and forces. `get_ts()`
-  raises `ValueError` when the path has no TS, or when the last stage ran
-  with `track_ts` off; `run.py` catches this and warns instead. Open the
+  **`popcornn_ts.xyz`** holds the TS with its energy and forces. `ts_to_atoms(path.ts)`
+  raises `ValueError` when the path has no TS (`path.ts.found` is False), or when the last stage ran
+  with `track_ts` off; `run.py` checks `path.ts.found` and warns instead. Open the
   files in any molecular viewer (ASE's GUI, VMD, Avogadro, OVITO).
   {ref}`output-structures` describes what they contain, and how to get the
   energy profile along the path.

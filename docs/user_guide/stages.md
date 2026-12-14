@@ -47,15 +47,15 @@ Each stage starts from the path the previous one ended with, and builds its
 own potential, integrator and optimizer. The common pattern is a stage that
 removes atom clashes, followed by a stage on a machine-learned interatomic
 potential ({term}`MLIP`) that finds the TS. This is
-`examples/configs/gg3.yaml` written in Python, with `mep` a `Popcornn`
+`examples/configs/gg3.yaml` written in Python, with `reaction_path` a `Popcornn`
 object built from the images:
 
 ```python
-mep.optimize_path(
+reaction_path.optimize_path(
     {
         # stage 1: cheap repulsive geodesic interpolation
         "potential_params": {"name": "repel"},
-        "integrator_params": {"path_integrand_names": "geodesic", "rtol": 1.0},
+        "integrator_params": {"loss_names": "geodesic", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -70,7 +70,7 @@ mep.optimize_path(
             "model_name": "uma-s-1p1",
             "task_name": "omol",
         },
-        "integrator_params": {"path_integrand_names": "pvre", "rtol": 1.0},
+        "integrator_params": {"loss_names": "pvre", "rtol": 1.0},
         "optimizer_params": {
             "optimizer": {"name": "adam", "lr": 0.01},
             "threshold": 0.1,
@@ -82,7 +82,7 @@ mep.optimize_path(
 
 {func}`~popcornn.default_stages` returns these two stage dicts, with the potential of the second stage of your choice, for example `default_stages({"calculator": calc})`; on a CPU it adds the settings of {ref}`first-run-cpu`. {func}`~popcornn.find_ts` runs them on the calculator attached to your structures.
 
-You can chain more stages, for example to switch integrands, lower the
+You can chain more stages, for example to switch path losses, lower the
 learning rate, or change potentials. **What carries over:** the path's
 network parameters, from stage to stage. **What starts again** in each
 stage: everything else, including the schedules (see {ref}`schedulers`)
@@ -104,7 +104,7 @@ MLIPs are trained on physically reasonable geometries. When the straight
 line between reactant and product brings two atoms to, say, 0.3 Å of each
 other, an MLIP returns meaningless energies there, and an optimization on
 it can fail. The soft-repulsive `repel` potential, run with
-`path_integrand_names: geodesic`, performs
+`loss_names: geodesic`, performs
 {term}`geodesic interpolation`: it bends the path so that atoms do not pass
 through each other, without looking for a transition state. Run it as a
 first stage, with `track_ts: false`, then switch to the MLIP in a second

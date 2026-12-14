@@ -12,13 +12,14 @@ import pytest
 import torch
 
 from popcornn import Popcornn
-from popcornn.paths import get_path
-from popcornn.tools import PathIntegrator, process_images
+from popcornn.integrator import PathIntegrator
+from popcornn.path import get_path
+from popcornn.tools import process_images
 from tests import MB_IMAGES, make_path, ts_integrator, ts_optimizer
 
 # The error for a path without parameters, which names the path, in place of
 # torch.optim's "optimizer got an empty parameter list".
-NO_PARAMETERS = r"The 'linear' path \(LinearPath\) has no trainable parameters"
+NO_PARAMETERS = r"The 'linear' path \(Linear\) has no trainable parameters"
 
 
 def _stage(cheap_integrator_params: dict) -> dict:
@@ -27,11 +28,23 @@ def _stage(cheap_integrator_params: dict) -> dict:
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {
             **cheap_integrator_params,
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
         },
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
         "num_optimizer_iterations": 1,
     }
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["path_names", "path_scales", "path_kwargs", "path_schedulers", "names"],
+)
+def test_a_key_that_is_not_a_loss_key_is_rejected(key, cheap_integrator_params):
+    """The loss keys are ``loss_names``, ``loss_scales``, ``loss_kwargs`` and
+    ``loss_schedulers``; a key by another name, such as the ``path_`` forms of
+    popcornn 0.7.0, raises instead of being ignored."""
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        PathIntegrator(**{**cheap_integrator_params, key: None})
 
 
 def test_popcornn_without_path_params_raises():
@@ -43,7 +56,7 @@ def test_popcornn_without_path_params_raises():
     ("setting", "match"),
     [
         ("potential_params", "Stage 0: potential_params must be a dict"),
-        ("path_integrand_names", "The integrator has no integrands"),
+        ("loss_names", "The integrator has no path losses"),
     ],
 )
 def test_stage_without_a_required_setting_raises(
@@ -53,17 +66,17 @@ def test_stage_without_a_required_setting_raises(
     if setting == "potential_params":
         del stage["potential_params"]
     else:
-        del stage["integrator_params"]["path_integrand_names"]
-    mep = Popcornn(
+        del stage["integrator_params"]["loss_names"]
+    reaction_path = Popcornn(
         images=MB_IMAGES, path_params={"name": "mlp"}, device="cpu", dtype="float64"
     )
     with pytest.raises(ValueError, match=match):
-        mep.optimize_path(stage)
+        reaction_path.optimize_path(stage)
 
 
 def test_any_mapping_is_accepted_as_params(cheap_integrator_params):
     """A mapping that is not a dict, such as Hydra's ``DictConfig``, works."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=MB_IMAGES,
         path_params=MappingProxyType({"name": "mlp"}),
         device="cpu",
@@ -71,7 +84,7 @@ def test_any_mapping_is_accepted_as_params(cheap_integrator_params):
     )
     stage = _stage(cheap_integrator_params)
     stage["potential_params"] = MappingProxyType(stage["potential_params"])
-    mep.optimize_path(stage)
+    reaction_path.optimize_path(stage)
 
 
 @pytest.mark.parametrize(
@@ -87,13 +100,13 @@ def test_bad_ts_search_tolerance_raises_before_the_stage(
 ):
     """The stage-end search's tolerances are checked when the stage is built,
     so the path takes no step."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=MB_IMAGES, path_params={"name": "mlp"}, device="cpu", dtype="float64"
     )
-    before = [p.detach().clone() for p in mep.path.parameters()]
+    before = [p.detach().clone() for p in reaction_path.path.parameters()]
     with pytest.raises(ValueError, match="must be a finite number >= 0"):
-        mep.optimize_path({**_stage(cheap_integrator_params), **setting})
-    for p, p0 in zip(mep.path.parameters(), before, strict=True):
+        reaction_path.optimize_path({**_stage(cheap_integrator_params), **setting})
+    for p, p0 in zip(reaction_path.path.parameters(), before, strict=True):
         assert torch.equal(p, p0)
 
 
@@ -101,13 +114,13 @@ def test_bad_ts_search_tolerance_raises_before_the_stage(
 @pytest.mark.parametrize("value", [-1e-2, float("inf"), True, "1e-2"])
 def test_bad_tolerance_raises(key, value):
     with pytest.raises(ValueError, match=f"{key} must be a finite number >= 0"):
-        PathIntegrator(path_integrand_names="pvre", max_batch=500, **{key: value})
+        PathIntegrator(loss_names="pvre", max_batch=500, **{key: value})
 
 
 def test_norm_must_be_a_string():
     """The integer 2, which YAML gives for an unquoted ``norm: 2``, is rejected."""
     with pytest.raises(ValueError, match="norm must be the string '2' or 'max'"):
-        PathIntegrator(path_integrand_names="pvre", norm=2, max_batch=500)
+        PathIntegrator(loss_names="pvre", norm=2, max_batch=500)
 
 
 @pytest.mark.parametrize(
@@ -164,11 +177,11 @@ def test_unknown_optimizer_raises(mb_path_cpu, name):
 def test_linear_path_cannot_be_optimized(cheap_integrator_params):
     """``optimize_path`` on the ``linear`` path names the path before any stage
     is built."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=MB_IMAGES, path_params={"name": "linear"}, device="cpu", dtype="float64"
     )
     with pytest.raises(ValueError, match=f"{NO_PARAMETERS}, so it cannot be optimized"):
-        mep.optimize_path(_stage(cheap_integrator_params))
+        reaction_path.optimize_path(_stage(cheap_integrator_params))
 
 
 def test_path_optimizer_rejects_the_linear_path():

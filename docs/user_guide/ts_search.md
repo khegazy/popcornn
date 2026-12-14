@@ -8,11 +8,11 @@ reports none, or before you add a TS loss.
 (how-the-ts-is-found)=
 ## How the TS is found
 
-The TS search (`path.ts_search`, run at every iteration and at the end of
+The TS search ({meth}`path.ts_search <popcornn.path.BasePath.ts_search>`, run at every iteration and at the end of
 each stage while {confval}`optimization_params.track_ts` is on) follows
 Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
 Sec. 4.1.5, with three small differences that the docstring of
-{meth}`~popcornn.paths.base_path.BasePath.ts_search` lists. It reads the
+{meth}`~popcornn.path.BasePath.ts_search` lists. It reads the
 energy and its slope $\mathrm{d}E/\mathrm{d}t$ at the points where the
 integrator already evaluated the path (the quadrature points), so it adds
 only one small evaluation of the path. It finds every **peak** of the
@@ -39,22 +39,58 @@ Consequences:
   should be, $\mathrm{d}E/\mathrm{d}t$ is zero up to rounding, so its sign
   is noise.
 
-With a TS, the search sets `path.ts_time` (its $t$), `path.ts_energy` (eV),
-`path.ts_force` (eV/Å, on every coordinate, fixed atoms included),
-`path.ts_force_mag` (for atomic systems the largest force on any one free
-atom, often called fmax, which is what NEB and Sella usually stop on; for
-the analytic potentials the norm of the whole force; not the `force`
-column, which is the Euclidean norm over the coordinates of the free atoms;
-see {ref}`force-norm`), `path.barrier` ($E_\text{TS} - E_R$, positive, eV)
-and `path.endpoint_energies` (the energies at $t = 0$ and $t = 1$ that the
-TS was compared with). Without one, these six are `None` and
-{meth}`~popcornn.Popcornn.get_ts` raises `ValueError`. Every search also
-sets `path.n_peaks`, the number of peaks found. The extra evaluation has
-$2 + n_\text{peaks}$ points, usually 3.
+The search stores its result as `path.ts`, a {class}`~popcornn.path.TSResult`.
+`path.ts.found` is True when there is a TS, and then these fields hold it
+(each a detached tensor):
+
+| Field | Meaning | Shape, device |
+| --- | --- | --- |
+| `path.ts.time` | The TS's $t$. | `[]`, the path's device |
+| `path.ts.positions` | The configuration at the TS (Å for atoms). | `[D]`, CPU |
+| `path.ts.velocities` | $\mathrm{d}x/\mathrm{d}t$ at the TS. | `[D]`, CPU |
+| `path.ts.energy` | The energy at the TS (eV). | `[1]`, CPU |
+| `path.ts.force` | The potential's force (eV/Å) on every coordinate, fixed atoms included. | `[D]`, CPU |
+| `path.ts.force_mag` | For atomic systems the largest force on any one free atom, often called fmax, which is what NEB and Sella usually stop on; for the analytic potentials the norm of the whole force. Not the `force` column. | `[]`, CPU |
+| `path.ts.force_norm` | The Euclidean norm of the force over the coordinates of the free atoms: the `force` column (see {ref}`force-norm`). | `[]`, CPU |
+| `path.ts.barrier` | $E_\text{TS} - E_R$, positive (eV). | `[1]`, CPU |
+| `path.ts.endpoint_energies` | The energies at $t = 0$ and $t = 1$ that the TS was compared with. | `[2, 1]`, CPU |
+
+Without a TS, `path.ts.found` is False, these fields are `None`, and
+{meth}`~popcornn.Popcornn.ts_to_atoms` raises `ValueError`. Every search also
+sets `path.ts.n_peaks`, the number of peaks found. The extra evaluation has
+$2 + n_\text{peaks}$ points, usually 3. {meth}`path.ts.metrics()
+<popcornn.path.TSResult.metrics>` returns the values of the progress table
+and the metrics file. A stage with `track_ts` off resets `path.ts`;
+`path.ts = TSResult()` does the same by hand.
+
+### Searching a path that was not integrated
+
+`path.ts_search(time=t)` runs the same search on a path that no integrator
+has evaluated, for example one that you loaded from a file, using
+the potential attached to the path. `t` is a one-dimensional tensor of at
+least two values of $t$ in $[0, 1]$, in any order, and the search evaluates
+the path and the potential at those points (in batches of at most
+`max_batch`), computes $\mathrm{d}E/\mathrm{d}t = -F \cdot
+\mathrm{d}x/\mathrm{d}t$ there, and continues as above. The points should
+be dense enough to resolve each peak, since a peak lying between two points
+whose slopes are both positive is missed. For example, to search on the points
+of an integral, evaluated again from the path (the result matches the search
+on `integral.samples` itself up to rounding):
+
+```python
+integral = integrator.integrate_path(path)  # an integrator built with track_ts=True
+ts = path.ts_search(
+    time=integral.samples.time, max_batch=500
+)  # evaluates every point again
+print(ts.found, ts.time, ts.barrier)  # ts is path.ts
+```
+
+Give exactly one of `samples` (the integrator's `integral.samples`, which
+needs only the evaluation at the peaks) and `time`.
 
 At the end of each stage with `track_ts` on, after the last iteration,
 popcornn integrates the path once more and runs one more TS search, so that
-the stage-end line and `get_ts()` describe the final path. That integral
+the stage-end line and `path.ts` describe the final path. That integral
 uses the stage's `rtol` and `atol`, unless the stage sets
 {confval}`optimization_params.ts_search_rtol` or
 {confval}`optimization_params.ts_search_atol`. A stage with `track_ts` off
@@ -84,8 +120,8 @@ point and the reactant minimum, and their vibrational frequencies.
 
 A run without a TS ends its last stage with `barrier=—` and
 `ts_force_norm=—`, and `examples/run.py` warns with `No transition state
-found: No transition state: the path has no peak between its endpoints
-...`. That message repeats the error of `get_ts()`, which lists every
+found: the path has no peak between its endpoints
+...`. That message repeats the error of `ts_to_atoms()`, which lists every
 possible reason; it does not say which one applies. After `optimize_path`
 has run, only two can:
 
@@ -104,8 +140,8 @@ has run, only two can:
    import numpy as np
    import torch
 
-   t = torch.tensor([0.0, 1.0], device=mep.device, dtype=mep.dtype)
-   out = mep.path(
+   t = torch.tensor([0.0, 1.0], device=reaction_path.device, dtype=reaction_path.dtype)
+   out = reaction_path.path(
        t, return_energies=True, return_forces=True
    )  # the last stage's potential
    forces = out.forces.detach().cpu().numpy().reshape(2, -1, 3)  # [endpoint, atom, xyz]
@@ -132,13 +168,13 @@ convergence check stops the stage as soon as the path takes that shape.
 
 The **TS loss** is an extra loss evaluated at the path parameter
 $t_\text{TS}$ of the TS that each iteration's TS search finds (Hegazy et
-al., 2026, Supplementary Note B.5, Eq. B47, with one integrand; popcornn
+al., 2026, Supplementary Note B.5, Eq. B47, with one path loss; popcornn
 allows a weighted sum):
 
 $$L_\text{TS} = \sum_j w_j\, \ell_j\big(x(t_\text{TS})\big),$$
 
-where $\ell_j$ are integrands, built-in ({ref}`loss-functions`) or
-{ref}`your own <custom-integrands>`, and $w_j$ their weights (constant
+where $\ell_j$ are path losses, built-in ({ref}`loss-functions`) or
+{ref}`your own <custom-losses>`, and $w_j$ their weights (constant
 unless scheduled). Set them with {confval}`optimizer_params.ts_time_loss`,
 a dict with `names` and, optionally, `scales`, `kwargs` (constructor
 arguments per name) and `schedulers` (a scheduler per name; see
@@ -152,7 +188,7 @@ optimizer_params:
     scales: [1.0]
 ```
 
-The TS loss's integrands can also read `reactant_energy` and
+The TS loss's path losses can also read `reactant_energy` and
 `product_energy`, the energies at $t = 0$ and $t = 1$ from the TS search, so
 a loss on the barrier is possible; see {ref}`the-variables`.
 
@@ -182,15 +218,16 @@ optimization (Supplementary Notes B.5 and D; the `sequentiallr` example in
   not evaluated.
 
 The classes behind the two TS losses are
-{class}`~popcornn.optimization.ts_losses.TSTimeLoss` and
-{class}`~popcornn.optimization.ts_losses.TSRegionLoss`.
+{class}`~popcornn.loss.TSTimeLoss` and
+{class}`~popcornn.loss.TSRegionLoss`; the table in {ref}`ts-loss-classes` lists
+which setting selects which, with their settings.
 
 (ts-region-loss)=
 ### TS region loss
 
-The **TS region loss** integrates the integrands over a window
+The **TS region loss** integrates the path losses over a window
 $[t_i, t_f]$ around $t_\text{TS}$, instead of evaluating them at one point
-(Hegazy et al., 2026, Supplementary Note B.5, Eq. B48, with one integrand):
+(Hegazy et al., 2026, Supplementary Note B.5, Eq. B48, with one path loss):
 
 $$L_\text{TSR} = \sum_j w_j \int_{t_i}^{t_f} \ell_j\big(x(t)\big)\,\mathrm{d}t, \qquad t_i < t_\text{TS} < t_f.$$
 
@@ -210,8 +247,9 @@ optimizer_params:
     window: {name: fixed, half_width: 0.02}
 ```
 
-Its integrands, built-in or {ref}`your own <custom-integrands>`, read the
-same variables as the path integral's.
+Its path losses, built-in or {ref}`your own <custom-losses>`, read the
+same variables as the path integral's. The window names are in the table
+below; {ref}`ts-loss-classes` lists the class and the other settings.
 
 | `name` | Parameter | Window |
 | --- | --- | --- |
@@ -225,7 +263,7 @@ Details:
 - **The window is held fixed** within an iteration. It comes from that
   iteration's TS search, and no gradient flows through it. A second
   integrator, with the stage's integrator settings but the region's own
-  integrands and tolerances, integrates the gradient over the window and
+  path losses and tolerances, integrates the gradient over the window and
   adds it to the path integral's gradient before the optimizer step. It
   uses the batch size the stage's integrator found (see {ref}`max-batch`),
   and no integration envelope.

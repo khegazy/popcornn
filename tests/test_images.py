@@ -1193,10 +1193,10 @@ def test_charge_and_spin_are_kept_as_set_and_never_invented(info):
             assert value is None
     assert images.charge_spin_info() == info
 
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=frames, path_params={"name": "linear"}, device="cpu", quiet=True
     )
-    for atoms in mep.get_discrete_path(num_record_points=3):
+    for atoms in reaction_path.get_discrete_path(num_record_points=3):
         assert atoms.info == info
 
 

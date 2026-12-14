@@ -12,7 +12,7 @@ from ase import Atoms
 from popcornn import Popcornn
 from popcornn.optimization import initialize_path
 from popcornn.optimization.initialize_path import INIT_LOSS_THRESHOLD
-from popcornn.paths import get_path
+from popcornn.path import get_path
 from popcornn.tools import process_images
 from tests import IMAGES_DIR
 
@@ -61,9 +61,15 @@ def test_popcornn_fits_intermediate_images():
     does not depend on device or dtype. The times are one-dimensional, as
     ``Popcornn.__init__`` passes them.
     """
-    mep = Popcornn(images=MB_ALL, path_params={"name": "mlp"}, device="cpu")
-    times = torch.linspace(0, 1, len(mep.images), device=mep.device, dtype=mep.dtype)
-    _assert_fits(mep.path, times, mep.images.positions)
+    reaction_path = Popcornn(images=MB_ALL, path_params={"name": "mlp"}, device="cpu")
+    times = torch.linspace(
+        0,
+        1,
+        len(reaction_path.images),
+        device=reaction_path.device,
+        dtype=reaction_path.dtype,
+    )
+    _assert_fits(reaction_path.path, times, reaction_path.images.positions)
 
 
 def test_initialize_path_periodic(device, dtype):
@@ -158,7 +164,7 @@ def test_linear_path_cannot_be_fitted():
     ``Popcornn`` with intermediate images, name it in a ``ValueError`` instead
     of torch.optim's "optimizer got an empty parameter list"."""
     match = (
-        r"The 'linear' path \(LinearPath\) has no trainable parameters, so it "
+        r"The 'linear' path \(Linear\) has no trainable parameters, so it "
         "cannot be fitted to intermediate images"
     )
     images = process_images(MB_ALL, device=torch.device("cpu"), dtype=torch.float64)

@@ -1,7 +1,7 @@
 """Tests of the schedulers and of the integration envelope of the path integral.
 
-One mechanism (``popcornn.tools.scheduler``) schedules the learning rate, the
-scale of every integrand in the path integral, the TS loss and the TS region
+One mechanism (``popcornn.optimization.scheduler``) schedules the learning rate, the
+scale of every path loss in the path integral, the TS loss and the TS region
 loss, and the parameters of the integration envelope (``IntegrationEnvelope``,
 Hegazy et al., arXiv:2611.22272 (2026), Supplementary Note D).
 
@@ -44,17 +44,19 @@ import pytest
 import torch
 from torch.optim import SGD, lr_scheduler
 
-from popcornn.tools import integrand as integrand_module
-from popcornn.tools import scheduler as scheduler_module
-from popcornn.tools.configs import import_run_config
-from popcornn.tools.integrand import IntegrationEnvelope, register_integration_envelope
-from popcornn.tools.scheduler import (
+from popcornn.integrator.envelopes import (
+    ENVELOPES,
+    IntegrationEnvelope,
+    register_envelope,
+)
+from popcornn.optimization import (
     BUILTIN_SCHEDULERS,
     ScheduledValue,
-    _finish_step,
     build_scheduler,
     register_scheduler,
 )
+from popcornn.optimization.scheduler import _finish_step
+from popcornn.tools.configs import import_run_config
 from tests import (
     CPU,
     IMAGES_DIR,
@@ -62,7 +64,7 @@ from tests import (
     cheap_integrator_settings,
     flat_grad,
     gauss_legendre,
-    integrand_reference,
+    loss_reference,
     make_path,
     mb_popcornn,
     mb_stage,
@@ -174,7 +176,7 @@ def test_every_scheduler_is_covered():
     torch class of ``TORCH_CASES``, so a new torch class fails here until it
     is tested."""
     expected = {"anneal"} | {name.lower() for name in TORCH_CASES}
-    assert expected == BUILTIN_SCHEDULERS
+    assert expected == set(BUILTIN_SCHEDULERS)
 
 
 @pytest.mark.parametrize("name", list(TORCH_CASES))
@@ -398,7 +400,7 @@ def test_constant_value_finishes_at_once():
         ({"T_max": 4}, TypeError, "must be a dict with a str 'name'"),
         ({"name": "nope"}, ValueError, "Unknown scheduler 'nope'"),
         ({"name": "ReduceLROnPlateau"}, ValueError, "Unknown scheduler"),
-        ({"name": "steplr", "step": 2}, TypeError, "unexpected keyword"),
+        ({"name": "steplr", "step": 2}, TypeError, "unknown key 'step'"),
         (
             {"name": "anneal", "end_value": math.nan, "total_iters": 2},
             ValueError,
@@ -519,25 +521,16 @@ class ExponentialRamp(lr_scheduler.LRScheduler):
         return [self.target + (b - self.target) * remaining for b in self.base_lrs]
 
 
-@pytest.fixture
-def scheduler_registry():
-    """Undo the test's registrations, so no test sees another's schedulers."""
-    saved = dict(scheduler_module.SCHEDULERS)
-    yield
-    scheduler_module.SCHEDULERS.clear()
-    scheduler_module.SCHEDULERS.update(saved)
-
-
 def test_registered_scheduler_is_used_by_name(
     scheduler_registry, mb_path_cpu, cheap_integrator_params
 ):
-    """Test 2. A registered scheduler works by name, matched
-    case-insensitively, with its own arguments, on a path scale."""
-    register_scheduler("exponential_ramp", ExponentialRamp)
+    """Test 2. A registered scheduler works by name, with its
+    own arguments, on a path scale."""
+    register_scheduler("exponential_ramp")(ExponentialRamp)
     integrator = ts_integrator(
         CPU,
         False,
-        path_integrand_schedulers={
+        loss_schedulers={
             "pvre": {"name": "Exponential_Ramp", "target": 0.2, "rate": 0.5}
         },
         **cheap_integrator_params,
@@ -551,38 +544,6 @@ def test_registered_scheduler_is_used_by_name(
     assert values == pytest.approx(
         [1.0, 0.6, 0.4, 0.3], rel=REFERENCE_TOL[torch.float64]
     )
-
-
-@pytest.mark.parametrize(
-    ("name", "cls", "error", "match"),
-    [
-        ("anneal", ExponentialRamp, ValueError, "built-in scheduler's name"),
-        ("StepLR", ExponentialRamp, ValueError, "built-in scheduler's name"),
-        (3, ExponentialRamp, TypeError, "name must be a str"),
-        ("mine", "ExponentialRamp", TypeError, "subclass"),
-        ("mine", SGD, TypeError, "subclass"),
-        ("mine", lr_scheduler.ReduceLROnPlateau, TypeError, "not ReduceLROnPlateau"),
-    ],
-    ids=["anneal", "torch-name", "name-not-str", "a-str", "not-a-scheduler", "plateau"],
-)
-def test_bad_registration_raises(scheduler_registry, name, cls, error, match):
-    """Test 2."""
-    with pytest.raises(error, match=match):
-        register_scheduler(name, cls)
-
-
-def test_registering_again_warns(scheduler_registry, caplog):
-    """Test 2. Registering a user name again replaces it, with a warning."""
-    register_scheduler("ramp", ExponentialRamp)
-    register_scheduler("ramp", scheduler_module.Anneal)
-    assert scheduler_module.SCHEDULERS["ramp"] is scheduler_module.Anneal
-    assert caplog.record_tuples == [
-        (
-            "popcornn.tools.scheduler",
-            logging.WARNING,
-            "register_scheduler: 'ramp' named ExponentialRamp; it now names Anneal.",
-        )
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -667,7 +628,7 @@ def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradien
     integrator = ts_integrator(
         CPU,
         integrate_gradient,
-        path_integrand_names=["E"],
+        loss_names=["E"],
         integration_envelope=envelope_settings,
         track_ts=False,
         **ENVELOPE_TOLERANCES,
@@ -677,7 +638,7 @@ def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradien
     w = IntegrationEnvelope(**envelope_settings)(times, torch.zeros(1), torch.ones(1))[
         :, 0
     ]
-    ref_loss, ref_grad = integrand_reference(path, ["E"], [1.0], times, gl * w)
+    ref_loss, ref_grad = loss_reference(path, ["E"], [1.0], times, gl * w)
     grad_limit, loss_limit = ENVELOPE_LIMIT[case][integrate_gradient]
     grad = flat_grad(path)
     assert (grad - ref_grad).abs().max() <= grad_limit * ref_grad.abs().max()
@@ -687,7 +648,7 @@ def test_integration_envelope_path_integral(mb_path_cpu, case, integrate_gradien
 @pytest.mark.parametrize(
     ("settings", "match"),
     [
-        ({"name": "butter", "strength": 1.0}, "name must be one of"),
+        ({"name": "butter", "strength": 1.0}, "Unknown envelope"),
         ({"name": "sine", "strength": 1.0, "order": 2.0}, "does not use order"),
         ({"name": "gauss", "strength": 1.0}, "needs variance"),
         (
@@ -739,22 +700,13 @@ def smoothstep_envelope(s, sharpness=1.0):
     return (3 * s**2 - 2 * s**3) ** sharpness
 
 
-@pytest.fixture
-def envelope_registry():
-    """Undo the test's registrations, so no test sees another's envelopes."""
-    saved = dict(integrand_module.INTEGRATION_ENVELOPES)
-    yield
-    integrand_module.INTEGRATION_ENVELOPES.clear()
-    integrand_module.INTEGRATION_ENVELOPES.update(saved)
-
-
 def test_registered_envelope_is_used_by_name(
     envelope_registry, mb_path_cpu, cheap_integrator_params
 ):
     """Test 3. A registered envelope works by name from the integrator's
     settings, its parameter has its default unless given, can be scheduled,
     and is logged in ``scheduled_values``."""
-    register_integration_envelope("smoothstep", smoothstep_envelope)
+    register_envelope("smoothstep")(smoothstep_envelope)
     integrator = ts_integrator(
         CPU,
         False,
@@ -786,13 +738,6 @@ def test_registered_envelope_is_used_by_name(
 @pytest.mark.parametrize(
     ("name", "envelope", "error", "match"),
     [
-        (
-            "sine",
-            smoothstep_envelope,
-            ValueError,
-            "built-in integration envelope's name",
-        ),
-        (3, smoothstep_envelope, TypeError, "name must be a str"),
         ("mine", "smoothstep", TypeError, "must be a Python function"),
         ("mine", lambda: 1.0, TypeError, "must be a Python function"),
         ("mine", lambda s, strength: s, TypeError, "none named name, strength"),
@@ -802,8 +747,6 @@ def test_registered_envelope_is_used_by_name(
         ("mine", lambda *, s: s, TypeError, "must be a Python function"),
     ],
     ids=[
-        "builtin",
-        "name-not-str",
         "a-str",
         "no-s",
         "strength",
@@ -818,7 +761,7 @@ def test_bad_envelope_registration_raises(
 ):
     """Test 3."""
     with pytest.raises(error, match=match):
-        register_integration_envelope(name, envelope)
+        register_envelope(name)(envelope)
 
 
 @pytest.mark.parametrize(
@@ -843,27 +786,21 @@ def test_bad_envelope_registration_raises(
 def test_bad_registered_envelope_raises(envelope_registry, envelope, settings, match):
     """Test 3. A registered envelope that is not 0 at s = 0 and 1 at s = 1,
     does not return a tensor of the shape of ``s`` (one of shape [N] would
-    broadcast the weighted integrand to [N, N]), or whose parameters are
+    broadcast the weighted path loss to [N, N]), or whose parameters are
     wrong, raises when the weight is built."""
-    register_integration_envelope("mine", envelope)
+    register_envelope("mine")(envelope)
     with pytest.raises(ValueError, match=match):
         IntegrationEnvelope("mine", 1.0, **settings)
 
 
-def test_registering_an_envelope_again_warns(envelope_registry, caplog):
-    """Test 3."""
-    register_integration_envelope("mine", smoothstep_envelope)
-    register_integration_envelope("mine", integrand_module.sine_envelope)
-    assert caplog.record_tuples == [
-        (
-            "popcornn.tools.integrand",
-            logging.WARNING,
-            (
-                "register_integration_envelope: 'mine' named smoothstep_envelope; "
-                "it now names sine_envelope."
-            ),
-        )
-    ]
+def test_an_envelope_without_a_module_name_registers(envelope_registry):
+    """Test 3. A function made by ``exec`` in a namespace without ``__name__``
+    has ``__module__`` None, and is registered like any other."""
+    namespace = {}
+    exec("def envelope(s):\n    return s", namespace)
+    assert namespace["envelope"].__module__ is None
+    register_envelope("mine")(namespace["envelope"])
+    assert ENVELOPES["mine"] is namespace["envelope"]
 
 
 # ---------------------------------------------------------------------------
@@ -878,10 +815,8 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
     integrator = ts_integrator(
         CPU,
         False,  # the loss comes with the gradient
-        path_integrand_names=["E"],
-        path_integrand_schedulers={
-            "E": {"name": "anneal", "end_value": 0.5, "total_iters": 2}
-        },
+        loss_names=["E"],
+        loss_schedulers={"E": {"name": "anneal", "end_value": 0.5, "total_iters": 2}},
         integration_envelope={
             "name": "sine",
             "strength": 10.0,
@@ -897,7 +832,7 @@ def test_path_schedules_reach_the_integral(mb_path_cpu):
     for scale, strength in [(1.0, 10.0), (0.75, 5.0), (0.5, 0.0), (0.5, 0.0)]:
         losses = optimizer.optimization_step(update_path=False)
         weights = gl * sine_weight(times[:, 0], strength)
-        reference, _ = integrand_reference(path, ["E"], [scale], times, weights)
+        reference, _ = loss_reference(path, ["E"], [scale], times, weights)
         # The same quadrature of a sine-weighted E as test 3's; measured worst
         # here 1.4e-11 over starting_mesh(0..9) (GPU-node CPU, 2026-12-01).
         limit = ENVELOPE_LIMIT["sine"][False][1]
@@ -932,7 +867,7 @@ def test_ts_loss_off_then_on(mb_path_cpu):
         if weight == 0.0:
             assert losses.ts_time_loss is None
             continue
-        reference, _ = integrand_reference(path, ["F_mag"], [weight])
+        reference, _ = loss_reference(path, ["F_mag"], [weight])
         assert losses.ts_time_loss.value.item() == pytest.approx(
             reference.item(), rel=REFERENCE_TOL[torch.float64]
         )
@@ -946,7 +881,7 @@ def test_every_schedule_steps_once_per_step(mb_path_cpu, cheap_integrator_params
     integrator = ts_integrator(
         CPU,
         False,
-        path_integrand_schedulers={"pvre": anneal},
+        loss_schedulers={"pvre": anneal},
         integration_envelope={
             "name": "sine",
             "strength": 8.0,
@@ -998,10 +933,10 @@ POTENTIAL_IMAGES = {
 
 @pytest.mark.parametrize("shape", ["linear", "cosine"])
 @pytest.mark.parametrize("potential", list(POTENTIAL_IMAGES))
-def test_two_scheduled_terms_reach_the_integrand(potential, shape):
+def test_two_scheduled_terms_reach_the_integrated_function(potential, shape):
     """Test 4 (old). pvre ramped from 1 to 0 and vre
     from 0 to 1 over 3 steps, with ``update_path=False``. At every step, the
-    integrand values the integral recorded at its quadrature points equal
+    values of the integrated function that the integral recorded at its quadrature points equal
     s_pvre(k) |v.F| + s_vre(k) |F||v| computed by hand there, with the
     scales from the closed form; to rounding (measured worst 2.7e-16, both
     potentials, 2026-12-01; limit REFERENCE_TOL)."""
@@ -1014,9 +949,9 @@ def test_two_scheduled_terms_reach_the_integrand(potential, shape):
     integrator = ts_integrator(
         CPU,
         False,  # the recorded values are the loss, not its gradient
-        path_integrand_names=["pvre", "vre"],
-        path_integrand_scales=[1.0, 0.0],
-        path_integrand_schedulers={
+        loss_names=["pvre", "vre"],
+        loss_scales=[1.0, 0.0],
+        loss_schedulers={
             "pvre": {**ramp, "end_value": 0.0},
             "vre": {**ramp, "end_value": 1.0},
         },
@@ -1027,7 +962,7 @@ def test_two_scheduled_terms_reach_the_integrand(potential, shape):
         x = min(k, total) / total
         up = x if shape == "linear" else (1 - math.cos(math.pi * x)) / 2
         optimizer.optimization_step(update_path=False)
-        result = integrator.integral_output
+        result = integrator.integral
         out = path(result.nodes, return_velocities=True, return_forces=True)
         v, f = out.velocities, out.forces
         expected = (1 - up) * (v * f).sum(-1, keepdim=True).abs() + up * (
@@ -1072,9 +1007,7 @@ def test_threshold_starts_after_the_schedules(
     integrator = ts_integrator(
         CPU,
         False,
-        path_integrand_schedulers={"pvre": anneal("pvre")}
-        if "pvre" in schedules
-        else None,
+        loss_schedulers={"pvre": anneal("pvre")} if "pvre" in schedules else None,
         integration_envelope={
             "name": "sine",
             "strength": 1.0,
@@ -1142,7 +1075,7 @@ def test_threshold_that_can_never_fire_warns(
     only when a threshold is set."""
     integrator_params = {**cheap_integrator_params, "integrate_gradient": False}
     if "start_threshold_after" not in keys:
-        integrator_params["path_integrand_schedulers"] = {
+        integrator_params["loss_schedulers"] = {
             "pvre": {"name": "anneal", "end_value": 0.5, "total_iters": 3}
         }
     stage = mb_stage(integrator_params, n_iter=3, track_ts=False, optimizer=keys)
@@ -1185,7 +1118,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     stage = mb_stage(
         {
             **cheap_integrator_params,
-            "path_integrand_schedulers": {"pvre": anneal},
+            "loss_schedulers": {"pvre": anneal},
             "integration_envelope": {
                 "name": "sine",
                 "strength": 10.0,
@@ -1203,7 +1136,7 @@ def test_schedules_from_a_config(cheap_integrator_params, tmp_path):
     )
     schedules = (stage["integrator_params"], stage["optimizer_params"])
     keys = (
-        "path_integrand_schedulers",
+        "loss_schedulers",
         "integration_envelope",
         "lr_scheduler",
         "ts_time_loss",
@@ -1253,7 +1186,7 @@ def test_start_threshold_after_from_a_config(
         {
             **cheap_integrator_params,
             "integrate_gradient": False,
-            "path_integrand_schedulers": {
+            "loss_schedulers": {
                 "pvre": {"name": "anneal", "end_value": 0.5, "total_iters": 2}
             },
         },
@@ -1351,17 +1284,19 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
     does not change, not that its integrals are accurate. Returns the final
     path at 101 times
     (time, positions, velocities, energies, forces) and its TS
-    (``Popcornn.get_ts``), as lists.
+    (``path.ts``, each with a leading axis of length 1), as lists.
     """
     ramp = {"name": "anneal", "total_iters": 124, "shape": shape}
-    mep = mb_popcornn(images=POTENTIAL_IMAGES[potential], seed=2025, quiet=True)
-    mep.optimize_path(
+    reaction_path = mb_popcornn(
+        images=POTENTIAL_IMAGES[potential], seed=2025, quiet=True
+    )
+    reaction_path.optimize_path(
         mb_stage(
             {
                 **cheap_integrator_settings(),
-                "path_integrand_names": ["pvre", "vre"],
-                "path_integrand_scales": [1.0, 0.0],
-                "path_integrand_schedulers": {
+                "loss_names": ["pvre", "vre"],
+                "loss_scales": [1.0, 0.0],
+                "loss_schedulers": {
                     "pvre": {**ramp, "end_value": 0.0},
                     "vre": {**ramp, "end_value": 1.0},
                 },
@@ -1371,16 +1306,21 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
         )
     )
     time = torch.linspace(0.0, 1.0, 101, dtype=torch.float64)
-    out = mep.path(
+    out = reaction_path.path(
         time, return_velocities=True, return_energies=True, return_forces=True
     )
+    ts = reaction_path.path.ts
     return {
         "time": time.tolist(),
         "positions": out.positions.tolist(),
         "velocities": out.velocities.tolist(),
         "energies": out.energies.tolist(),
         "forces": out.forces.tolist(),
-        **mep.get_ts(output_ase_atoms=False),
+        "ts_time": [ts.time.item()],
+        "ts_positions": ts.positions[None].tolist(),
+        "ts_energies": ts.energy[None].tolist(),
+        "ts_velocities": ts.velocities[None].tolist(),
+        "ts_forces": ts.force[None].tolist(),
     }
 
 

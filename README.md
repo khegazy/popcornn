@@ -58,7 +58,7 @@ converged = run.optimize_path(
     {
         "potential_params": {"name": "muller_brown"},
         "integrator_params": {
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
             "max_batch": 1000,  # on a CPU, cap the points per call
             "trade_speed_for_memory": False,  # saves nothing on a CPU
         },
@@ -68,7 +68,8 @@ converged = run.optimize_path(
         },
     }
 )
-ts = run.get_ts()  # the transition state (a dict; ase.Atoms for atoms)
+ts = run.path.ts  # the transition state: ts.found, ts.positions, ts.energy, ...
+# for ase.Atoms images, run.ts_to_atoms(ts) returns it as an ase.Atoms
 path = run.get_discrete_path()  # 101 points along the path
 ```
 
@@ -149,4 +150,5 @@ popcornn is under active development. Open a
 questions; pull requests are welcome. The
 [development page](https://khegazy.github.io/popcornn/development/index.html)
 describes the setup, the checks every change must pass, and how the website
-is built.
+is built. [Where the code is](https://khegazy.github.io/popcornn/reference/source_map.html)
+says what each folder of `popcornn/` holds and where to find each step of a run.

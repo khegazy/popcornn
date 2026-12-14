@@ -15,6 +15,7 @@ import os
 # already allocated CUDA memory, which is too late.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import contextlib
+import functools
 import json
 import logging
 import sys
@@ -26,11 +27,14 @@ from typing import TYPE_CHECKING, Any
 import torch
 from ase import Atoms
 
+from popcornn.integrator import PathIntegrator
 from popcornn.optimization import PathOptimizer, initialize_path
 from popcornn.optimization.optimizer import _check_trainable
-from popcornn.paths import get_path
-from popcornn.potentials import _native_name, get_potential
-from popcornn.tools import PathIntegrator, output_to_atoms, process_images
+from popcornn.path import BUILTIN_PATHS, PATHS, PathOutput, TSResult, get_path
+from popcornn.potential import BUILTIN_POTENTIALS, POTENTIALS, get_potential
+from popcornn.potential.calculator import _native_name
+from popcornn.tools import output_to_atoms, process_images
+from popcornn.tools.registry import _call_with_config, _lookup
 
 if TYPE_CHECKING:
     import numpy as np
@@ -74,7 +78,7 @@ class _StageLogger:
     def __init__(
         self,
         stage_idx,
-        integrand_terms,
+        loss_terms,
         lr,
         threshold,
         n_iter,
@@ -88,7 +92,7 @@ class _StageLogger:
         ----------
         stage_idx : int
             Index of the stage within ``optimize_path``, starting from 0.
-        integrand_terms : list of IntegrandTerm
+        loss_terms : list of LossTerm
             The path integral's terms, shown as ``name×scale`` in the header.
         lr : float
             The learning rate at the start of the stage.
@@ -108,14 +112,13 @@ class _StageLogger:
         self.stage_idx = stage_idx
         self.n_iter = n_iter
         terms_str = (
-            " + ".join(f"{t.name}×{t.scale.value:g}" for t in integrand_terms)
-            or "<none>"
+            " + ".join(f"{t.name}×{t.scale.value:g}" for t in loss_terms) or "<none>"
         )
         thr = "—" if threshold is None else f"{threshold:.1e}"
         if threshold is not None and start_threshold_after:
             thr += f" from iter {start_threshold_after}"
         logger.info(
-            f"── stage {stage_idx} ──  integrand: {terms_str}   "
+            f"── stage {stage_idx} ──  loss: {terms_str}   "
             f"lr={lr:.1e}   threshold={thr}   "
             f"n_iter={n_iter}   n_params={n_params}"
         )
@@ -184,11 +187,11 @@ class _StageLogger:
 
         The line gives the number of iterations (``it + 1``), the stage's
         wall-clock time and time per iteration, and, from ``ts_metrics``
-        (the dict of ``BasePath.ts_metrics``), the barrier
+        (the dict of ``TSResult.metrics``), the barrier
         ``E_TS - E_reactant`` (eV for most atomistic potentials) and the
         Euclidean norm of the force at the TS over the coordinates of the
         free atoms (atoms fixed by ``FixAtoms`` left out, as in
-        ``get_ts().get_forces()``), ``ts_force_norm`` (eV/Å; not fmax). The
+        ``ts_to_atoms(path.ts).get_forces()``), ``ts_force_norm`` (eV/Å; not fmax). The
         caller (``Popcornn._optimize``) runs one last ``integrate_path`` and
         ``ts_search`` just before this call when the stage's ``track_ts`` is
         on. Both values are None, and print as "—", when the path has no TS
@@ -229,7 +232,7 @@ def _check_potential_params(potential_params, stage_idx):
         If ``potential_params`` is not such a dict.
     TypeError
         If the calculator is not one popcornn can run (see
-        :func:`~popcornn.potentials.get_potential`).
+        :func:`~popcornn.potential.get_potential`).
     """
     if not isinstance(potential_params, Mapping) or (
         (potential_params.get("name") is None)
@@ -254,6 +257,18 @@ def _check_calculator(calculator, stage_idx):
         raise
 
 
+def _checked_init(init):
+    """Decorate ``Popcornn.__init__`` so that a wrong key of ``initialization_params`` raises the ``TypeError`` of ``_call_with_config``, which names ``initialization_params`` and the valid keys."""
+
+    @functools.wraps(init)
+    def wrapper(self, *args, **kwargs):
+        return _call_with_config(
+            functools.partial(init, self, *args), kwargs, "initialization_params"
+        )
+
+    return wrapper
+
+
 class Popcornn:
     """Find a reaction path and its transition state between a reactant and a product.
 
@@ -264,12 +279,12 @@ class Popcornn:
     1. Build it from the images and a ``path_params`` dict that picks the
        path representation (see :ref:`Paths <paths>`).
     2. Call ``optimize_path`` with one dict per stage. Each stage picks a
-       potential (by name, or your own ASE calculator), the integrands of the loss and the optimizer settings, and
+       potential (by name, or your own ASE calculator), the loss and the optimizer settings, and
        moves the path's parameters to lower the loss (see
        :ref:`Configuration <configuration-reference>`).
     3. Read the result: ``get_discrete_path`` returns configurations along
-       the path, and ``get_ts`` the transition state (TS) that the last
-       stage found, with the stage's ASE calculator attached when it had one.
+       the path, and ``ts_to_atoms(run.path.ts)`` the transition state (TS) that
+       the last stage found, with the stage's ASE calculator attached when it had one.
 
     The progress table is written through Python's ``logging`` module; see
     :ref:`Logging per-iteration state <logging-per-iteration-state>`.
@@ -280,10 +295,11 @@ class Popcornn:
         The processed images: positions as a ``[n_images, D]`` tensor, plus
         the cell, fixed atoms and other settings read from them.
     path : BasePath
-        The path being optimized. After a stage with ``track_ts`` on, its
-        TS fields (``path.ts_time``, ``path.ts_energy``, ``path.barrier``,
-        ...) hold the last TS search; see
-        :meth:`BasePath.ts_search <popcornn.paths.base_path.BasePath.ts_search>`.
+        The path being optimized. After a stage with ``track_ts`` on,
+        ``path.ts`` (a :class:`~popcornn.path.TSResult`: ``path.ts.time``,
+        ``path.ts.energy``, ``path.ts.barrier``, ...) holds the last TS
+        search; see
+        :meth:`BasePath.ts_search <popcornn.path.BasePath.ts_search>`.
     converged : list of bool or None
         None before ``optimize_path`` is called; then one entry per stage,
         True if that stage met its ``threshold``.
@@ -305,30 +321,31 @@ class Popcornn:
     A short run on the two-dimensional Müller–Brown potential, on the CPU:
 
     >>> from popcornn import Popcornn
-    >>> mep = Popcornn(
+    >>> reaction_path = Popcornn(
     ...     images=[[-0.558, 1.442], [0.623, 0.028]],
     ...     path_params={"name": "mlp"},
     ...     device="cpu",
     ...     quiet=True,
     ... )
-    >>> converged = mep.optimize_path(
+    >>> converged = reaction_path.optimize_path(
     ...     {
     ...         "potential_params": {"name": "muller_brown"},
     ...         # max_batch caps the points per call of the path and potential;
     ...         # on a CPU, set it, since the automatic batch-size search can
     ...         # exhaust memory.
-    ...         "integrator_params": {"path_integrand_names": "pvre", "max_batch": 1000},
+    ...         "integrator_params": {"loss_names": "pvre", "max_batch": 1000},
     ...         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
     ...         "num_optimizer_iterations": 20,
     ...     }
     ... )
     >>> converged  # no threshold was set, so the stage ran all 20 iterations
     [False]
-    >>> points = mep.get_discrete_path(num_record_points=5)
+    >>> points = reaction_path.get_discrete_path(num_record_points=5)
     >>> len(points), len(points[0])
     (5, 2)
     """
 
+    @_checked_init
     def __init__(
         self,
         images: str | list | np.ndarray | torch.Tensor,
@@ -378,7 +395,7 @@ class Popcornn:
             images.
         path_params : dict
             Required. Settings of the path representation, passed to
-            :func:`~popcornn.paths.get_path`: its ``name`` (for example
+            :func:`~popcornn.path.get_path`: its ``name`` (for example
             ``"mlp"`` or ``"linear"``) and that representation's own keys,
             such as ``width``. Leaving it out, or leaving out its ``name``,
             raises ``ValueError``. See :ref:`path_params` and
@@ -396,15 +413,15 @@ class Popcornn:
         track_ts : bool, default True
             Run the TS search at every iteration and once at the end of each
             stage (see :ref:`How the TS is found <how-the-ts-is-found>`). It
-            is needed for ``get_ts``, for the TS losses, and for the
+            is needed for ``path.ts``, for the TS losses, and for the
             ``barrier``, ``force``, ``ts_time`` and ``peaks`` columns of the
             progress table. A stage may set its own
             :confval:`optimization_params.track_ts`, which overrides this
             value for that stage. The search itself costs one evaluation of
             the path and potential at a few points per iteration. Turning it
             on also makes every integral compute the energies, forces and
-            velocities at all its points, even when the integrands do not
-            need them; for an integrand that reads only energies or
+            velocities at all its points, even when the path losses do not
+            need them; for a path loss that reads only energies or
             positions, this adds a force evaluation at every point.
         num_record_points : int, default 101
             The number of evenly spaced points from ``t = 0`` to ``t = 1``
@@ -504,9 +521,12 @@ class Popcornn:
             )
 
             # Get path prediction method
-            self.path = get_path(
+            self.path = _call_with_config(
+                get_path,
+                path_params,
+                "path_params",
+                keys_from=_lookup(PATHS, BUILTIN_PATHS, path_params["name"], "path"),
                 images=self.images,
-                **path_params,
                 device=self.device,
                 dtype=self.dtype,
             )
@@ -595,10 +615,10 @@ class Popcornn:
         stage to the next, while each stage builds its own potential,
         integrator and optimizer, and restarts its schedules. A common
         pattern is a cheap first stage with the ``repel`` potential and the
-        ``geodesic`` integrand, which removes atom clashes, followed by a
+        ``geodesic`` loss, which removes atom clashes, followed by a
         stage on a machine-learned interatomic potential (MLIP) that finds
         the TS (see :ref:`Multi-stage optimization <multi-stage-optimization>`).
-        Afterwards, ``get_discrete_path`` and ``get_ts`` return the result.
+        Afterwards, ``get_discrete_path`` and ``ts_to_atoms(run.path.ts)`` return the result.
 
         Parameters
         ----------
@@ -631,7 +651,7 @@ class Popcornn:
             :ref:`optimization_params`), for example a stage without ``optimizer_params.optimizer``, a stage
             whose ``potential_params`` has neither or both of ``name`` and ``calculator``, or, at the stage's
             first iteration, a stage whose ``integrator_params`` has no
-            ``path_integrand_names``. A calculator popcornn cannot run raises
+            ``loss_names``. A calculator popcornn cannot run raises
             before the first stage runs.
         """
         # A path with nothing to train fails here, before any potential is
@@ -654,8 +674,18 @@ class Popcornn:
                 _check_calculator(potential_params["calculator"], i)
         self.converged = []
         with self._log_outputs():
+            if not optimization_params:
+                logger.warning(
+                    "optimize_path was called with no stages, so the path is not "
+                    "optimized. Pass one dict per stage (with run.py, a YAML file "
+                    "key named optimization_params holding a list)."
+                )
             for i, params in enumerate(optimization_params):
-                self.converged.append(self._optimize(**params, stage_idx=i))
+                self.converged.append(
+                    _call_with_config(
+                        self._optimize, params, f"optimization_params[{i}]", stage_idx=i
+                    )
+                )
         return self.converged
 
     def get_discrete_path(self, num_record_points=None, output_ase_atoms=True):
@@ -664,7 +694,7 @@ class Popcornn:
         Only positions are returned: the path is not evaluated on a
         potential here, so returned ``ase.Atoms`` have no energies or
         forces, and their ``get_potential_energy()`` raises
-        ``PropertyNotImplementedError``. ``get_ts`` returns the TS with its
+        ``PropertyNotImplementedError``. ``ts_to_atoms`` returns the TS with its
         energy and forces.
 
         Parameters
@@ -699,82 +729,83 @@ class Popcornn:
         else:
             return path_output.positions.tolist()
 
-    def get_ts(self, output_ase_atoms=True):
-        """Return the transition state (TS) that the last stage found.
+    def ts_to_atoms(self, ts: TSResult) -> Atoms:
+        """Return the transition state (TS) of a TS search as an ``ase.Atoms``.
 
         The TS is the highest peak of the energy along the path, strictly
         between the reactant and the product and higher than both, as found
         by the TS search at the end of the last stage of ``optimize_path``
-        (see :ref:`How the TS is found <how-the-ts-is-found>`). The path is
-        evaluated there again on the last stage's potential, to return the
-        energy and forces with the positions.
+        (see :ref:`How the TS is found <how-the-ts-is-found>`). Pass
+        ``run.path.ts`` for that one, or the result of your own
+        ``run.path.ts_search`` call. For coordinates (images that are not
+        ``ase.Atoms``), or for any other field, read ``run.path.ts``
+        directly (see :class:`~popcornn.path.TSResult`).
 
         Parameters
         ----------
-        output_ase_atoms : bool, default True
-            Return an ``ase.Atoms`` when the images were ``ase.Atoms``. If
-            False, or if the images were coordinates, return a dict instead.
+        ts : TSResult
+            The TS to convert, with ``ts.found`` True. Its stored positions,
+            ``dx/dt``, energy and force are used; the path is not evaluated
+            again, except through your calculator (see below).
 
         Returns
         -------
-        ase.Atoms or dict
-            An ``ase.Atoms`` whose calculator holds the energy and forces at
-            the TS (eV and eV/Å for most atomistic potentials; see
-            :ref:`Units <units>`), and whose velocities are ``dx/dt``, the
-            derivative of the positions along the path. When the last stage took your ASE calculator (:confval:`potential_params.calculator`), that calculator itself is attached, with its energy and forces computed at the TS, so the TS can go straight to a saddle-point optimizer; otherwise the energy and forces of the last stage's potential are frozen in a ``SinglePointCalculator``. Otherwise a dict of
-            nested lists: ``ts_time`` (``[1]``, the path parameter ``t`` of
-            the TS), ``ts_positions``, ``ts_velocities`` and ``ts_forces``
-            (each ``[1, D]``) and ``ts_energies`` (``[1, 1]``).
+        ase.Atoms
+            A structure whose velocities are ``dx/dt``, the derivative of
+            the positions along the path. When the last stage took your ASE
+            calculator (:confval:`potential_params.calculator`), that
+            calculator itself is attached, with its energy and forces
+            computed at the TS, so the TS can go straight to a saddle-point
+            optimizer. Otherwise the energy and forces of the last stage's
+            potential (eV and eV/Å for most atomistic potentials; see
+            :ref:`Units <units>`) are frozen in a ``SinglePointCalculator``.
 
         Raises
         ------
         ValueError
-            If there is no TS: the path has no peak between its endpoints
-            that is higher than both, ``track_ts`` was off in the last
-            stage (which clears the TS), or ``optimize_path`` has not run.
+            If ``ts.found`` is False: the path has no peak between its
+            endpoints that is higher than both, ``track_ts`` was off in the
+            last stage (which clears the TS), or ``optimize_path`` has not
+            run. Also if the images were not ``ase.Atoms``.
         """
-        if self.path.ts_time is None:
+        if not ts.found:
             raise ValueError(
                 "No transition state: the path has no peak between its endpoints "
                 "that is higher than both endpoints, track_ts was off in the last "
                 "stage of optimize_path, or optimize_path has not run."
             )
-        time = torch.tensor([self.path.ts_time], device=self.device, dtype=self.dtype)
-        atoms_out = issubclass(self.images.image_type, Atoms) and output_ase_atoms
+        if not issubclass(self.images.image_type, Atoms):
+            raise ValueError(
+                "ts_to_atoms needs images that are ase.Atoms; these images are "
+                "coordinates, so read the fields of the TSResult instead (for "
+                "example run.path.ts.positions)."
+            )
         calculator = getattr(self.path.potential, "calculator", None)
-        if atoms_out and calculator is not None:
+        if calculator is not None:
             # The user's calculator: the TS is a copy of their first image (its
             # info, arrays and constraints as given) at the TS positions, with
             # the calculator attached. Its results are computed at the TS now,
             # since ASE's writers read calc.results without checking which
             # structure they belong to, and the calculator's last call was some
             # other point of the path.
-            path_output = self.path(time, return_velocities=True)
             n_atoms = len(self.images.atomic_numbers)
-            ts = self.images.template.copy()
-            ts.positions = (
-                path_output.positions[0].detach().cpu().numpy().reshape(n_atoms, 3)
-            )
-            ts.set_velocities(
-                path_output.velocities[0].detach().cpu().numpy().reshape(n_atoms, 3)
-            )
-            ts.calc = calculator
-            ts.get_potential_energy()
-            ts.get_forces()
-            return ts
-        path_output = self.path(
-            time, return_velocities=True, return_energies=True, return_forces=True
-        )
-        if atoms_out:
-            return output_to_atoms(path_output, self.images)[0]
-        else:
-            return {
-                "ts_time": time.tolist(),
-                "ts_positions": path_output.positions.tolist(),
-                "ts_energies": path_output.energies.tolist(),
-                "ts_velocities": path_output.velocities.tolist(),
-                "ts_forces": path_output.forces.tolist(),
-            }
+            atoms = self.images.template.copy()
+            atoms.positions = ts.positions.numpy().reshape(n_atoms, 3)
+            atoms.set_velocities(ts.velocities.numpy().reshape(n_atoms, 3))
+            atoms.calc = calculator
+            atoms.get_potential_energy()
+            atoms.get_forces()
+            return atoms
+        return output_to_atoms(
+            PathOutput(
+                time=ts.time.reshape(1, 1),
+                positions=ts.positions[None],
+                velocities=ts.velocities[None],
+                energies=ts.energy[None],
+                forces=ts.force[None],
+            ),
+            self.images,
+        )[0]
 
     def _optimize(
         self,
@@ -794,27 +825,27 @@ class Popcornn:
         convergence check fires or ``num_optimizer_iterations`` is reached,
         logging one table row and one metrics line per iteration. With
         ``track_ts`` on it then runs one more ``integrate_path`` and
-        ``ts_search``, so that the stage-end line and ``get_ts`` use the
+        ``ts_search``, so that the stage-end line and ``path.ts`` use the
         final path. That integral uses the stage's integrator, or, when
         ``ts_search_rtol`` or ``ts_search_atol`` is set, a copy of it with
         those tolerances. A stage with
-        ``track_ts`` off instead clears the path's TS fields once the stage
+        ``track_ts`` off instead resets ``path.ts`` once the stage
         is built and before its first iteration, so that its rows, its
-        stage-end line and ``get_ts`` never show the TS of an earlier stage.
+        stage-end line and ``path.ts`` never show the TS of an earlier stage.
 
         Parameters
         ----------
         potential_params : dict
             Required. The potential: its ``name`` and that potential's own
-            keys, passed to :func:`~popcornn.potentials.get_potential`; see
+            keys, passed to :func:`~popcornn.potential.get_potential`; see
             :ref:`potential_params`. In Python, ``{"calculator": calc}`` takes your own ASE calculator of UMA, MACE or NewtonNet instead of a ``name`` (see :ref:`your-own-ase-calculator`). Leaving it out, or giving both or neither of ``name`` and ``calculator``, raises ``ValueError``; another calculator raises ``TypeError``.
         integrator_params : dict
-            Required in practice. The integrands of the loss and the
+            Required in practice. The loss and the
             numerical integration, passed to
-            :class:`~popcornn.tools.PathIntegrator` together with the
+            :class:`~popcornn.integrator.PathIntegrator` together with the
             constructor's ``track_loss``, device and dtype and the stage's
             ``track_ts``; see :ref:`integrator_params`. Without
-            :confval:`integrator_params.path_integrand_names` the stage
+            :confval:`integrator_params.loss_names` the stage
             raises ``ValueError`` at its first iteration.
         optimizer_params : dict
             Required. The optimizer, its learning-rate scheduler, the
@@ -834,7 +865,7 @@ class Popcornn:
             With it off, the stage clears any TS found by an earlier stage
             (once the stage is built, before its first iteration), its
             stage-end line shows ``barrier=—  ts_force_norm=—``, and
-            ``get_ts`` raises ``ValueError`` if this is the last stage. Turn
+            ``path.ts.found`` is False if this is the last stage. Turn
             it off in a geodesic interpolation stage, whose ``repel``
             potential has no meaningful TS. A value that is not ``True`` or
             ``False`` raises ``TypeError``.
@@ -877,19 +908,40 @@ class Popcornn:
                 f"({type(track_ts).__name__}) in stage {stage_idx}."
             )
 
+        if not track_ts and (ts_search_rtol is not None or ts_search_atol is not None):
+            logger.warning(
+                f"Stage {stage_idx}: ts_search_rtol and ts_search_atol are ignored, "
+                "because track_ts is off in this stage. Turn track_ts on, or "
+                "remove them."
+            )
+
         # The stage's potential, attached to the path.
         _check_potential_params(potential_params, stage_idx)
-        potential = get_potential(
+        potential = _call_with_config(
+            get_potential,
+            potential_params,
+            "potential_params",
+            keys_from=(
+                None
+                if potential_params.get("name") is None
+                else _lookup(
+                    POTENTIALS,
+                    BUILTIN_POTENTIALS,
+                    potential_params["name"],
+                    "potential",
+                )
+            ),
             images=self.images,
-            **potential_params,
             device=self.device,
             dtype=self.dtype,
         )
         self.path.set_potential(potential)
 
         # The integrator of the stage's path integral.
-        integrator = PathIntegrator(
-            **(integrator_params or {}),
+        integrator = _call_with_config(
+            PathIntegrator,
+            integrator_params or {},
+            PathIntegrator.KEY,
             track_loss=self.track_loss,
             track_ts=track_ts,
             device=self.device,
@@ -898,7 +950,7 @@ class Popcornn:
 
         # The integrator of the TS search at the end of the stage: the stage's
         # own, or, with ts_search_rtol or ts_search_atol set, a copy with those
-        # tolerances that shares the stage's integrand and envelope objects, so
+        # tolerances that shares the stage's loss and envelope objects, so
         # that their scheduled values at the end of the stage apply. The copy
         # starts from initial_mesh (not from the stage's last mesh) and from the
         # stage integrator's batch size. It is built here so that its settings
@@ -923,10 +975,12 @@ class Popcornn:
             search_integrator.integration_envelope = integrator.integration_envelope
 
         # The optimizer, its schedules, the convergence check and the TS losses.
-        optimizer = PathOptimizer(
+        optimizer = _call_with_config(
+            PathOptimizer,
+            optimizer_params or {},
+            "optimizer_params",
             path=self.path,
             integrator=integrator,
-            **(optimizer_params or {}),
             track_ts=track_ts,
         )
         # A convergence check that starts after the stage's last iteration can
@@ -947,11 +1001,11 @@ class Popcornn:
             )
 
         # A stage with track_ts off runs no TS search, so no TS of an earlier
-        # stage may survive into its rows, its stage-end line or get_ts. It is
+        # stage may survive into its rows, its stage-end line or path.ts. It is
         # cleared once the stage is built, so a stage whose settings raise
         # leaves the earlier TS in place.
         if not track_ts:
-            self.path.clear_ts()
+            self.path.ts = TSResult()
 
         # The stage's progress table: the header now, one row per iteration,
         # and the convergence and stage-end lines at the end. When log_path is
@@ -959,7 +1013,7 @@ class Popcornn:
         # {log_path}/stage_{stage_idx}_metrics.jsonl.
         stage_log = _StageLogger(
             stage_idx=stage_idx,
-            integrand_terms=integrator.terms,
+            loss_terms=integrator.terms,
             lr=optimizer.optimizer.param_groups[0]["lr"],
             threshold=optimizer.threshold,
             start_threshold_after=optimizer.start_threshold_after,
@@ -1000,7 +1054,7 @@ class Popcornn:
                     "step_s": step_s,
                     "wall_s": stage_log.wall_s(),
                     "converged": bool(optimizer.converged),
-                    **self.path.ts_metrics(),
+                    **self.path.ts.metrics(),
                 }
                 stage_log.row(fields)
                 stage_log.metrics(fields)
@@ -1016,22 +1070,22 @@ class Popcornn:
 
             # With track_ts on, integrate once more and search for the TS on the
             # final path (the last iteration's step changed it, unless the stage
-            # converged), so that the stage-end line and get_ts describe it. This
+            # converged), so that the stage-end line and path.ts describe it. This
             # takes no optimizer step. With track_ts off, the TS fields stay as
             # the start of the stage cleared them.
             if track_ts:
-                integral_output = search_integrator.integrate_path(
+                integral = search_integrator.integrate_path(
                     self.path,
                     settings_from=None
                     if search_integrator is integrator
                     else integrator,
                 )
                 self.path.ts_search(
-                    integral_output.samples,
+                    integral.samples,
                     max_batch=search_integrator._state.max_batch,
                 )
 
-            stage_log.end(optim_idx, self.path.ts_metrics())
+            stage_log.end(optim_idx, self.path.ts.metrics())
         finally:
             stage_log.close()
 

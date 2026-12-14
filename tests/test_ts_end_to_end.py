@@ -2,13 +2,13 @@
 
 ``test_optimize_path_returns_ts_image`` verifies that ``Popcornn.optimize_path``
 on Muller-Brown runs ``ts_search`` (each iteration and at the end of the stage,
-since ``track_ts`` is on by default), populates ``path.ts_time``, and that
-``get_ts`` then returns a non-None ``ts_image``. This
+since ``track_ts`` is on by default), populates ``path.ts.time``, and that
+``ts_to_atoms`` refuses coordinates. This
 is a small-iteration smoke test — convergence quality is checked manually by
 running ``examples/run.py`` against the config.
 
 The other tests check every reader of the TS fields on paths that have no TS
-(the energy rises all the way): the progress log, the metrics file, ``get_ts``
+(the energy rises all the way): the progress log, the metrics file, ``ts_to_atoms``
 and ``examples/run.py``.
 """
 
@@ -25,7 +25,7 @@ from ase import Atoms
 from ase.io import write
 
 from popcornn import Popcornn
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import CHEAP_TOLERANCES, NO_TS_IMAGES, NO_TS_MESSAGE, stage_metrics
 
 RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"
@@ -34,14 +34,14 @@ RUN_SCRIPT = Path(__file__).parents[1] / "examples" / "run.py"
 def _no_ts_stage(integrator_params: dict) -> dict:
     return {
         "potential_params": {"name": "sphere"},
-        "integrator_params": {**integrator_params, "path_integrand_names": "pvre"},
+        "integrator_params": {**integrator_params, "loss_names": "pvre"},
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
         "num_optimizer_iterations": 2,
     }
 
 
 def test_optimize_path_returns_ts_image(cheap_integrator_params):
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={
             "name": "mlp",
@@ -52,12 +52,12 @@ def test_optimize_path_returns_ts_image(cheap_integrator_params):
         device="cpu",
         dtype="float64",
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "muller_brown"},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
             },
             "optimizer_params": {
                 "optimizer": {"name": "adam", "lr": 1e-3},
@@ -65,15 +65,18 @@ def test_optimize_path_returns_ts_image(cheap_integrator_params):
             "num_optimizer_iterations": 10,
         },
     )
-    ts_image = mep.get_ts(output_ase_atoms=False)
-    assert ts_image is not None
-    assert mep.path.ts_time is not None
-    ts_t = float(mep.path.ts_time)
+    assert reaction_path.path.ts.found
+    ts_t = float(reaction_path.path.ts.time)
     assert 0.0 < ts_t < 1.0, f"ts_time {ts_t} outside (0, 1)"
     # The saddle predicted on a barely-trained path won't be accurate, but
     # it must at least be a real Tensor with finite contents.
-    assert torch.isfinite(mep.path.ts_energy).all()
-    assert torch.isfinite(mep.path.ts_force).all()
+    assert torch.isfinite(reaction_path.path.ts.energy).all()
+    assert torch.isfinite(reaction_path.path.ts.force).all()
+    assert reaction_path.path.ts.positions.shape == (2,)
+    assert torch.isfinite(reaction_path.path.ts.velocities).all()
+    # Coordinates are not ase.Atoms, so ts_to_atoms points to the fields.
+    with pytest.raises(ValueError, match="read the fields of the TSResult"):
+        reaction_path.ts_to_atoms(reaction_path.path.ts)
 
 
 @pytest.mark.parametrize(
@@ -101,18 +104,18 @@ def test_stage_end_search_tolerances(
         return integrate_path(self, *args, **kwargs)
 
     monkeypatch.setattr(PathIntegrator, "integrate_path", recorded)
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8},
         device="cpu",
         dtype="float64",
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"name": "muller_brown"},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 1e-3}},
             "num_optimizer_iterations": 2,
@@ -120,13 +123,13 @@ def test_stage_end_search_tolerances(
         },
     )
     assert calls == [stage, stage, search]
-    assert mep.path.ts_time is not None
+    assert reaction_path.path.ts.found
 
 
 def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
     """A run whose path has no TS completes; the stage-end line and the metrics
-    file show no TS, and ``get_ts`` raises."""
-    mep = Popcornn(
+    file show no TS, and ``ts_to_atoms`` raises."""
+    reaction_path = Popcornn(
         images=NO_TS_IMAGES,
         path_params={"name": "mlp", "width": 8, "depth": 2, "activation": "gelu"},
         track_ts=True,
@@ -134,7 +137,7 @@ def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
         dtype="float64",
         log_path=str(tmp_path),
     )
-    mep.optimize_path(_no_ts_stage(cheap_integrator_params))
+    reaction_path.optimize_path(_no_ts_stage(cheap_integrator_params))
 
     screen = capsys.readouterr().out.splitlines()
     assert screen[-1].startswith("stage 0 done")
@@ -147,7 +150,7 @@ def test_run_without_ts_reports_none(tmp_path, capsys, cheap_integrator_params):
         assert row["barrier"] is None
         assert row["ts_force_norm"] is None
     with pytest.raises(ValueError, match=NO_TS_MESSAGE):
-        mep.get_ts()
+        reaction_path.ts_to_atoms(reaction_path.path.ts)
 
 
 @pytest.mark.parametrize("system", ["sphere_2d", "lj_dimer"])

@@ -34,7 +34,7 @@ table. The TS losses never enter this check (see
 norm, a quantity of the path's network, not a force; for `pvre` it is tied
 to a force by the argument below.
 
-`threshold` is the number you have to choose. For the `pvre` integrand it
+`threshold` is the number you have to choose. For the `pvre` path loss it
 follows from the force you are willing to accept at the TS, and the same
 argument fixes the integrator's tolerances. The recipe below is that of
 Hegazy et al., 2026, [arXiv:2611.22272](https://arxiv.org/abs/2611.22272),
@@ -66,7 +66,7 @@ recipe:
 
 ```yaml
 integrator_params:
-  path_integrand_names: pvre
+  loss_names: pvre
   rtol: 1.0          # atol keeps its default, 0.0
 optimizer_params:
   optimizer: {name: adam, lr: 0.01}
@@ -75,10 +75,10 @@ optimizer_params:
 
 `patience` keeps its default of 1, and the path is the default `mlp` path,
 for which $\sigma_{\min} \approx 1$ holds. The first stage of `gg3.yaml`,
-which uses the `geodesic` integrand, uses the same `threshold` and `rtol`
+which uses the `geodesic` path loss, uses the same `threshold` and `rtol`
 as an empirical value: Eq. (2) does not apply to it, since `geodesic` is
 not pVRE. `loss_example.yaml` is a demonstration of a weighted sum of two
-integrands (`pvre` and `vre`, with a small `mlp` path, whose
+path losses (`pvre` and `vre`, with a small `mlp` path, whose
 $\sigma_{\min}$ is 0.28; see {ref}`sigma-min-other-settings`); its
 `threshold: 1.0`, `rtol: 1.0e-2` and `atol: 1.0e-2` are not derived from
 the recipe.
@@ -108,9 +108,9 @@ Which popcornn output is which:
 
 - **Force norm:** the `force` column of the progress table,
   `ts_force_norm` in the stage-end line and the metrics file, and
-  `ts_force_norm` in `BasePath.ts_metrics()`.
-- **fmax:** the path's `ts_force_mag` attribute after a TS search
-  (`mep.path.ts_force_mag`), which no table column shows. For the
+  `ts_force_norm` in `TSResult.metrics()`.
+- **fmax:** `force_mag` of the path's TS after a TS search
+  (`reaction_path.path.ts.force_mag`), which no table column shows. For the
   two-dimensional analytic potentials, which have no atoms, it is the norm
   of the whole force instead.
 - **Neither:** `threshold` and the `grad` column are a {term}`gradient
@@ -118,24 +118,26 @@ Which popcornn output is which:
   force.
 
 **With fixed atoms** the `force` column, `ts_force_norm` and
-`ts_force_mag` leave out the forces on the fixed atoms, as ASE optimizers,
+`ts.force_mag` leave out the forces on the fixed atoms, as ASE optimizers,
 NEB and Sella do: the path never moves the fixed atoms, so the force on
 them can stay large however well the path is converged. The `threshold`
 likewise bounds the force on the free atoms only, because the gradient
 does not depend on the forces on atoms the path never moves (see
-{ref}`sigma-min-calibration`). The structure that `get_ts()` returns
+{ref}`sigma-min-calibration`). The structure that `ts_to_atoms(path.ts)` returns
 carries the `FixAtoms` constraint, so its `get_forces()` returns zero for
 the fixed atoms, and the two numbers can be computed from it as well:
 
 ```python
 import numpy as np
 
-forces = mep.get_ts().get_forces()  # fixed atoms zeroed
+forces = reaction_path.ts_to_atoms(
+    reaction_path.path.ts
+).get_forces()  # fixed atoms zeroed
 force_norm = np.linalg.norm(forces)  # ts_force_norm; compare with F2_target
-fmax = np.linalg.norm(forces, axis=1).max()  # ts_force_mag; NEB or Sella fmax
+fmax = np.linalg.norm(forces, axis=1).max()  # ts.force_mag; NEB or Sella fmax
 ```
 
-Only `path.ts_force`, the raw force of the potential at the TS, still
+Only `path.ts.force`, the raw force of the potential at the TS, still
 includes the fixed atoms.
 
 (choosing-threshold)=
@@ -273,7 +275,7 @@ must be chosen anew; Eq. (2) does not give it.
 ## When Eq. (2) does not apply
 
 The check reads the gradient of the whole path integral: every term of
-`path_integrand_names`, times its weight, and times the integration
+`loss_names`, times its weight, and times the integration
 envelope if there is one. Eq. (2) is derived for `pvre` alone, with weight
 1 and no envelope. Otherwise:
 
@@ -281,7 +283,7 @@ envelope if there is one. Eq. (2) is derived for `pvre` alone, with weight
   threshold becomes $2\,c\,\sigma_{\min}(J)\,F_2^{\text{target}}$, with $c$
   the weight once its schedule has finished.
 - **Other terms added to `pvre`** (for example `vre`, as in Supplementary
-  Note D of the paper, or a {ref}`custom integrand <choosing-the-place>`)
+  Note D of the paper, or a {ref}`custom path loss <choosing-the-place>`)
   add gradients that are not proportional to the force at the TS, so no
   threshold follows from $F_2^{\text{target}}$.
 - **An integration envelope** that is still on when the check starts (a
@@ -291,7 +293,7 @@ envelope if there is one. Eq. (2) is derived for `pvre` alone, with weight
   parts of {ref}`derivation`, Eq. 4). An envelope whose `strength` is
   scheduled to 0 weights every `t` by 1 by the time the check starts, and
   then changes nothing.
-- **`geodesic` and other integrands** have no derived threshold.
+- **`geodesic` and other path losses** have no derived threshold.
 
 In these cases, run the stage first with `threshold: null`, watch the
 `grad` and `force` columns, and choose a threshold from the iterations
@@ -438,10 +440,10 @@ and the stage always runs all `num_optimizer_iterations`. Use it for:
 stage, `False` if the stage ran all its `num_optimizer_iterations` (always
 `False` when the check is off). `True` does not mean that a TS was found:
 the stage-end line shows `barrier=—` when the final path has no TS. The
-same list is kept as `mep.converged`, so it can be stored with the path:
+same list is kept as `reaction_path.converged`, so it can be stored with the path:
 
 ```python
-converged = mep.optimize_path(stage0, stage1)
+converged = reaction_path.optimize_path(stage0, stage1)
 if not converged[-1]:
     print("The last stage reached its iteration limit.")
 ```

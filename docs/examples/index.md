@@ -14,7 +14,7 @@ python run.py --config configs/<name>.yaml
 | --- | --- | --- | --- |
 | {doc}`wolfe.yaml <wolfe>` | 2D Wolfe–Quapp analytic surface (`wolfe_schlegel`) | nothing beyond the base install | 21 s (opt. 3.5 s, 108 iterations)§ |
 | {doc}`muller_brown.yaml <muller_brown>` | 2D Müller–Brown analytic surface | nothing beyond the base install | 18 s (opt. 7.2 s, 192 iterations) |
-| {doc}`loss_example.yaml <loss_example>` | The same Wolfe–Quapp surface with the `pvre` and `vre` integrands combined | nothing beyond the base install | 26 s (opt. 9.9 s, 186 iterations)§ |
+| {doc}`loss_example.yaml <loss_example>` | The same Wolfe–Quapp surface with the `pvre` and `vre` path losses combined | nothing beyond the base install | 26 s (opt. 9.9 s, 186 iterations)§ |
 | {doc}`lj13.yaml <lj13>` | 13-atom Lennard–Jones cluster rearrangement | nothing beyond the base install | 24 s (opt. 11.2 s, 171 iterations) |
 | {doc}`gg3.yaml <gg3>` | An organic reaction from the Grambow–Green dataset‡: 2-methoxyethanol → methanol + oxirane (C₃H₈O₂, 13 atoms) | GPU + the UMA model installed (see {ref}`uma`); on a CPU it would take hours | 12.6 min† (opt. 3.4 s repel stage, 49 iterations; 12.0 min UMA stage, 142 iterations) |
 

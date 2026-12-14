@@ -32,6 +32,12 @@ run the slow tests of the files your change touches as well. The docstring
 examples of an MLIP wrapper whose package you have not installed fail to
 import; the collection errors of those modules are expected.
 
+## Source map
+
+What each folder of `popcornn/` holds, and where to find the total loss, the
+path evaluation, the integral, the TS search and the schedules, is on the
+page {doc}`/reference/source_map` ("Where the code is").
+
 ## How the website is built
 
 The site is built with [Sphinx](https://www.sphinx-doc.org/) and the

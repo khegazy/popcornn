@@ -19,8 +19,8 @@ from ase.calculators.singlepoint import SinglePointCalculator
 from ase.constraints import FixAtoms
 from ase.io import read, write
 
-from popcornn import Popcornn, potentials
-from popcornn.potentials import get_potential
+from popcornn import Popcornn
+from popcornn.potential import POTENTIALS, get_potential
 from popcornn.tools import process_images
 from tests import IMAGES_DIR, NativeLennardJones
 
@@ -35,7 +35,7 @@ def _stage(cheap_integrator_params, potential_params, **integrator_params):
         "potential_params": potential_params,
         "integrator_params": {
             **cheap_integrator_params,
-            "path_integrand_names": "pvre",
+            "loss_names": "pvre",
             **integrator_params,
         },
         "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
@@ -66,14 +66,14 @@ def test_other_calculators_raise():
 def test_a_later_stage_with_another_calculator_fails_before_any_stage_runs(
     cheap_integrator_params,
 ):
-    mep = Popcornn(images=LJ13, path_params=PATH, device="cpu", quiet=True)
+    reaction_path = Popcornn(images=LJ13, path_params=PATH, device="cpu", quiet=True)
     with pytest.raises(TypeError, match="cannot use EMT") as info:
-        mep.optimize_path(
+        reaction_path.optimize_path(
             _stage(cheap_integrator_params, {"name": "lennard_jones"}),
             _stage(cheap_integrator_params, {"calculator": EMT()}),
         )
     assert any("stage 1" in note for note in info.value.__notes__)
-    assert mep.converged is None  # no stage ran
+    assert reaction_path.converged is None  # no stage ran
 
 
 def test_subclass_that_overrides_calculate_raises(native_lennard_jones):
@@ -114,9 +114,7 @@ def test_failing_native_route_raises(monkeypatch, native_lennard_jones):
     images = process_images(LJ13, device=CPU, dtype=torch.float64)
 
     def build(potential_class):
-        monkeypatch.setattr(
-            potentials, "_potential_class", lambda name: potential_class
-        )
+        monkeypatch.setitem(POTENTIALS, "test_lennard_jones", potential_class)
         return get_potential(
             calculator=native_lennard_jones(),
             images=images,
@@ -160,18 +158,18 @@ def test_calculator_is_not_registered_with_the_path(native_lennard_jones):
     calc = native_lennard_jones()
     calc.model = torch.nn.Linear(1, 1, dtype=torch.float64)
     images = process_images(LJ13, device=CPU, dtype=torch.float64)
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
-    n_params = sum(p.numel() for p in mep.path.parameters())
-    keys = set(mep.path.state_dict())
+    n_params = sum(p.numel() for p in reaction_path.path.parameters())
+    keys = set(reaction_path.path.state_dict())
     potential = get_potential(
         calculator=calc, images=images, device=CPU, dtype=torch.float64
     )
     assert potential.calculator is calc
-    mep.path.set_potential(potential)
-    assert sum(p.numel() for p in mep.path.parameters()) == n_params
-    assert set(mep.path.state_dict()) == keys
+    reaction_path.path.set_potential(potential)
+    assert sum(p.numel() for p in reaction_path.path.parameters()) == n_params
+    assert set(reaction_path.path.state_dict()) == keys
 
 
 @pytest.mark.parametrize(
@@ -180,14 +178,14 @@ def test_calculator_is_not_registered_with_the_path(native_lennard_jones):
     ids=["neither", "none", "both"],
 )
 def test_stage_needs_name_or_calculator(potential_params):
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
     with pytest.raises(ValueError, match="either"):
-        mep.optimize_path(
+        reaction_path.optimize_path(
             {
                 "potential_params": potential_params,
-                "integrator_params": {"path_integrand_names": "pvre"},
+                "integrator_params": {"loss_names": "pvre"},
                 "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             }
         )
@@ -248,8 +246,8 @@ def test_stage_with_calculator_follows_the_potential_by_name(
         }
     )
     calc = native_lennard_jones()
-    mep = Popcornn(**kwargs)
-    mep.optimize_path(
+    reaction_path = Popcornn(**kwargs)
+    reaction_path.optimize_path(
         {
             **_stage(cheap_integrator_params, {"calculator": calc}, **settings),
             "num_optimizer_iterations": 3,
@@ -257,13 +255,26 @@ def test_stage_with_calculator_follows_the_potential_by_name(
     )
 
     np.testing.assert_allclose(
-        np.array(mep.get_discrete_path(output_ase_atoms=False)),
+        np.array(reaction_path.get_discrete_path(output_ase_atoms=False)),
         np.array(reference.get_discrete_path(output_ase_atoms=False)),
         atol=1e-12,
     )
-    ts = mep.get_ts()
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert ts.calc is calc
-    np.testing.assert_allclose(ts.positions, reference.get_ts().positions, atol=1e-12)
+    # The positions and dx/dt are the search's stored ones; the calculator
+    # computes the energy afresh, with the same function as popcornn's.
+    stored = reaction_path.path.ts
+    np.testing.assert_array_equal(ts.positions, stored.positions.numpy().reshape(-1, 3))
+    np.testing.assert_allclose(
+        ts.get_velocities(),
+        stored.velocities.numpy().reshape(-1, 3),
+        rtol=1e-12,
+        atol=0,
+    )
+    assert ts.get_potential_energy() == pytest.approx(stored.energy.item(), abs=1e-10)
+    np.testing.assert_allclose(
+        ts.positions, reference.ts_to_atoms(reference.path.ts).positions, atol=1e-12
+    )
     # The calculator's results are those of the returned TS.
     expected = ts.copy()
     expected.calc = native_lennard_jones()
@@ -275,21 +286,23 @@ def test_stage_with_calculator_follows_the_potential_by_name(
     )
 
 
-def test_get_ts_without_calculator_keeps_single_point_results(
+def test_ts_to_atoms_without_calculator_keeps_single_point_results(
     cheap_integrator_params, native_lennard_jones
 ):
-    """A last stage given by name returns the TS with frozen results, as before."""
-    mep = Popcornn(
+    """A last stage given by name returns the TS with frozen results (a ``SinglePointCalculator``)."""
+    reaction_path = Popcornn(
         images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
     settings = {"integrate_gradient": False}
-    mep.optimize_path(
+    reaction_path.optimize_path(
         _stage(
             cheap_integrator_params, {"calculator": native_lennard_jones()}, **settings
         ),
         _stage(cheap_integrator_params, {"name": "lennard_jones"}, **settings),
     )
-    assert isinstance(mep.get_ts().calc, SinglePointCalculator)
+    assert isinstance(
+        reaction_path.ts_to_atoms(reaction_path.path.ts).calc, SinglePointCalculator
+    )
 
 
 def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params, native_lennard_jones):
@@ -306,13 +319,13 @@ def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params, native_lennard
         atoms.set_initial_magnetic_moments([0.5] * len(atoms))
         atoms.set_constraint(FixAtoms(indices=[0]))
     calc = native_lennard_jones()
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=images, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         _stage(cheap_integrator_params, {"calculator": calc}, integrate_gradient=False)
     )
-    ts = mep.get_ts()
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert ts.calc is calc
     assert ts.info == {"note": "mine"}
     np.testing.assert_array_equal(ts.get_initial_magnetic_moments(), 0.5)
@@ -331,17 +344,17 @@ def test_written_ts_holds_its_own_energy(
     tmp_path, cheap_integrator_params, native_lennard_jones
 ):
     """Writing the returned TS to extxyz stores the TS's energy, not the calculator's last call."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         _stage(
             cheap_integrator_params,
             {"calculator": native_lennard_jones()},
             integrate_gradient=False,
         )
     )
-    ts = mep.get_ts()
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     write(tmp_path / "ts.xyz", ts)
     expected = ts.copy()
     expected.calc = native_lennard_jones()
@@ -434,7 +447,7 @@ def _check_name_route(frames, calc, dtype, tol, name, **keys):
 def test_uma_calculator_runs_natively():
     """A FAIRChemCalculator runs its UMA model natively, with fairchem's default (compiled, merged) settings."""
     fairchem = pytest.importorskip("fairchem.core")
-    from popcornn.potentials.uma import UMAPotential  # noqa: PLC0415
+    from popcornn.potential.uma import UMA  # noqa: PLC0415
 
     try:
         predictor = fairchem.pretrained_mlip.get_predict_unit("uma-s-1p1", device="cpu")
@@ -452,12 +465,12 @@ def test_uma_calculator_runs_natively():
     # A stage is not run: on a CPU one UMA iteration takes minutes. The TS
     # attachment is the same for every calculator (see the tests above).
     # fairchem-core before about 2.2x leaves the weights trainable, and popcornn
-    # leaves them as they are (see UMAPotential.forward); only frozen weights
+    # leaves them as they are (see UMA.forward); only frozen weights
     # are checked.
     frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
-        UMAPotential,
+        UMA,
         torch.float32,
         1e-3,
         [weight for weight in model.parameters() if not weight.requires_grad],
@@ -482,7 +495,7 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
     from mace import modules  # noqa: PLC0415
     from mace.calculators import MACECalculator  # noqa: PLC0415
 
-    from popcornn.potentials.mace import MacePotential  # noqa: PLC0415
+    from popcornn.potential.mace import MACE  # noqa: PLC0415
 
     torch.manual_seed(0)
     model = modules.ScaleShiftMACE(
@@ -514,32 +527,32 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
     frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
-        MacePotential,
+        MACE,
         torch.float64,
         1e-8,
         list(calc.models[0].parameters()),
     )
 
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=frames,
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
         dtype="float64",
         quiet=True,
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"calculator": calc},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
                 "integrate_gradient": False,
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             "num_optimizer_iterations": 1,
         }
     )
-    assert mep.get_ts().calc is calc
+    assert reaction_path.ts_to_atoms(reaction_path.path.ts).calc is calc
 
 
 def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
@@ -548,7 +561,7 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
     from newtonnet.utils.ase_interface import MLAseCalculator  # noqa: PLC0415
     from newtonnet.utils.pretrained_models import download_checkpoint  # noqa: PLC0415
 
-    from popcornn.potentials.newtonnet import NewtonNetPotential  # noqa: PLC0415
+    from popcornn.potential.newtonnet import NewtonNet  # noqa: PLC0415
 
     try:
         model_path = download_checkpoint("t1x")  # on first use only
@@ -560,30 +573,30 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
     frames = _check_native_route(
         calc,
         str(IMAGES_DIR / "T1x.xyz"),
-        NewtonNetPotential,
+        NewtonNet,
         torch.float32,
         1e-3,
         weights,
     )
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=frames,
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
         quiet=True,
     )
-    mep.optimize_path(
+    reaction_path.optimize_path(
         {
             "potential_params": {"calculator": calc},
             "integrator_params": {
                 **cheap_integrator_params,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
                 "integrate_gradient": False,  # .backward() must not reach the weights
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             "num_optimizer_iterations": 1,
         }
     )
-    assert mep.get_ts().calc is calc
+    assert reaction_path.ts_to_atoms(reaction_path.path.ts).calc is calc
     assert [p.requires_grad for p in weights] == requires_grad
     assert all(p.grad is None for p in weights)
     _check_name_route(

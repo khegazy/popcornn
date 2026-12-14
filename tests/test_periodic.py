@@ -21,7 +21,7 @@ from ase.geometry import wrap_positions as ase_wrap_positions
 from ase.neighborlist import neighbor_list
 
 from popcornn import Popcornn
-from popcornn.potentials import get_potential
+from popcornn.potential import get_potential
 from popcornn.tools import process_images, radius_graph, wrap_positions
 
 DTYPE = torch.float64
@@ -369,23 +369,26 @@ def test_repel_geodesic_stage_runs_on_a_periodic_slab(cheap_integrator_params):
     product = reactant.copy()
     product.positions[-1] += [0.6, 0, 0]
     product.wrap()
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[reactant, product],
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
         dtype="float64",
     )
-    converged = mep.optimize_path(
+    converged = reaction_path.optimize_path(
         {
             "potential_params": {"name": "repel"},
             "integrator_params": {
                 **cheap_integrator_params,
                 "integrate_gradient": False,
-                "path_integrand_names": ["geodesic"],
+                "loss_names": ["geodesic"],
             },
             "optimizer_params": {"optimizer": {"name": "adam", "lr": 0.01}},
             "num_optimizer_iterations": 2,
         }
     )
     assert converged == [False]
-    assert all(np.isfinite(atoms.positions).all() for atoms in mep.get_discrete_path())
+    assert all(
+        np.isfinite(atoms.positions).all()
+        for atoms in reaction_path.get_discrete_path()
+    )

@@ -134,7 +134,7 @@ def test_find_ts_is_the_recipe_through_popcornn(tmp_path, caplog):
             num_optimizer_iterations=iterations,
         )
     )
-    reference_ts = reference.get_ts()
+    reference_ts = reference.ts_to_atoms(reference.path.ts)
     np.testing.assert_allclose(ts.positions, reference_ts.positions, atol=1e-10)
     np.testing.assert_allclose(
         np.array([frame.positions for frame in path]),
@@ -143,7 +143,7 @@ def test_find_ts_is_the_recipe_through_popcornn(tmp_path, caplog):
     )
 
     # The TS: the calculator itself, with the TS's own results, and no
-    # velocities (get_ts stores the path's tangent there).
+    # velocities (ts_to_atoms stores the path's tangent there).
     assert ts.calc is calc
     assert reactant.calc is calc
     assert product.calc is calc
@@ -222,7 +222,9 @@ def test_find_ts_with_intermediates():
             num_optimizer_iterations=iterations,
         )
     )
-    np.testing.assert_allclose(ts.positions, reference.get_ts().positions, atol=1e-10)
+    np.testing.assert_allclose(
+        ts.positions, reference.ts_to_atoms(reference.path.ts).positions, atol=1e-10
+    )
 
     with pytest.raises(TypeError, match="intermediates must be a sequence"):
         find_ts(reactant, product, intermediates=middle, **FAST)
@@ -340,7 +342,7 @@ def test_find_ts_reports_a_failing_calculator(monkeypatch):
     """
     _break_calculator(monkeypatch)
     reactant, product = _lj13_endpoints(_lj_calculator())
-    with pytest.raises(TypeError, match="unexpected keyword argument 'devise'"):
+    with pytest.raises(TypeError, match=r"unknown key 'devise' .did you mean 'device'"):
         find_ts(reactant, product, **FAST, devise="cpu")
     with pytest.raises(RuntimeError, match="the calculator is broken") as info:
         find_ts(reactant, product, **FAST)

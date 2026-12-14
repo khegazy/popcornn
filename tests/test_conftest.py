@@ -9,7 +9,7 @@ import torch
 from padaquad import adaptive_quadrature
 
 from popcornn import Popcornn
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import IMAGES_DIR, TEST_SEED, starting_mesh
 
 
@@ -30,7 +30,7 @@ def test_unpinned_max_batch_is_refused(cheap_integrator_params):
             **{
                 **cheap_integrator_params,
                 "max_batch": None,
-                "path_integrand_names": "pvre",
+                "loss_names": "pvre",
             }
         )
 
@@ -39,7 +39,7 @@ def test_unpinned_max_batch_is_refused(cheap_integrator_params):
 def test_unpinned_max_batch_allowed_when_marked(cheap_integrator_params):
     """A test that tests padaquad's batch-size search opts out with the marker."""
     PathIntegrator(
-        **{**cheap_integrator_params, "max_batch": None, "path_integrand_names": "pvre"}
+        **{**cheap_integrator_params, "max_batch": None, "loss_names": "pvre"}
     )
 
 
@@ -54,7 +54,7 @@ def test_cheap_integrator_params_build_a_guarded_integrator(cheap_integrator_par
     padaquad's runtime checks, which popcornn leaves off by default."""
     assert cheap_integrator_params["max_batch"] is not None
     assert cheap_integrator_params["runtime_checks"] is True
-    PathIntegrator(**{**cheap_integrator_params, "path_integrand_names": "pvre"})
+    PathIntegrator(**{**cheap_integrator_params, "loss_names": "pvre"})
 
 
 @pytest.mark.parametrize("seed", [0, 3])
@@ -66,7 +66,7 @@ def test_starting_mesh_is_padaquads_mesh_for_the_same_seed(seed):
     nodes."""
 
     def f(t):
-        return torch.sin(3 * t)  # any smooth integrand
+        return torch.sin(3 * t)  # any smooth function
 
     lo = torch.zeros(1, dtype=torch.float64)
     hi = torch.ones(1, dtype=torch.float64)
@@ -108,17 +108,17 @@ def test_max_batch_passed_by_position_is_read_by_the_guard():
 
 def test_unpinned_max_batch_is_refused_through_popcornn(cheap_integrator_params):
     """Integrators that Popcornn builds from integrator_params are guarded too."""
-    mep = Popcornn(
+    reaction_path = Popcornn(
         images=[[-0.558, 1.442], [0.623, 0.028]],
         path_params={"name": "mlp", "width": 8, "depth": 2},
         device="cpu",
         dtype="float64",
         quiet=True,
     )
-    integrator_params = {**cheap_integrator_params, "path_integrand_names": "pvre"}
+    integrator_params = {**cheap_integrator_params, "loss_names": "pvre"}
     del integrator_params["max_batch"]
     with pytest.raises(RuntimeError, match="unpinned_max_batch"):
-        mep.optimize_path(
+        reaction_path.optimize_path(
             {
                 "potential_params": {"name": "muller_brown"},
                 "integrator_params": integrator_params,

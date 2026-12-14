@@ -16,7 +16,7 @@ the times were measured with `OMP_NUM_THREADS=4` on a NERSC Perlmutter
 login node and vary from run to run):
 
 ```text
-── stage 0 ──  integrand: pvre×1   lr=1.0e-02   threshold=1.0e-01   n_iter=1000   n_params=514
+── stage 0 ──  loss: pvre×1   lr=1.0e-02   threshold=1.0e-01   n_iter=1000   n_params=514
     iter      step_s            loss            grad   ...     barrier       force     ts_time       peaks
        0      0.1039      2.8275e+02      1.0847e+02   ...    157.1626     77.8467        0.29           2
        ...
@@ -92,7 +92,7 @@ the Python example, which has `track_loss` off, printed the first two.
   advice "raise max_adaptive_splits" names this limit. That panel started
   at $t = 0.315$, next to the TS at $t = 0.31$, where `pvre` has a corner
   (see {ref}`pvre`), and its error estimate does not
-  shrink there as fast as on a smooth integrand. The extra error is of the
+  shrink there as fast as on a smooth function. The extra error is of the
   kind that `rtol: 1.0` already allows (see {ref}`integrator-tolerances`).
   In a test of this run, `max_iter: 10` still gave the message (the panel
   at the cap of 10 splits) and `max_iter: 20` removed it; the stage then
@@ -101,7 +101,7 @@ the Python example, which has `track_loss` off, printed the first two.
   problem when it counts failing steps "with a non-finite error ratio"
   (the path or potential returned NaN or infinite values; turn on
   {confval}`integrator_params.runtime_checks` to find where), or when it
-  names panels "as narrow as float32 allows" (the integrand jumps or is
+  names panels "as narrow as float32 allows" (the integrated function jumps or is
   singular there). If it appears at most iterations, judge the stage by
   the `force` column, as for any noisy stage (see
   {ref}`if-a-stage-does-not-converge`).
@@ -170,8 +170,8 @@ started, in seconds; `converged` is whether the convergence check has
 fired. `lr` and the scheduled values are those the iteration used. The
 scheduled values are every weight and parameter that a
 {ref}`scheduler <schedulers>` can change, scheduled or not:
-`path_scale_<name>` for each path integrand, `ts_scale_<name>` and
-`tsr_scale_<name>` for each integrand of the TS loss and the TS region
+`path_scale_<name>` for each path loss, `ts_scale_<name>` and
+`tsr_scale_<name>` for each path loss of the TS loss and the TS region
 loss, and `integration_envelope_strength` (with
 `integration_envelope_order` or `integration_envelope_variance`) when the
 stage has an integration envelope.
@@ -221,8 +221,8 @@ so run this after `optimize_path`:
 ```python
 import torch
 
-t = torch.linspace(0, 1, 101, device=mep.device, dtype=mep.dtype)
-out = mep.path(t, return_energies=True)  # the last stage's potential
+t = torch.linspace(0, 1, 101, device=reaction_path.device, dtype=reaction_path.dtype)
+out = reaction_path.path(t, return_energies=True)  # the last stage's potential
 energies = out.energies.detach().cpu().numpy().ravel()  # one energy per t
 ```
 
@@ -232,18 +232,24 @@ fewer points if that call runs out of memory.
 
 {func}`~popcornn.find_ts` returns the path already evaluated this way: each `ase.Atoms` carries its own energy and forces, computed by your calculator, in a `SinglePointCalculator`, so `[atoms.get_potential_energy() for atoms in path]` is the energy profile and `ase.io.write` saves it with the structures.
 
-**{meth}`~popcornn.Popcornn.get_ts`** returns the
-{term}`transition state` found at the end of the last stage, evaluated on
-the last stage's potential. The `ase.Atoms` holds the energy and forces (eV
+**`reaction_path.path.ts`** holds the
+{term}`transition state` found at the end of the last stage, as a
+{class}`~popcornn.path.TSResult`: `found` (False when there is none), and
+`time`, `positions`, `velocities` ($\mathrm{d}x/\mathrm{d}t$), `energy`, `force`, `force_mag`,
+`force_norm`, `barrier`, `endpoint_energies` and `n_peaks`, as tensors in
+the shapes that {ref}`how-the-ts-is-found` lists. For bare-coordinate images
+read these fields directly, for example `path.ts.positions`.
+
+**{meth}`~popcornn.Popcornn.ts_to_atoms`** turns a `TSResult` of atomic
+images, such as `reaction_path.path.ts`, into an `ase.Atoms`. The `ase.Atoms` holds the energy and forces (eV
 and eV/Å for most atomistic potentials; see {ref}`units`), so
 `atoms.get_potential_energy()` and `atoms.get_forces()` work. When the last stage took your ASE calculator ({confval}`potential_params.calculator`), the calculator itself is attached, with its energy and forces computed at the TS, so the TS can go straight to a saddle-point optimizer (see {ref}`your-own-ase-calculator`); otherwise they are frozen in a `SinglePointCalculator`. Its ASE velocities are set to
 $\mathrm{d}x/\mathrm{d}t$, the derivative of the positions along the path,
 which is not a physical velocity; ASE stores velocities as momenta (mass
 times velocity), so the `momenta` column of an XYZ file written from it
-has no physical meaning. For bare-coordinate images, it returns a dict of
-lists with the keys `ts_time`, `ts_positions`, `ts_energies`,
-`ts_velocities` and `ts_forces`. `get_ts()` raises `ValueError` when there
-is no TS: the path has no energy peak between the endpoints that is higher
+has no physical meaning. `ts_to_atoms` raises `ValueError` for bare-coordinate
+images, and when there
+is no TS (`ts.found` is False): the path has no energy peak between the endpoints that is higher
 than both, the last stage ran with `track_ts` off, or `optimize_path` has
 not run.
 
@@ -261,8 +267,8 @@ To write them yourself:
 ```python
 from ase.io import write
 
-write("path.xyz", mep.get_discrete_path())
-write("ts.xyz", mep.get_ts())
+write("path.xyz", reaction_path.get_discrete_path())
+write("ts.xyz", reaction_path.ts_to_atoms(reaction_path.path.ts))
 ```
 
 Open the xyz files in any molecular viewer (ASE's GUI, VMD, Avogadro,
@@ -271,12 +277,14 @@ OVITO).
 (run-py-files)=
 ## Files written by `examples/run.py`
 
-`examples/run.py` passes the config's `initialization_params` to
+`examples/run.py` first imports the files given with `--import`, if any (they
+register your own losses, potentials and paths; see {ref}`custom-losses`), then
+passes the config's `initialization_params` to
 {class}`~popcornn.Popcornn` and its list of `optimization_params` to
 `optimize_path`, then writes these files to the current folder:
 
 | File | Written when | Contents |
 | --- | --- | --- |
 | `popcornn_path.xyz` | images are `ase.Atoms` | The 101 structures of `get_discrete_path()`, positions only. |
-| `popcornn_ts.xyz` | images are `ase.Atoms` and a TS was found | The structure of `get_ts()`, with its energy and forces. Without a TS, `run.py` warns and writes no file. |
+| `popcornn_ts.xyz` | images are `ase.Atoms` and a TS was found | The structure of `ts_to_atoms(path.ts)`, with its energy and forces. Without a TS, `run.py` warns and writes no file. |
 | `popcornn_path.pdf` | images are two-dimensional coordinates | The path drawn on the contours of the potential, with the TS marked when one was found. |

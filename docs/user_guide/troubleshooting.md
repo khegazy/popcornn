@@ -6,7 +6,7 @@ entry is a short diagnosis; follow its link for the details and the fix.
 ## No transition state found
 
 **Symptom:** the stage-end line shows `barrier=—`, `run.py` warns
-`No transition state found`, or `get_ts()` raises `ValueError`.
+`No transition state found`, or `ts_to_atoms()` raises `ValueError`.
 
 - **Every row shows "—" in `barrier` and `peaks`.** The last stage ran
   with `track_ts: false`. See {ref}`when-there-is-no-ts`.
@@ -101,18 +101,21 @@ entry is a short diagnosis; follow its link for the details and the fix.
 
 ## Unexpected errors
 
-- **`TypeError` naming an unexpected keyword argument.** A misspelled key
-  in any section of the configuration, for example
-  `PathIntegrator.__init__() got an unexpected keyword argument 'rtoll'`.
-  It is raised by `Popcornn(...)` for `initialization_params` and
-  `path_params`, and when a stage is built for the stage's keys. A
-  `ts_region_loss` without `window` also raises `TypeError`. See
+- **`TypeError: integrator_params: unknown key 'rtoll' (did you mean
+  'rtol'?)`.** A misspelled key in any section of the configuration. The
+  message starts with where the key sits (`initialization_params`,
+  `path_params`, `potential_params`, `integrator_params`,
+  `optimizer_params.ts_time_loss`, `integrator_params.loss_kwargs.pvre`, ...)
+  and ends with the valid keys. It is raised by `Popcornn(...)` for
+  `initialization_params` and `path_params`, and when a stage is built for
+  the stage's keys. A required key that is missing, such as the `window` of
+  a `ts_region_loss`, raises `TypeError` in the same form. See
   {ref}`configuration-reference`.
-- **`ValueError: The 'linear' path (LinearPath) has no trainable
+- **`ValueError: The 'linear' path (Linear) has no trainable
   parameters`.** The `linear` path cannot be optimized or fitted to
   intermediate images. See {ref}`linear`.
-- **`ValueError: The integrator has no integrands`.** Set
-  {confval}`integrator_params.path_integrand_names`.
+- **`ValueError: The integrator has no path losses`.** Set
+  {confval}`integrator_params.loss_names`.
 - **`ValueError` about periodic boundary conditions "some True and some
   False".** UMA with slab `pbc` such as `[True, True, False]`, on a
   fairchem-core older than 2.21.0. Upgrade it, or set `pbc` True on all
@@ -122,8 +125,8 @@ entry is a short diagnosis; follow its link for the details and the fix.
 - **`mace` fails on its first evaluation** with `ImportError:
   'radius_graph' requires 'pyg-lib>=0.6.0'`. `pyg-lib` is missing
   (`torch-cluster` with `torch_geometric` 2.7 or earlier). Same section.
-- **`Unknown integrand 'name'` or another error about your own
-  integrand.** See the error table in {ref}`custom-integrands`.
+- **`Unknown loss 'name'` or another error about your own
+  loss.** See the error table in {ref}`custom-losses`.
 - **`ValueError` when images are read.** The images differ in atoms, cell,
   `pbc`, constraints, tags, charge or spin (including a charge or spin set
   on some images only), or use an unsupported constraint or file ending.

@@ -1,16 +1,16 @@
 (example-loss)=
-# Combining integrands
+# Combining path losses
 
 The Wolfe–Quapp surface of {doc}`wolfe`, with a loss that is a weighted sum
-of two integrands.
+of two path losses.
 
 ```{literalinclude} ../../examples/configs/loss_example.yaml
 :language: yaml
 ```
 
-**What it demonstrates.** {confval}`integrator_params.path_integrand_names`
+**What it demonstrates.** {confval}`integrator_params.loss_names`
 with a list, `[pvre, vre]`, weighted by
-{confval}`integrator_params.path_integrand_scales`, `[1.0, 0.1]`: `pvre`
+{confval}`integrator_params.loss_scales`, `[1.0, 0.1]`: `pvre`
 targets the TS and `vre` the minimum-energy path (see {ref}`loss-functions`).
 It also uses a small path network (`width: 16`, `depth: 4`). It is a
 demonstration, not a recipe: its `threshold: 1.0`, `rtol: 1.0e-2` and

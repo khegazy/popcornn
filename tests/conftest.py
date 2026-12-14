@@ -5,7 +5,10 @@ Holds what every test module relies on, so it is defined once:
 - test ids that name data files by file name (``pytest_make_parametrize_id``);
 - the same random state at the start of every test (``_seed_rng``);
 - a pinned ``max_batch`` in every ``PathIntegrator``
-  (``_forbid_unpinned_max_batch``).
+  (``_forbid_unpinned_max_batch``);
+- the potential, path, loss, envelope and scheduler registries, restored after
+  a test that registers in them (``potential_registry``, ``path_registry``,
+  ``loss_registry``, ``envelope_registry``, ``scheduler_registry``).
 """
 
 from __future__ import annotations
@@ -17,8 +20,13 @@ from pathlib import Path
 import pytest
 import torch
 
-from popcornn import potentials
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
+from popcornn.integrator.envelopes import ENVELOPES
+from popcornn.loss import LOSSES
+from popcornn.optimization import SCHEDULERS
+from popcornn.path import PATHS
+from popcornn.potential import POTENTIALS
+from popcornn.potential.calculator import _NATIVE_CALCULATORS
 from tests import (
     IMAGES_DIR,
     MB_IMAGES,
@@ -110,6 +118,48 @@ def dtype(request):
     return request.param
 
 
+def _restored(registry: dict):
+    """Yield ``registry``, then put its entries back as they were.
+
+    The dict is restored in place, since the package and the base-class module
+    that define it hold the same object.
+    """
+    saved = dict(registry)
+    yield registry
+    registry.clear()
+    registry.update(saved)
+
+
+@pytest.fixture
+def potential_registry():
+    """``POTENTIALS``, restored after the test so that no registration outlives it."""
+    yield from _restored(POTENTIALS)
+
+
+@pytest.fixture
+def path_registry():
+    """``PATHS``, restored after the test so that no registration outlives it."""
+    yield from _restored(PATHS)
+
+
+@pytest.fixture
+def loss_registry():
+    """``LOSSES``, restored after the test so that no registration outlives it."""
+    yield from _restored(LOSSES)
+
+
+@pytest.fixture
+def scheduler_registry():
+    """``SCHEDULERS``, restored after the test so that no registration outlives it."""
+    yield from _restored(SCHEDULERS)
+
+
+@pytest.fixture
+def envelope_registry():
+    """``ENVELOPES``, restored after the test so that no registration outlives it."""
+    yield from _restored(ENVELOPES)
+
+
 @pytest.fixture
 def native_lennard_jones(monkeypatch):
     """Register ``PopcornnLennardJonesCalculator`` as a calculator popcornn runs natively, and return its class.
@@ -117,20 +167,11 @@ def native_lennard_jones(monkeypatch):
     Its native potential is ``NativeLennardJones``. Undone after the test.
     """
     monkeypatch.setitem(
-        potentials._NATIVE_CALCULATORS,
+        _NATIVE_CALCULATORS,
         ("tests", "PopcornnLennardJonesCalculator"),
         "test_lennard_jones",
     )
-    potential_class = potentials._potential_class
-    monkeypatch.setattr(
-        potentials,
-        "_potential_class",
-        lambda name: (
-            NativeLennardJones
-            if name == "test_lennard_jones"
-            else potential_class(name)
-        ),
-    )
+    monkeypatch.setitem(POTENTIALS, "test_lennard_jones", NativeLennardJones)
     return PopcornnLennardJonesCalculator
 
 
@@ -140,7 +181,7 @@ def cheap_integrator_params():
 
     A new dict on every call, so no test can change another test's settings.
     Extend it by merging into a new dict,
-    ``PathIntegrator(**{**cheap_integrator_params, "path_integrand_names": "pvre"})``;
+    ``PathIntegrator(**{**cheap_integrator_params, "loss_names": "pvre"})``;
     passing it next to a keyword it already holds raises ``TypeError``.
 
     - ``CHEAP_TOLERANCES`` (``rtol=atol=1e-2``): explicit, so these tests do not depend on
@@ -148,7 +189,7 @@ def cheap_integrator_params():
       check shapes, flags, finite values, log lines, call arguments and batch
       sizes. Far too loose for numerical checks. Users:
       the ``track_ts`` tests (sample alignment), ``test_ts_end_to_end``
-      (``ts_time`` in (0, 1), finite; runs with no TS), ``test_converged_flag`` (flags with
+      (``path.ts.time`` in (0, 1), finite; runs with no TS), ``test_converged_flag`` (flags with
       thresholds 1e10 and 1e-12, far from any gradient norm; log lines) and part 2
       of ``test_ts_time_loss`` (the ``track_ts`` flag, TS-loss columns and warnings).
     - ``max_batch=500``: pinned, so padaquad does not search for a batch size

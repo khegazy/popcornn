@@ -40,7 +40,7 @@ Where the limits come from
 
 What no case here can see
     - A sign error in the velocity, since |F·(-v)| = |F·v|.
-    - A bug in ``MLPpath`` that keeps the endpoints pinned (for example a wrong
+    - A bug in ``MLP`` that keeps the endpoints pinned (for example a wrong
       hidden layer) in the integration cases, because the reference uses the same
       path; the zero-weight reference checks catch bugs in ∂x/∂b. A bug that
       unpins an endpoint is caught: eq. (2) assumes ∂x/∂θ = 0 there.
@@ -67,11 +67,11 @@ import torch
 from scipy.optimize import brentq
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
-from popcornn.tools import PathIntegrator
+from popcornn.integrator import PathIntegrator
 from tests import IMAGES_DIR, REFERENCE_TOL, TEST_SEED, make_path, starting_mesh
 
 if TYPE_CHECKING:
-    from popcornn.paths import MLPpath
+    from popcornn.path import MLP
 
 # Test system: (image file, potential name), as make_path takes them.
 SYSTEMS = {
@@ -122,7 +122,7 @@ class ExactReference(NamedTuple):
     state_dict: dict[str, torch.Tensor]  # the path's weights, float64, CPU
 
 
-def _turning_point_terms(path: MLPpath) -> ExactReference:
+def _turning_point_terms(path: MLP) -> ExactReference:
     """L from eq. (1) and ∂L/∂θ from eq. (2) for a float64 CPU path, without quadrature.
 
     Turning points are bracketed by sign changes of dE/dt on a grid and refined
@@ -204,7 +204,7 @@ def _exact_reference(system: str, weights: str) -> ExactReference:
         raise ValueError(msg)
     # Cached, so first computed inside whichever test runs first: seed a forked
     # CPU generator so the weights do not depend on test order, and leave every
-    # global generator as the conftest set it. MLPpath creates its layers on the
+    # global generator as the conftest set it. MLP creates its layers on the
     # CPU, so only the CPU generator is seeded;
     # torch.manual_seed would also reseed the CUDA generators, which fork_rng
     # (devices=[]) does not restore.
@@ -297,7 +297,7 @@ FLOAT64_ENDPOINT_GAP_LOSS_LIMIT = {"muller_brown": 5e-7}
 # longer falls in a panel's edge gap (#104), so its errors are smaller than before.
 SETTINGS = {
     # muller_brown: a turning point next to t = 0 (#104).
-    "grad_in_integrand-float64": {
+    "integrated_grad-float64": {
         "dtype": torch.float64,
         "integrator": {
             "integrate_gradient": True,
@@ -333,7 +333,7 @@ SETTINGS = {
         },
     },
     # As above, plus float32 rounding.
-    "grad_in_integrand-float32": {
+    "integrated_grad-float32": {
         "dtype": torch.float32,
         "integrator": {
             "integrate_gradient": True,
@@ -363,7 +363,7 @@ SETTINGS = {
             },
         },
     },
-    # padaquad controls the error of the loss here, not of the gradient, whose integrand
+    # padaquad controls the error of the loss here, not of the gradient, whose function
     # jumps at every turning point. No separate loss solver.
     "grad_of_integral-float64": {
         "dtype": torch.float64,
@@ -401,15 +401,15 @@ SETTINGS = {
 }
 
 
-def _lj13_gradient_in_integrand(system: str, setting: str) -> bool:
-    """LJ13 with the gradient in the integrand: 1-3 min of CPU time per case (#89)."""
+def _lj13_integrated_gradient(system: str, setting: str) -> bool:
+    """LJ13 with the gradient integrated (``integrate_gradient``): 1-3 min of CPU time per case (#89)."""
     return system == "LJ13" and SETTINGS[setting]["integrator"]["integrate_gradient"]
 
 
 def _is_slow(system: str, setting: str, mesh_seed: int) -> bool:
     """Meshes other than TEST_SEED form the local-only sweep, and the expensive
     LJ13 cases are slow on every mesh."""
-    return mesh_seed != TEST_SEED or _lj13_gradient_in_integrand(system, setting)
+    return mesh_seed != TEST_SEED or _lj13_integrated_gradient(system, setting)
 
 
 @pytest.mark.parametrize(
@@ -445,7 +445,7 @@ def test_pvre_loss_and_gradient_match_exact(
     dtype = s["dtype"]
     if (
         device.type == "cpu"
-        and _lj13_gradient_in_integrand(system, setting)
+        and _lj13_integrated_gradient(system, setting)
         and (weights == "random" or mesh_seed != TEST_SEED)
     ):
         pytest.skip("1-3 min of CPU time per case (#89); the CUDA cases sweep these")
@@ -453,7 +453,7 @@ def test_pvre_loss_and_gradient_match_exact(
     path = make_path(*SYSTEMS[system], device, dtype)
     path.load_state_dict(ref.state_dict)  # copies cast to the path's dtype and device
     out = PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_loss=True,
         max_batch=MAX_BATCH,
         runtime_checks=True,

@@ -10,7 +10,7 @@ import torch
 from popcornn.optimization.optimizer import _check_trainable
 
 if TYPE_CHECKING:
-    from popcornn.paths.base_path import BasePath
+    from popcornn.path.base_path import BasePath
 
 logger = logging.getLogger(__name__)
 

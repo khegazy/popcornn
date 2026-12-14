@@ -1,6 +1,6 @@
 """Tests for ``PathIntegrator(track_ts=True)`` on the padaquad backend.
 
-Exercises the tracked-variables path: the integrand emits per-quadrature-point
+Exercises the tracked-variables path: the integrated function emits per-quadrature-point
 ``(energies, dE/dt)`` alongside the gradient, padaquad returns them at the
 accepted nodes, and ``PathIntegrator`` reassembles them into a ``SamplesCache``
 so the transition-state finder consumes the integrator's own samples without
@@ -14,8 +14,9 @@ import inspect
 import pytest
 import torch
 
-from popcornn.tools import PathIntegrator, SamplesCache
-from popcornn.tools.integrand import evaluate_integrand_sum
+from popcornn.integrator import PathIntegrator
+from popcornn.loss import evaluate_loss_sum
+from popcornn.path import SamplesCache
 from tests import CHEAP_TOLERANCES, IMAGES_DIR, TEST_SEED, make_path, starting_mesh
 
 
@@ -36,7 +37,7 @@ def test_track_ts_aligned_with_quadrature_mesh(
     integrator = PathIntegrator(
         **cheap_integrator_params,
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_ts=True,
         device=device,
         dtype=dtype,
@@ -72,7 +73,7 @@ def test_track_ts_off_yields_none(muller_brown_setup, cheap_integrator_params):
     integrator = PathIntegrator(
         **cheap_integrator_params,
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_ts=False,
         device=device,
         dtype=dtype,
@@ -106,7 +107,7 @@ def _record_integrate_calls(monkeypatch, integrator):
 # padaquad's batch-size search.
 _WARM_START_PARAMS = {
     "method": "gk21",
-    "path_integrand_names": "pvre",
+    "loss_names": "pvre",
     **CHEAP_TOLERANCES,
     "max_batch": 400,
     "track_loss": True,
@@ -164,7 +165,7 @@ def test_initial_mesh_is_used_without_random_draws(
     integrator = PathIntegrator(
         **{**cheap_integrator_params, "initial_mesh": mesh},
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         track_loss=True,
         device=device,
         dtype=dtype,
@@ -223,37 +224,38 @@ def test_bounds_relative_to_previous_mesh(
     assert diff <= 5e-2 * expected.grad_integral.norm()
 
 
-def _simulate_oom(monkeypatch, limit, integrand):
-    """Make one path integrand raise ``torch.OutOfMemoryError`` on batches of
-    more than ``limit`` points, and record that integrand's batch sizes.
+def _simulate_oom(monkeypatch, limit, solver):
+    """Make one solver's evaluation of the path losses raise
+    ``torch.OutOfMemoryError`` on batches of more than ``limit`` points, and
+    record that solver's batch sizes.
 
-    ``integrand`` selects which one: ``'main'`` (the ``_solver`` integrand,
+    ``solver`` selects which one: ``'main'`` (the ``_solver`` function,
     which passes ``also_resolve``) or ``'loss'`` (the detached ``track_loss``
-    integrand, which does not). Returns the list the batch sizes are appended to.
+    function, which does not). Returns the list the batch sizes are appended to.
     """
     batch_sizes = []
 
     def evaluate_with_limit(terms, t, path, **kwargs):
-        if ("also_resolve" in kwargs) == (integrand == "main"):
+        if ("also_resolve" in kwargs) == (solver == "main"):
             batch_sizes.append(t.shape[0])
             if t.shape[0] > limit:
                 raise torch.OutOfMemoryError(
                     f"simulated out-of-memory error at {t.shape[0]} points"
                 )
-        return evaluate_integrand_sum(terms, t, path, **kwargs)
+        return evaluate_loss_sum(terms, t, path, **kwargs)
 
     monkeypatch.setattr(
-        "popcornn.tools.integrator.evaluate_integrand_sum", evaluate_with_limit
+        "popcornn.integrator.path_integrator.evaluate_loss_sum", evaluate_with_limit
     )
     return batch_sizes
 
 
 @pytest.mark.parametrize(
-    ("integrand", "integrate_gradient"),
+    ("solver", "integrate_gradient"),
     [("main", True), ("loss", True), ("main", False)],
 )
 def test_oom_batch_reduction_persists(
-    muller_brown_setup, monkeypatch, integrand, integrate_gradient
+    muller_brown_setup, monkeypatch, solver, integrate_gradient
 ):
     """An out-of-memory error makes padaquad shrink the batch and retry. The
     reduced size comes back in the state, which each solver passes to its next
@@ -264,10 +266,10 @@ def test_oom_batch_reduction_persists(
     """
     path, device, dtype = muller_brown_setup
     limit = 50  # more than gk21's 21 nodes per panel, so one panel always fits
-    batch_sizes = _simulate_oom(monkeypatch, limit, integrand)
+    batch_sizes = _simulate_oom(monkeypatch, limit, solver)
     integrator = PathIntegrator(
         method="gk21",
-        path_integrand_names="pvre",
+        loss_names="pvre",
         **CHEAP_TOLERANCES,
         max_batch=400,
         integrate_gradient=integrate_gradient,
@@ -308,12 +310,12 @@ def test_oom_batch_reduction_persists(
     ],
 )
 def test_memory_options_leave_results_unchanged(muller_brown_setup, memory_options):
-    """padaquad's memory options change only where and when integrand values
+    """padaquad's memory options change only where and when the values of the integrated function
     are held, never the evaluated points, the mesh or the integral, which
     padaquad states holds bit for bit. Each option is compared with popcornn's
     defaults (``trade_speed_for_memory=True``, a 5 GiB ``evaluation_buffer``
     that these passes never fill) over two warm-started calls.
-    ``max_batch=46`` spreads a pass over several calls of the integrand, so
+    ``max_batch=46`` spreads a pass over several calls of the integrated function, so
     ``no_buffer`` and ``small_buffer`` (10 kB, less than one call's values)
     compute the quadrature after every call. With
     ``track_ts`` on, the values are recorded even with
@@ -325,7 +327,7 @@ def test_memory_options_leave_results_unchanged(muller_brown_setup, memory_optio
     path, device, dtype = muller_brown_setup
     params = {
         "method": "gk21",
-        "path_integrand_names": "pvre",
+        "loss_names": "pvre",
         **CHEAP_TOLERANCES,
         "max_batch": 46,
         "track_loss": True,
@@ -370,10 +372,12 @@ def test_device_and_runtime_checks_reach_padaquad(monkeypatch, runtime_checks):
         calls.append((kwargs["device"], kwargs["runtime_checks"]))
         return object()
 
-    monkeypatch.setattr("popcornn.tools.integrator.adaptive_quadrature", record_options)
+    monkeypatch.setattr(
+        "popcornn.integrator.path_integrator.adaptive_quadrature", record_options
+    )
     given = {} if runtime_checks is None else {"runtime_checks": runtime_checks}
     PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         max_batch=500,  # never integrates; pinned only for the conftest guard
         # runtime_checks is not given here: the test checks popcornn's default.
         device=torch.device("cuda", 1),
@@ -389,9 +393,9 @@ def test_init_arguments_keep_their_0_4_0_positions():
     released_0_4_0 = [
         "method",
         "integrate_gradient",
-        "path_integrand_names",
-        "path_integrand_scales",
-        "path_integrand_kwargs",
+        "loss_names",
+        "loss_scales",
+        "loss_kwargs",
         "rtol",
         "atol",
         "norm",
@@ -413,7 +417,7 @@ def test_init_arguments_keep_their_0_4_0_positions():
     assert names == [
         *released_0_4_0,
         "initial_mesh",
-        "path_integrand_schedulers",
+        "loss_schedulers",
         "integration_envelope",
     ]
 
@@ -434,7 +438,7 @@ def test_initial_mesh_follows_the_default_dtype_when_dtype_is_none(mesh):
         torch.float32,
     )
     integrator = PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         **CHEAP_TOLERANCES,
         max_batch=500,
         runtime_checks=True,
@@ -451,7 +455,7 @@ def test_initial_mesh_is_copied():
     mesh = starting_mesh(0)
     original = mesh.clone()
     integrator = PathIntegrator(
-        path_integrand_names="pvre",
+        loss_names="pvre",
         max_batch=500,
         initial_mesh=mesh,
         device=torch.device("cpu"),
