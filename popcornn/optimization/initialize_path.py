@@ -205,8 +205,9 @@ def initialize_path(
         if loss.item() < INIT_LOSS_THRESHOLD:
             break
         if n_steps == max_steps:
-            checks.init_not_converged(
-                logger, max_steps, loss.item(), INIT_LOSS_THRESHOLD
+            logger.warning(
+                f"Path initialization did not converge after {max_steps} iterations: "
+                f"loss {loss.item():.3e} is not below {INIT_LOSS_THRESHOLD:g}"
             )
             break
         loss.backward()

@@ -427,7 +427,10 @@ class PathOptimizer:
             and issubclass(cls, optim.Optimizer)
             and cls is not optim.Optimizer
         }
-        checks.optimizer_name(name, optimizer_dict)
+        if name.lower() not in optimizer_dict:
+            raise ValueError(
+                f"Unknown optimizer {name!r}; choose one of {sorted(optimizer_dict)}."
+            )
         self.optimizer = _call_with_config(
             optimizer_dict[name.lower()],
             config,

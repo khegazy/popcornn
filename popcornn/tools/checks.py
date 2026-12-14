@@ -192,22 +192,3 @@ def image_count(raw_images: object) -> None:
             f"Need at least two images, the reactant and the product; got "
             f"{len(raw_images)}."
         )
-
-
-def unsupported_image_type(image_type: type) -> None:
-    """Raise ``ValueError`` for images of a type ``process_images`` cannot handle.
-
-    Parameters
-    ----------
-    image_type : type
-        The type of the first image.
-
-    Raises
-    ------
-    ValueError
-        Always.
-    """
-    raise ValueError(
-        f"Cannot handle images of type {image_type.__name__}; give ase.Atoms, "
-        "lists, a numpy array or a torch tensor."
-    )

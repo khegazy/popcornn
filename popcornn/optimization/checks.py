@@ -175,25 +175,6 @@ def ignored_start_threshold(
         )
 
 
-def optimizer_name(name: str, valid: dict[str, type]) -> None:
-    """Check that ``name`` is an optimizer class of ``torch.optim``.
-
-    Parameters
-    ----------
-    name : str
-        The requested optimizer name.
-    valid : dict of str to type
-        The optimizer classes by lower-case name.
-
-    Raises
-    ------
-    ValueError
-        If the lower-cased ``name`` is not in ``valid``.
-    """
-    if name.lower() not in valid:
-        raise ValueError(f"Unknown optimizer {name!r}; choose one of {sorted(valid)}.")
-
-
 def ts_losses_samples(samples: object | None) -> None:
     """Check that the integrator returned the samples the TS losses need.
 
@@ -259,28 +240,6 @@ def init_loss_finite(loss: torch.Tensor, n_steps: int) -> None:
             "check init_points and the path for NaN or Inf"
         )
         raise ValueError(msg)
-
-
-def init_not_converged(
-    logger: logging.Logger, max_steps: int, loss: float, threshold: float
-) -> None:
-    """Log a warning that the path initialization stopped at ``max_steps`` above the threshold.
-
-    Parameters
-    ----------
-    logger : logging.Logger
-        The caller's logger.
-    max_steps : int
-        The most Adam steps.
-    loss : float
-        The final loss.
-    threshold : float
-        The loss below which the fit counts as converged.
-    """
-    logger.warning(
-        f"Path initialization did not converge after {max_steps} iterations: "
-        f"loss {loss:.3e} is not below {threshold:g}"
-    )
 
 
 def anneal_settings(

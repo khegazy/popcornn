@@ -276,6 +276,9 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
             template=raw_images[0].copy(),  # Atoms.copy leaves out the calculator
         )
     else:
-        checks.unsupported_image_type(image_type)  # always raises
+        raise ValueError(
+            f"Cannot handle images of type {image_type.__name__}; give ase.Atoms, "
+            "lists, a numpy array or a torch tensor."
+        )
 
     return processed_images.to(device)
