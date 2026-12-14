@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from torchani.units import HARTREE_TO_EV
 
+from . import checks
 from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
@@ -57,13 +58,7 @@ class ANI(BasePotential):
             If the images are periodic along any cell vector.
         """
         super().__init__(**kwargs)
-        if self.pbc is not None and self.pbc.any():
-            raise ValueError(
-                "The ani potential passes no cell to the model, so it cannot evaluate "
-                f"periodic images (pbc is {self.pbc.tolist()}). Set pbc False on every "
-                "image (atoms.pbc = False) for a molecule; for a periodic system, use "
-                "a potential that builds periodic neighbors, such as uma."
-            )
+        checks.no_periodic_images("ani", self.pbc)
         self.model = self._load_model(model_path)
 
     def forward(self, positions):

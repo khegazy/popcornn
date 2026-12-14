@@ -7,6 +7,7 @@ from torch_geometric.utils import to_dense_batch
 
 from popcornn.tools import radius_graph
 
+from . import checks
 from .base_potential import BasePotential, PotentialOutput, register_potential
 
 
@@ -63,13 +64,7 @@ class LennardJones(BasePotential):
         """
         super().__init__(**kwargs)
         assert self.n_atoms is not None, "Number of atoms must be defined."
-        if cutoff is None and self.pbc is not None and self.pbc.any():
-            raise ValueError(
-                "lennard_jones needs a cutoff for periodic images: the sum over "
-                "all periodic copies has no finite value without one. Set "
-                "potential_params.cutoff, for example to 3 * sigma as ASE's "
-                "LennardJones calculator does by default."
-            )
+        checks.periodic_cutoff(cutoff, self.pbc)
         self.epsilon = epsilon
         self.sigma = sigma
         self.cutoff = cutoff
