@@ -9,8 +9,6 @@ points the quadrature asks for.
 from __future__ import annotations
 
 import functools
-import math
-import numbers
 from typing import ClassVar
 
 import torch
@@ -20,6 +18,7 @@ from popcornn.loss.terms import _path_gradient, build_loss_terms, evaluate_loss_
 from popcornn.path import SamplesCache
 from popcornn.tools.registry import _call_with_config
 
+from . import checks
 from .envelopes import IntegrationEnvelope
 
 
@@ -325,19 +324,7 @@ class PathIntegrator:
             1.0}}``), or ``integration_envelope`` lacks ``name`` or
             ``strength``.
         """
-        if norm not in ("2", "max"):
-            raise ValueError(f"norm must be the string '2' or 'max'; got {norm!r}.")
-        # Checked here because padaquad also accepts a bool or a numeric string.
-        for key, tol in (
-            ("rtol", rtol),
-            ("atol", atol),
-            ("loss_rtol", loss_rtol),
-            ("loss_atol", loss_atol),
-        ):
-            if isinstance(tol, bool) or not (
-                isinstance(tol, numbers.Real) and math.isfinite(tol) and tol >= 0
-            ):
-                raise ValueError(f"{key} must be a finite number >= 0; got {tol!r}.")
+        checks.integrator_settings(norm, rtol, atol, loss_rtol, loss_atol)
         self.method = method
         self.integrate_gradient = integrate_gradient
         self.atol = atol
@@ -385,20 +372,9 @@ class PathIntegrator:
         # The weighted loss terms. Public, because the TS region loss sets
         # its integrator's terms to its own (see TSRegionLoss.__init__).
         if loss_names is None:
-            ignored = [
-                key
-                for key, value in (
-                    ("loss_scales", loss_scales),
-                    ("loss_kwargs", loss_kwargs),
-                    ("loss_schedulers", loss_schedulers),
-                )
-                if value is not None
-            ]
-            if ignored:
-                raise ValueError(
-                    f"{self.KEY} has {', '.join(ignored)} but no loss_names, "
-                    "so they would be ignored. Set loss_names, or remove them."
-                )
+            checks.ignored_loss_settings(
+                self.KEY, loss_scales, loss_kwargs, loss_schedulers
+            )
             self.terms = []
         else:
             self.terms = build_loss_terms(
@@ -531,28 +507,7 @@ class PathIntegrator:
             returns the wrong shape, or if padaquad rejects the integral (for
             example a NaN or infinite path loss with ``runtime_checks`` on).
         """
-        if not self.terms:
-            raise ValueError(
-                "The integrator has no path losses: set loss_names, "
-                "for example to 'pvre', in integrator_params."
-            )
-        # padaquad resolves device=None to a device with an index (cuda:0), as
-        # torch does for the path's tensors, so the two compare equal.
-        dtype = self.dtype if self.dtype is not None else torch.get_default_dtype()
-        if path.t_init.device != self._solver.device or path.t_init.dtype != dtype:
-            raise ValueError(
-                f"The path is on {path.t_init.device} in {path.t_init.dtype}, but "
-                f"the integrator runs on {self._solver.device} in {dtype}: build "
-                "PathIntegrator with device=path.device and dtype=path.dtype."
-            )
-        if not (
-            float(path.t_init) <= float(t_init) < float(t_final) <= float(path.t_final)
-        ):
-            raise ValueError(
-                f"The integration bounds must satisfy {float(path.t_init):g} <= "
-                f"t_init < t_final <= {float(path.t_final):g}; got "
-                f"t_init={float(t_init)}, t_final={float(t_final)}."
-            )
+        checks.integrate_path_inputs(self, path, t_init, t_final)
         # padaquad wants the bounds as 1-D tensors of shape [1], not 0-d. On the
         # first call their dtype sets the solver's working precision; later
         # calls follow the mesh passed, which has that dtype (see __init__).
