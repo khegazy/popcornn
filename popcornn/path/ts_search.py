@@ -9,10 +9,11 @@ along the path that the search reads.
 
 from __future__ import annotations
 
-import numbers
 from dataclasses import dataclass
 
 import torch
+
+from . import checks
 
 
 @dataclass(frozen=True)
@@ -284,48 +285,9 @@ class TSSearch:
         more on a path with many wiggles. It is split into calls of at most
         ``max_batch`` points.
         """
-        if torch.is_inference_mode_enabled():
-            raise ValueError(
-                "ts_search cannot run under torch.inference_mode(), where the "
-                "autograd derivative that gives the velocities returns zeros: "
-                "call it outside inference mode."
-            )
-        if max_batch is not None and (
-            isinstance(max_batch, bool)
-            or not isinstance(max_batch, numbers.Integral)
-            or max_batch < 1
-        ):
-            raise ValueError(
-                "ts_search: max_batch must be None or an integer >= 1; "
-                f"got {max_batch!r}."
-            )
-        if self.potential is None:
-            raise ValueError(
-                "ts_search needs the potential that gives the energies: attach it "
-                "with path.set_potential(potential) first."
-            )
-        if (samples is None) == (time is None):
-            raise ValueError(
-                "ts_search takes exactly one of samples (the integrator's "
-                "integral.samples) and time (the path parameter values at which "
-                f"to evaluate the path); got {'both' if time is not None else 'neither'}."
-            )
+        checks.ts_search_inputs(self, samples, time, max_batch)
         if time is not None:
             grid = torch.as_tensor(time, device=self.device, dtype=self.dtype).detach()
-            if grid.ndim != 1 or len(grid) < 2:
-                raise ValueError(
-                    "ts_search: time must be a 1-D tensor of at least 2 values of "
-                    f"the path parameter, for example torch.linspace(0, 1, 101); "
-                    f"got shape {tuple(grid.shape)}."
-                )
-            if not torch.isfinite(grid).all():
-                raise ValueError("ts_search: time has NaN or inf values.")
-            if grid.min() < self.t_init.item() or grid.max() > self.t_final.item():
-                raise ValueError(
-                    f"ts_search: time must lie in [{self.t_init.item():g}, "
-                    f"{self.t_final.item():g}]; got values from {grid.min().item():g} "
-                    f"to {grid.max().item():g}."
-                )
             # dE/dt at each point from the forces and velocities, in batches,
             # sorted by t as the integrator's samples are.
             sample_time = grid.sort().values
@@ -341,12 +303,6 @@ class TSSearch:
                 )
             dEdt = torch.cat(slopes)
         else:
-            if not len(samples.time) == len(samples.energies) == len(samples.dEdt):
-                raise ValueError(
-                    "ts_search: samples.time, samples.energies and samples.dEdt "
-                    f"must have the same length; got {len(samples.time)}, "
-                    f"{len(samples.energies)} and {len(samples.dEdt)}."
-                )
             sample_time, dEdt = samples.time, samples.dEdt
         if not torch.isfinite(dEdt).all():
             raise ValueError("ts_search: samples.dEdt has NaN or inf values.")

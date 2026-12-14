@@ -20,6 +20,7 @@ import logging
 from popcornn.potential import CONSTRUCTOR_KEYWORDS
 from popcornn.tools.registry import _call_with_config, _lookup
 
+from . import checks
 from .base_path import BUILTIN_PATHS, PATHS, BasePath, PathOutput, register_path
 from .linear import Linear
 from .mlp import MLP
@@ -102,6 +103,6 @@ def get_path(name, **config):
         f"path {name!r}",
         hidden=CONSTRUCTOR_KEYWORDS,
     )
-    path._check_endpoints()
+    checks.endpoints(path)
     logger.debug("Built path:\n%s", path)
     return path
