@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from . import checks
+
 
 class _ConfigLoader(yaml.SafeLoader):
     """``yaml.SafeLoader`` that also reads exponent-only numbers as floats.
@@ -102,14 +104,7 @@ def import_modules(sources):
             if imported is not None:
                 # The same file again is already imported, which registered its
                 # components; another file with this name would replace it.
-                if (
-                    Path(getattr(imported, "__file__", None) or "").resolve()
-                    != path.resolve()
-                ):
-                    raise ImportError(
-                        f"--import {source!r}: a module named {path.stem!r} is "
-                        "already imported from another file; rename the file."
-                    )
+                checks.shadowed_module(source, path, imported)
                 modules.append(imported)
                 continue
             spec = importlib.util.spec_from_file_location(path.stem, path)

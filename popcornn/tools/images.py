@@ -15,6 +15,8 @@ from ase.io import read
 
 from popcornn.tools import unwrap_atoms
 
+from . import checks
+
 logger = logging.getLogger(__name__)
 
 
@@ -178,11 +180,7 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
         else:
             raise ValueError(f"Cannot handle file type for {raw_images}.")
 
-    if len(raw_images) < 2:
-        raise ValueError(
-            f"Need at least two images, the reactant and the product; got "
-            f"{len(raw_images)}."
-        )
+    checks.image_count(raw_images)
     image_type = type(raw_images[0])
     if image_type in [np.ndarray, list]:
         raw_images = torch.tensor(raw_images, device=device, dtype=dtype)
@@ -278,9 +276,6 @@ def process_images(raw_images, device, dtype, unwrap_positions=True):
             template=raw_images[0].copy(),  # Atoms.copy leaves out the calculator
         )
     else:
-        raise ValueError(
-            f"Cannot handle images of type {image_type.__name__}; give ase.Atoms, "
-            "lists, a numpy array or a torch tensor."
-        )
+        checks.unsupported_image_type(image_type)  # always raises
 
     return processed_images.to(device)
