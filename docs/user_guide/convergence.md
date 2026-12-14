@@ -108,9 +108,9 @@ Which popcornn output is which:
 
 - **Force norm:** the `force` column of the progress table,
   `ts_force_norm` in the stage-end line and the metrics file, and
-  `ts_force_norm` in `BasePath.ts_metrics()`.
-- **fmax:** the path's `ts_force_mag` attribute after a TS search
-  (`reaction_path.path.ts_force_mag`), which no table column shows. For the
+  `ts_force_norm` in `TSResult.metrics()`.
+- **fmax:** `force_mag` of the path's TS after a TS search
+  (`reaction_path.path.ts.force_mag`), which no table column shows. For the
   two-dimensional analytic potentials, which have no atoms, it is the norm
   of the whole force instead.
 - **Neither:** `threshold` and the `grad` column are a {term}`gradient
@@ -118,24 +118,26 @@ Which popcornn output is which:
   force.
 
 **With fixed atoms** the `force` column, `ts_force_norm` and
-`ts_force_mag` leave out the forces on the fixed atoms, as ASE optimizers,
+`ts.force_mag` leave out the forces on the fixed atoms, as ASE optimizers,
 NEB and Sella do: the path never moves the fixed atoms, so the force on
 them can stay large however well the path is converged. The `threshold`
 likewise bounds the force on the free atoms only, because the gradient
 does not depend on the forces on atoms the path never moves (see
-{ref}`sigma-min-calibration`). The structure that `get_ts()` returns
+{ref}`sigma-min-calibration`). The structure that `ts_to_atoms(path.ts)` returns
 carries the `FixAtoms` constraint, so its `get_forces()` returns zero for
 the fixed atoms, and the two numbers can be computed from it as well:
 
 ```python
 import numpy as np
 
-forces = reaction_path.get_ts().get_forces()  # fixed atoms zeroed
+forces = reaction_path.ts_to_atoms(
+    reaction_path.path.ts
+).get_forces()  # fixed atoms zeroed
 force_norm = np.linalg.norm(forces)  # ts_force_norm; compare with F2_target
-fmax = np.linalg.norm(forces, axis=1).max()  # ts_force_mag; NEB or Sella fmax
+fmax = np.linalg.norm(forces, axis=1).max()  # ts.force_mag; NEB or Sella fmax
 ```
 
-Only `path.ts_force`, the raw force of the potential at the TS, still
+Only `path.ts.force`, the raw force of the potential at the TS, still
 includes the fixed atoms.
 
 (choosing-threshold)=

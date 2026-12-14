@@ -59,7 +59,7 @@ reaction_path.optimize_path(
     {"potential_params": {"name": "repel"}, ...},  # geodesic interpolation
     {"potential_params": {"calculator": calc}, ...},  # the TS-finding stage
 )
-ts = reaction_path.get_ts()  # ts.calc is calc
+ts = reaction_path.ts_to_atoms(reaction_path.path.ts)  # ts.calc is calc
 ```
 
 A calculator is a Python object, so it cannot be given in a YAML file; there, use the potential's `name` and keys as before. The two ways can be mixed: a stage by name, such as `repel`, followed by a stage on a calculator.
@@ -74,7 +74,7 @@ With a calculator, `potential_params` takes no other key. popcornn hands the cal
 
 **What popcornn does not do to your calculator.** It does not copy it, retrain it, or change its settings: the model's weights never join the path's parameters, and the calculator's model runs in its own precision and on its own device, with the positions converted to them and the results converted back. The calculator's `results` afterwards are those of the last structure it evaluated.
 
-**The TS comes back with the calculator.** {meth}`~popcornn.Popcornn.get_ts` attaches the calculator of the last stage to the TS and computes the energy and forces there, so `ts.get_potential_energy()`, `ts.get_forces()`, `ase.io.write` and a saddle-point optimizer all use it directly. An ASE calculator holds the results of its last call only: ASE recomputes them when you ask the TS again after using the calculator on another structure, but `ase.io.write` reads them as they are, so write the TS before you use the calculator elsewhere, or call `ts.get_potential_energy()` again first. A last stage given by `name` returns the TS with its energy and forces frozen in a `SinglePointCalculator`, as before.
+**The TS comes back with the calculator.** {meth}`~popcornn.Popcornn.ts_to_atoms` attaches the calculator of the last stage to the TS and computes the energy and forces there, so `ts.get_potential_energy()`, `ts.get_forces()`, `ase.io.write` and a saddle-point optimizer all use it directly. An ASE calculator holds the results of its last call only: ASE recomputes them when you ask the TS again after using the calculator on another structure, but `ase.io.write` reads them as they are, so write the TS before you use the calculator elsewhere, or call `ts.get_potential_energy()` again first. A last stage given by `name` returns the TS with its energy and forces frozen in a `SinglePointCalculator`, as before.
 
 (built-in-analytic-potentials)=
 ## Built-in analytic and pair potentials

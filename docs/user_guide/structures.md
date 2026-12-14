@@ -272,14 +272,14 @@ not move at all. Three consequences:
   the path is converged. The TS force that popcornn reports leaves them
   out, as ASE does: the `force` column of the progress table and the
   stage-end `ts_force_norm` are the Euclidean norm of the force over the
-  coordinates of the free atoms, and `ts_force_mag` is the largest force on
-  any free atom. Only `path.ts_force`, the raw force of the potential at
+  coordinates of the free atoms, and `ts.force_mag` is the largest force on
+  any free atom. Only `path.ts.force`, the raw force of the potential at
   the TS, includes them.
 - The convergence `threshold` likewise sees only the free atoms: it bounds
   the force on the free atoms (see {ref}`force-norm` for which number to
   compare with your target).
 - The constraint is copied to every structure popcornn returns, so
-  `get_ts().get_forces()` returns zero force on the fixed atoms, as ASE does
+  `ts_to_atoms(path.ts).get_forces()` returns zero force on the fixed atoms, as ASE does
   for any structure with `FixAtoms`.
 
 (tags-charge-and-spin)=

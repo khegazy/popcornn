@@ -68,7 +68,8 @@ converged = run.optimize_path(
         },
     }
 )
-ts = run.get_ts()  # the transition state (a dict; ase.Atoms for atoms)
+ts = run.path.ts  # the transition state: ts.found, ts.positions, ts.energy, ...
+# for ase.Atoms images, run.ts_to_atoms(ts) returns it as an ase.Atoms
 path = run.get_discrete_path()  # 101 points along the path
 ```
 

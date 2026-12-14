@@ -36,7 +36,7 @@ run.optimize_path(
         "optimizer_params": adam,
     },
 )
-ts = run.get_ts()  # the transition state, as an ase.Atoms
+ts = run.ts_to_atoms(run.path.ts)  # the transition state, as an ase.Atoms
 ```
 
 From `ase.Atoms` with your own ASE calculator of UMA, MACE or NewtonNet attached, one call runs the same two stages on it, and the TS comes back with the calculator attached:

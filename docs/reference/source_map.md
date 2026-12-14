@@ -8,7 +8,7 @@ what it exports.
 | --- | --- |
 | `popcornn.py` | The {class}`~popcornn.Popcornn` class. `Popcornn.__init__` builds the path, and `Popcornn._optimize` builds a stage's potential, integrator and optimizer and runs its iterations. |
 | `recipe.py` | {func}`~popcornn.default_stages` and {func}`~popcornn.find_ts`, the ready-made stages and the one-call TS search for ASE users. |
-| `path/` | The path representations. `base_path.py` has `BasePath`, `PathOutput` and `register_path`, and also the TS search, `BasePath.ts_search`; `linear.py`, `mlp.py`, `planted_softmax.py` and `soft_one_hot.py` have one built-in path each; `get_path` is in `__init__.py`. |
+| `path/` | The path representations. `base_path.py` has `BasePath`, `PathOutput` and `register_path`; `ts_search.py` has the TS search, `TSSearch` (which `BasePath` inherits), its result `TSResult` and the `SamplesCache` that it reads; `linear.py`, `mlp.py`, `planted_softmax.py` and `soft_one_hot.py` have one built-in path each; `get_path` is in `__init__.py`. |
 | `potential/` | The potentials. `base_potential.py` has `BasePotential`, `PotentialOutput` and `register_potential`; one file per built-in potential; `calculator.py` has the checks on your own ASE calculator; `get_potential` is in `__init__.py`. |
 | `loss/` | The path losses and the TS losses. `base_loss.py` has `BaseLoss` and `register_loss`; `pvre.py`, `vre.py`, `geodesic.py`, `energy.py` and `force.py` have the built-in path losses; `terms.py` builds and sums weighted losses; `ts_time.py` and `ts_region.py` have the two TS losses. |
 | `integrator/` | `path_integrator.py`: `PathIntegrator` integrates the weighted path losses along the path. |
@@ -41,9 +41,11 @@ Where to find:
   (`integrate_gradient: true`, and `integrate_path` stores the integrated
   gradient in each parameter's `.grad`) or the loss with its autograd graph
   (`false`, and padaquad calls `.backward()` on it).
-- **The TS search.** `BasePath.ts_search` in `path/base_path.py`. It reads
+- **The TS search.** `TSSearch.ts_search` in `path/ts_search.py`, the
+  `BasePath.ts_search` method. It reads
   the energies that `integrate_path` recorded at its quadrature points (a
-  `SamplesCache`), and `PathOptimizer.optimization_step` calls it after
+  `SamplesCache`), or evaluates the path at the points you give it, stores
+  the result as `path.ts` (a `TSResult`), and `PathOptimizer.optimization_step` calls it after
   every integral.
 - **Schedules.** `optimization/scheduler.py`: `build_scheduler` builds a
   scheduler from its settings dict, `ScheduledValue` holds a number that a

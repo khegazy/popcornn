@@ -6,7 +6,7 @@ entry is a short diagnosis; follow its link for the details and the fix.
 ## No transition state found
 
 **Symptom:** the stage-end line shows `barrier=—`, `run.py` warns
-`No transition state found`, or `get_ts()` raises `ValueError`.
+`No transition state found`, or `ts_to_atoms()` raises `ValueError`.
 
 - **Every row shows "—" in `barrier` and `peaks`.** The last stage ran
   with `track_ts: false`. See {ref}`when-there-is-no-ts`.

@@ -51,3 +51,21 @@ name (see {ref}`adding-your-own-path-representation`).
    ~popcornn.path.base_path.PATHS
    ~popcornn.path.base_path.BUILTIN_PATHS
 ```
+
+## The TS search
+
+`BasePath` inherits the TS search, {meth}`~popcornn.path.BasePath.ts_search`,
+from {class}`~popcornn.path.TSSearch`. It stores its result as `path.ts`, a
+{class}`~popcornn.path.TSResult`, and reads a
+{class}`~popcornn.path.SamplesCache` of energies along the path, which the
+integrator records, or evaluates the path at the values of `t` that you give it
+(see {ref}`how-the-ts-is-found`).
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+
+   ~popcornn.path.TSSearch
+   ~popcornn.path.TSResult
+   ~popcornn.path.SamplesCache
+```

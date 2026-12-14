@@ -134,8 +134,8 @@ variables, because each one is already available:
 
 - The energy and forces at the TS are `energies` and `forces` in the TS
   loss, which evaluates the path at $t_\text{TS}$. These carry the
-  gradient; the copies the TS search stores (`path.ts_energy`,
-  `path.ts_force`) do not.
+  gradient; the copies the TS search stores (`path.ts.energy`,
+  `path.ts.force`) do not.
 - The forward barrier $E_\text{TS} - E_\text{R}$ is
   `energies - reactant_energy`, and the reverse barrier is
   `energies - product_energy`.
@@ -607,10 +607,12 @@ cannot be registered, and a class that does not subclass `BasePath` raises
 on request, its {term}`velocity` $\mathrm{d}x/\mathrm{d}t$ (by autograd)
 and the attached potential's energies and forces; positions are wrapped
 into the cell for periodic systems; and `ts_search` locates the transition
-state. After a search it sets `ts_time`, `ts_energy`, `ts_force`,
-`ts_force_mag`, `barrier` and `endpoint_energies` on the path (all None
-when the path has no TS) and `n_peaks`; the progress table, the TS losses
-and `Popcornn.get_ts()` read these fields. See {ref}`how-the-ts-is-found`.
+state. After a search, `path.ts` (a {class}`~popcornn.path.TSResult`: `found`,
+`time`, `positions`, `velocities`, `energy`, `force`, `force_mag`,
+`barrier`, `endpoint_energies` and `n_peaks`; all but `found` and
+`n_peaks` are None when the path has no TS) holds the result; the progress
+table, the TS losses and `Popcornn.ts_to_atoms()` read it. See
+{ref}`how-the-ts-is-found`.
 
 ### Errors you may see
 

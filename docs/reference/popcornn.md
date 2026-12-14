@@ -3,7 +3,7 @@
 {class}`~popcornn.Popcornn` is the entry point: build it from the images and
 `path_params`, call {meth}`~popcornn.Popcornn.optimize_path` with one dict per
 stage, and read the result with {meth}`~popcornn.Popcornn.get_discrete_path`
-and {meth}`~popcornn.Popcornn.get_ts`. The keys of the constructor and of a
+and {meth}`~popcornn.Popcornn.ts_to_atoms`. The keys of the constructor and of a
 stage are documented on the {doc}`/configuration` page.
 {func}`~popcornn.find_ts` does all of this in one call for `ase.Atoms` with
 an ASE calculator attached, running the stages of

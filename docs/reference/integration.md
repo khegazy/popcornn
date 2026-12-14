@@ -11,7 +11,6 @@ stage from the stage's `integrator_params`.
    :toctree: generated
 
    ~popcornn.integrator.PathIntegrator
-   ~popcornn.integrator.SamplesCache
 ```
 
 ## Integration envelope

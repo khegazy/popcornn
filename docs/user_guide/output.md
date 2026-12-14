@@ -232,18 +232,24 @@ fewer points if that call runs out of memory.
 
 {func}`~popcornn.find_ts` returns the path already evaluated this way: each `ase.Atoms` carries its own energy and forces, computed by your calculator, in a `SinglePointCalculator`, so `[atoms.get_potential_energy() for atoms in path]` is the energy profile and `ase.io.write` saves it with the structures.
 
-**{meth}`~popcornn.Popcornn.get_ts`** returns the
-{term}`transition state` found at the end of the last stage, evaluated on
-the last stage's potential. The `ase.Atoms` holds the energy and forces (eV
+**`reaction_path.path.ts`** holds the
+{term}`transition state` found at the end of the last stage, as a
+{class}`~popcornn.path.TSResult`: `found` (False when there is none), and
+`time`, `positions`, `velocities` ($\mathrm{d}x/\mathrm{d}t$), `energy`, `force`, `force_mag`,
+`force_norm`, `barrier`, `endpoint_energies` and `n_peaks`, as tensors in
+the shapes that {ref}`how-the-ts-is-found` lists. For bare-coordinate images
+read these fields directly, for example `path.ts.positions`.
+
+**{meth}`~popcornn.Popcornn.ts_to_atoms`** turns a `TSResult` of atomic
+images, such as `reaction_path.path.ts`, into an `ase.Atoms`. The `ase.Atoms` holds the energy and forces (eV
 and eV/Å for most atomistic potentials; see {ref}`units`), so
 `atoms.get_potential_energy()` and `atoms.get_forces()` work. When the last stage took your ASE calculator ({confval}`potential_params.calculator`), the calculator itself is attached, with its energy and forces computed at the TS, so the TS can go straight to a saddle-point optimizer (see {ref}`your-own-ase-calculator`); otherwise they are frozen in a `SinglePointCalculator`. Its ASE velocities are set to
 $\mathrm{d}x/\mathrm{d}t$, the derivative of the positions along the path,
 which is not a physical velocity; ASE stores velocities as momenta (mass
 times velocity), so the `momenta` column of an XYZ file written from it
-has no physical meaning. For bare-coordinate images, it returns a dict of
-lists with the keys `ts_time`, `ts_positions`, `ts_energies`,
-`ts_velocities` and `ts_forces`. `get_ts()` raises `ValueError` when there
-is no TS: the path has no energy peak between the endpoints that is higher
+has no physical meaning. `ts_to_atoms` raises `ValueError` for bare-coordinate
+images, and when there
+is no TS (`ts.found` is False): the path has no energy peak between the endpoints that is higher
 than both, the last stage ran with `track_ts` off, or `optimize_path` has
 not run.
 
@@ -262,7 +268,7 @@ To write them yourself:
 from ase.io import write
 
 write("path.xyz", reaction_path.get_discrete_path())
-write("ts.xyz", reaction_path.get_ts())
+write("ts.xyz", reaction_path.ts_to_atoms(reaction_path.path.ts))
 ```
 
 Open the xyz files in any molecular viewer (ASE's GUI, VMD, Avogadro,
@@ -280,5 +286,5 @@ passes the config's `initialization_params` to
 | File | Written when | Contents |
 | --- | --- | --- |
 | `popcornn_path.xyz` | images are `ase.Atoms` | The 101 structures of `get_discrete_path()`, positions only. |
-| `popcornn_ts.xyz` | images are `ase.Atoms` and a TS was found | The structure of `get_ts()`, with its energy and forces. Without a TS, `run.py` warns and writes no file. |
+| `popcornn_ts.xyz` | images are `ase.Atoms` and a TS was found | The structure of `ts_to_atoms(path.ts)`, with its energy and forces. Without a TS, `run.py` warns and writes no file. |
 | `popcornn_path.pdf` | images are two-dimensional coordinates | The path drawn on the contours of the potential, with the TS marked when one was found. |

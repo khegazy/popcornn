@@ -40,7 +40,7 @@ converged = reaction_path.optimize_path(
         "num_optimizer_iterations": 1000,
     }
 )
-ts = reaction_path.path.ts_metrics()  # the barrier and TS force of the stage-end line
+ts = reaction_path.path.ts.metrics()  # the barrier and TS force of the stage-end line
 print(converged, ts["barrier"], ts["ts_force_norm"])
 ```
 
@@ -73,7 +73,7 @@ from popcornn import Popcornn
 reaction_path = Popcornn(images="my_reaction.xyz", path_params={"name": "mlp"})
 converged = reaction_path.optimize_path(
     {
-        # Or {"calculator": calc}, your own ASE calculator, which get_ts attaches.
+        # Or {"calculator": calc}, your own ASE calculator, which ts_to_atoms attaches.
         "potential_params": {
             "name": "uma",
             "model_name": "uma-s-1p1",
@@ -86,7 +86,9 @@ converged = reaction_path.optimize_path(
         },
     }
 )
-ts = reaction_path.get_ts()  # ase.Atoms with energy and forces
+ts = reaction_path.ts_to_atoms(
+    reaction_path.path.ts
+)  # ase.Atoms with energy and forces
 path = reaction_path.get_discrete_path()  # list of ase.Atoms, positions only
 ```
 
@@ -146,11 +148,12 @@ same atoms in the same order; for UMA `omol`, set `charge` and `spin`
 | Output | What it is |
 | --- | --- |
 | `optimize_path(...)` return value, also `reaction_path.converged` | One bool per stage: True if the convergence check ended the stage. Not proof of a TS. |
-| `reaction_path.get_ts()` | The TS of the last stage's final path, on its potential: `ase.Atoms` with energy and forces (or a dict for bare coordinates); when the last stage took your ASE calculator, that calculator is attached. Raises `ValueError` without a TS. |
+| `reaction_path.path.ts` | The TS of the last stage's final path, a {class}`~popcornn.path.TSResult`: `found`, and tensors `time`, `positions`, `velocities` (dx/dt), `energy`, `force`, `force_mag`, `force_norm`, `barrier`, `endpoint_energies`, and the int `n_peaks`. `found` is False without a TS. |
+| `reaction_path.ts_to_atoms(ts)` | A `TSResult`, such as `reaction_path.path.ts`, as `ase.Atoms` with energy and forces (images that are `ase.Atoms` only); when the last stage took your ASE calculator, that calculator is attached. Raises `ValueError` without a TS. |
 | `reaction_path.get_discrete_path()` | The path at evenly spaced `t`, positions only. |
 | `reaction_path.path(t, return_energies=True)` | Energies (and forces) anywhere on the path, on the last stage's potential. |
-| `reaction_path.path.ts_metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.path.BasePath.ts_metrics`). |
-| `reaction_path.path.ts_force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
+| `reaction_path.path.ts.metrics()` | A dict with the `barrier`, `ts_force_norm`, `ts_time` and `n_peaks` of the last TS search, the values of the stage-end line ({meth}`~popcornn.path.TSResult.metrics`). |
+| `reaction_path.path.ts.force_mag` | fmax at the TS, a tensor (`ts_force_norm` is the norm over all coordinates; fixed atoms are left out of both; {ref}`force-norm`). |
 | Progress table (stdout) | One row per iteration; `grad` is the gradient norm, not a force. |
 | `<log_path>/stage_<i>_metrics.jsonl` | One JSON line per iteration with every logged value. |
 | `popcornn_path.xyz`, `popcornn_ts.xyz`, `popcornn_path.pdf` | The files `examples/run.py` writes. |
@@ -163,7 +166,7 @@ Details: {ref}`output-structures`, {ref}`progress-table`,
 | Error | Usual meaning | Read |
 | --- | --- | --- |
 | `TypeError: ... got an unexpected keyword argument '<key>'` | A misspelled key in any section of the configuration, raised by `Popcornn(...)` or when a stage is built. A `ts_region_loss` without `window` also raises `TypeError`. | {ref}`configuration-reference` |
-| `ValueError` from `get_ts()` | No TS: the last stage ran with `track_ts: false`, or the path has no peak above both endpoints. | {ref}`when-there-is-no-ts` |
+| `ValueError` from `ts_to_atoms()` | No TS: the last stage ran with `track_ts: false`, or the path has no peak above both endpoints. | {ref}`when-there-is-no-ts` |
 | `ValueError` when images are read | The images differ in atoms, cell, `pbc`, constraints, tags, charge or spin, or use an unsupported constraint or file ending. | {doc}`../user_guide/structures` |
 | `ValueError` about schedules with no end step | A schedule never stops changing; set `start_threshold_after`. | {ref}`convergence-waits-for-the-schedules` |
 | `ValueError` for a TS loss | The stage runs with `track_ts` off. | {ref}`transition-state-losses` |
