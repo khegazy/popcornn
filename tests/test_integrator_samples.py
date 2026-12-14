@@ -14,8 +14,9 @@ import inspect
 import pytest
 import torch
 
-from popcornn.integrator import PathIntegrator, SamplesCache
+from popcornn.integrator import PathIntegrator
 from popcornn.loss import evaluate_loss_sum
+from popcornn.path import SamplesCache
 from tests import CHEAP_TOLERANCES, IMAGES_DIR, TEST_SEED, make_path, starting_mesh
 
 

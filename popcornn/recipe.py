@@ -329,7 +329,7 @@ def find_ts(
             _check_endpoint(name, endpoint, calculator)
 
     converged = reaction_path.optimize_path(*stages)
-    found = reaction_path.path.ts_time is not None
+    found = reaction_path.path.ts.found
     with reaction_path._log_outputs():
         if not found:
             logger.warning(
@@ -340,7 +340,7 @@ def find_ts(
                 "see 'When there is no TS' in the user guide."
             )
         elif not converged[-1]:
-            force = reaction_path.path.ts_metrics()["ts_force_norm"]
+            force = reaction_path.path.ts.metrics()["ts_force_norm"]
             logger.warning(
                 f"The TS stage ran all {num_optimizer_iterations} iterations "
                 "without reaching its threshold (TS force norm "
@@ -354,8 +354,8 @@ def find_ts(
     path = _path_frames(reaction_path, calculator)
     if not found:
         return None, path
-    ts = reaction_path.get_ts()
-    # get_ts stores dx/dt, the path's tangent, as velocities; ASE would read
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
+    # ts_to_atoms stores dx/dt, the path's tangent, as velocities; ASE would read
     # them as physical velocities (and write them as momenta), so drop them.
     ts.set_momenta(None)
     return ts, path

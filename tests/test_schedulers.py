@@ -962,7 +962,7 @@ def test_two_scheduled_terms_reach_the_integrated_function(potential, shape):
         x = min(k, total) / total
         up = x if shape == "linear" else (1 - math.cos(math.pi * x)) / 2
         optimizer.optimization_step(update_path=False)
-        result = integrator.integral_output
+        result = integrator.integral
         out = path(result.nodes, return_velocities=True, return_forces=True)
         v, f = out.velocities, out.forces
         expected = (1 - up) * (v * f).sum(-1, keepdim=True).abs() + up * (
@@ -1284,7 +1284,7 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
     does not change, not that its integrals are accurate. Returns the final
     path at 101 times
     (time, positions, velocities, energies, forces) and its TS
-    (``Popcornn.get_ts``), as lists.
+    (``path.ts``, each with a leading axis of length 1), as lists.
     """
     ramp = {"name": "anneal", "total_iters": 124, "shape": shape}
     reaction_path = mb_popcornn(
@@ -1309,13 +1309,18 @@ def benchmark_run(shape: str, potential: str) -> dict[str, list]:
     out = reaction_path.path(
         time, return_velocities=True, return_energies=True, return_forces=True
     )
+    ts = reaction_path.path.ts
     return {
         "time": time.tolist(),
         "positions": out.positions.tolist(),
         "velocities": out.velocities.tolist(),
         "energies": out.energies.tolist(),
         "forces": out.forces.tolist(),
-        **reaction_path.get_ts(output_ase_atoms=False),
+        "ts_time": [ts.time.item()],
+        "ts_positions": ts.positions[None].tolist(),
+        "ts_energies": ts.energy[None].tolist(),
+        "ts_velocities": ts.velocities[None].tolist(),
+        "ts_forces": ts.force[None].tolist(),
     }
 
 

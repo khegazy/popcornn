@@ -11,50 +11,16 @@ from __future__ import annotations
 import functools
 import math
 import numbers
-from dataclasses import dataclass
 from typing import ClassVar
 
 import torch
 from padaquad import adaptive_quadrature
 
 from popcornn.loss.terms import _path_gradient, build_loss_terms, evaluate_loss_sum
+from popcornn.path import SamplesCache
 from popcornn.tools.registry import _call_with_config
 
 from .envelopes import IntegrationEnvelope
-
-
-@dataclass(frozen=True)
-class SamplesCache:
-    """The energy and its derivative along the path at the points of an integral.
-
-    ``PathIntegrator.integrate_path`` records them, with ``track_ts`` on,
-    from the same evaluations of the path and potential that gave the
-    gradient, so the TS search (``BasePath.ts_search``) that reads them
-    costs no extra evaluation. They are the points of the quadrature panels
-    the integral accepted, sorted by ``t``; points of panels it split are
-    not kept. With the Gauss–Kronrod methods every point lies inside its
-    panel, so ``t = 0`` and ``t = 1`` are not among them.
-
-    Parameters
-    ----------
-    time : torch.Tensor
-        The path parameter ``t`` of each point, shape ``[N]``.
-    energies : torch.Tensor
-        The energy at each point, shape ``[N, 1]`` (eV for atomic systems).
-    dEdt : torch.Tensor
-        The derivative of the energy along the path,
-        ``dE/dt = -F · dx/dt`` summed over coordinates, shape ``[N]`` (eV
-        per unit ``t``).
-
-    Notes
-    -----
-    When the integral kept no points, all three are empty tensors of shape
-    ``[0]``.
-    """
-
-    time: torch.Tensor
-    energies: torch.Tensor
-    dEdt: torch.Tensor
 
 
 class PathIntegrator:
@@ -412,7 +378,7 @@ class PathIntegrator:
         # batch size) that the main and loss solvers returned last. Each call
         # starts from its solver's state, since padaquad keeps nothing between
         # calls.
-        self.integral_output = None
+        self.integral = None
         self._state = None
         self._loss_state = None
 
@@ -553,7 +519,7 @@ class PathIntegrator:
               the points of the integral when ``track_ts`` is on; None
               otherwise.
 
-            The result is also stored as ``self.integral_output``.
+            The result is also stored as ``self.integral``.
 
         Raises
         ------
@@ -634,7 +600,9 @@ class PathIntegrator:
             )
             tracked = None
             if self.track_ts:
-                dEdt = -torch.sum(variables["forces"] * variables["velocities"], dim=-1)
+                dEdt = SamplesCache.energy_slope(
+                    variables["forces"], variables["velocities"]
+                )
                 tracked = (variables["energies"], dEdt)
             return loss, tracked
 
@@ -752,7 +720,7 @@ class PathIntegrator:
                     p.grad = earlier
             raise
 
-        integral_output = result
+        integral = result
 
         # Put this call's flat gradient into .grad (one entry per trainable
         # parameter). The optimizer reads .grad in both modes, but the source
@@ -784,21 +752,21 @@ class PathIntegrator:
             for p, earlier in zip(params, earlier_grads, strict=True):
                 if earlier is not None:
                     p.grad = earlier if p.grad is None else earlier + p.grad
-        integral_output.grad_integral = flat
+        integral.grad_integral = flat
 
         # The norm of this call's gradient, which PathOptimizer's convergence
         # check reads.
-        integral_output.grad_norm = self._vector_norm(flat)
+        integral.grad_norm = self._vector_norm(flat)
 
         if self.track_ts:
-            integral_output.samples = self._samples_from_result(result)
+            integral.samples = self._samples_from_result(result)
         else:
-            integral_output.samples = None
+            integral.samples = None
 
         # .loss is the integral of L when track_loss is on, else None. padaquad
         # fills result.loss itself, so it is always overwritten here.
         if not self.track_loss:
-            integral_output.loss = None
+            integral.loss = None
         elif self.integrate_gradient:
             # The main integral was of the gradient, not the loss, so run a
             # separate detached loss integral on the loss solver, at its own
@@ -822,14 +790,14 @@ class PathIntegrator:
                 take_gradient=False,
                 **memory_options,
             )
-            integral_output.loss = loss_result.integral.detach()  # [1]
+            integral.loss = loss_result.integral.detach()  # [1]
         else:
             # The main integral was the loss integral, so the loss is already known.
-            integral_output.loss = result.integral.detach()  # [1]
+            integral.loss = result.integral.detach()  # [1]
 
-        self.integral_output = integral_output
+        self.integral = integral
         self._n_integrals += 1
-        return integral_output
+        return integral
 
     def _vector_norm(self, flat: torch.Tensor) -> torch.Tensor:
         """Reduce a flat gradient to one number with this integrator's ``norm``.

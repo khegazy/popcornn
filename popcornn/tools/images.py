@@ -62,7 +62,7 @@ class Images:
         a warning). The structures popcornn returns carry the charge and the
         spin in ``info`` only when the images set them.
     template : ase.Atoms or None
-        A copy of the first image as given, without its calculator: its ``info``, per-atom arrays (such as initial magnetic moments) and constraints are kept as they are, with no defaults filled in. An ASE calculator given as a stage's potential is handed copies of it with only the positions changed, and :meth:`Popcornn.get_ts <popcornn.Popcornn.get_ts>` returns the TS built from it, so that the calculator sees the structure you would give it yourself. None for bare coordinates.
+        A copy of the first image as given, without its calculator: its ``info``, per-atom arrays (such as initial magnetic moments) and constraints are kept as they are, with no defaults filled in. An ASE calculator given as a stage's potential is handed copies of it with only the positions changed, and :meth:`Popcornn.ts_to_atoms <popcornn.Popcornn.ts_to_atoms>` returns the TS built from it, so that the calculator sees the structure you would give it yourself. None for bare coordinates.
     """
 
     image_type: type

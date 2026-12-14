@@ -259,9 +259,22 @@ def test_stage_with_calculator_follows_the_potential_by_name(
         np.array(reference.get_discrete_path(output_ase_atoms=False)),
         atol=1e-12,
     )
-    ts = reaction_path.get_ts()
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert ts.calc is calc
-    np.testing.assert_allclose(ts.positions, reference.get_ts().positions, atol=1e-12)
+    # The positions and dx/dt are the search's stored ones; the calculator
+    # computes the energy afresh, with the same function as popcornn's.
+    stored = reaction_path.path.ts
+    np.testing.assert_array_equal(ts.positions, stored.positions.numpy().reshape(-1, 3))
+    np.testing.assert_allclose(
+        ts.get_velocities(),
+        stored.velocities.numpy().reshape(-1, 3),
+        rtol=1e-12,
+        atol=0,
+    )
+    assert ts.get_potential_energy() == pytest.approx(stored.energy.item(), abs=1e-10)
+    np.testing.assert_allclose(
+        ts.positions, reference.ts_to_atoms(reference.path.ts).positions, atol=1e-12
+    )
     # The calculator's results are those of the returned TS.
     expected = ts.copy()
     expected.calc = native_lennard_jones()
@@ -273,10 +286,10 @@ def test_stage_with_calculator_follows_the_potential_by_name(
     )
 
 
-def test_get_ts_without_calculator_keeps_single_point_results(
+def test_ts_to_atoms_without_calculator_keeps_single_point_results(
     cheap_integrator_params, native_lennard_jones
 ):
-    """A last stage given by name returns the TS with frozen results, as before."""
+    """A last stage given by name returns the TS with frozen results (a ``SinglePointCalculator``)."""
     reaction_path = Popcornn(
         images=LJ13, path_params=PATH, device="cpu", dtype="float64", quiet=True
     )
@@ -287,7 +300,9 @@ def test_get_ts_without_calculator_keeps_single_point_results(
         ),
         _stage(cheap_integrator_params, {"name": "lennard_jones"}, **settings),
     )
-    assert isinstance(reaction_path.get_ts().calc, SinglePointCalculator)
+    assert isinstance(
+        reaction_path.ts_to_atoms(reaction_path.path.ts).calc, SinglePointCalculator
+    )
 
 
 def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params, native_lennard_jones):
@@ -310,7 +325,7 @@ def test_ts_is_a_copy_of_the_first_image(cheap_integrator_params, native_lennard
     reaction_path.optimize_path(
         _stage(cheap_integrator_params, {"calculator": calc}, integrate_gradient=False)
     )
-    ts = reaction_path.get_ts()
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert ts.calc is calc
     assert ts.info == {"note": "mine"}
     np.testing.assert_array_equal(ts.get_initial_magnetic_moments(), 0.5)
@@ -339,7 +354,7 @@ def test_written_ts_holds_its_own_energy(
             integrate_gradient=False,
         )
     )
-    ts = reaction_path.get_ts()
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     write(tmp_path / "ts.xyz", ts)
     expected = ts.copy()
     expected.calc = native_lennard_jones()
@@ -537,7 +552,7 @@ def test_mace_calculator_runs_natively(cheap_integrator_params):
             "num_optimizer_iterations": 1,
         }
     )
-    assert reaction_path.get_ts().calc is calc
+    assert reaction_path.ts_to_atoms(reaction_path.path.ts).calc is calc
 
 
 def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
@@ -581,7 +596,7 @@ def test_newtonnet_calculator_runs_natively(cheap_integrator_params):
             "num_optimizer_iterations": 1,
         }
     )
-    assert reaction_path.get_ts().calc is calc
+    assert reaction_path.ts_to_atoms(reaction_path.path.ts).calc is calc
     assert [p.requires_grad for p in weights] == requires_grad
     assert all(p.grad is None for p in weights)
     _check_name_route(

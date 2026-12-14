@@ -109,7 +109,7 @@ class BasePotential(nn.Module):
     Attributes
     ----------
     calculator : ase.calculators.calculator.BaseCalculator or None
-        The user's ASE calculator that the potential evaluates, when it was built from one (``potential_params: {calculator: calc}``); :meth:`Popcornn.get_ts <popcornn.Popcornn.get_ts>` attaches it to the TS. None, the class default, for a potential built by name.
+        The user's ASE calculator that the potential evaluates, when it was built from one (``potential_params: {calculator: calc}``); :meth:`Popcornn.ts_to_atoms <popcornn.Popcornn.ts_to_atoms>` attaches it to the TS. None, the class default, for a potential built by name.
     """
 
     calculator = None

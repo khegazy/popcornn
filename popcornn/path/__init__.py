@@ -7,7 +7,10 @@ when to use each. The path classes need no optional packages, so importing
 this package imports them all, and they can be imported from it, as in
 ``from popcornn.path import MLP``. So can the base class
 :class:`~popcornn.path.BasePath`, which your own path subclasses, and
-:class:`~popcornn.path.PathOutput`, which a path returns.
+:class:`~popcornn.path.PathOutput`, which a path returns. The TS search that
+every path inherits is in :class:`~popcornn.path.TSSearch`; it reads a
+:class:`~popcornn.path.SamplesCache` and returns a
+:class:`~popcornn.path.TSResult`.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from .linear import Linear
 from .mlp import MLP
 from .planted_softmax import PlantedSoftmax
 from .soft_one_hot import SoftOneHot
+from .ts_search import SamplesCache, TSResult, TSSearch
 
 logger = logging.getLogger(__name__)
 

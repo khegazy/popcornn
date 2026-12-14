@@ -224,18 +224,18 @@ class TSRegionLoss(_TSLoss):
         )
 
     def _bounds(self, path, samples) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return the bounds ``(t_i, t_f)`` of the window around ``path.ts_time``.
+        """Return the bounds ``(t_i, t_f)`` of the window around ``path.ts.time``.
 
         Implements the definitions of ``window`` (see ``__init__``). It
         reads this step's TS fields (set by the step's one ``ts_search``)
         and samples, and never searches for a TS itself. Every definition
-        gives ``t_init <= t_i < ts_time < t_f <= t_final``, with ``t_init``
+        gives ``t_init <= t_i < ts.time < t_f <= t_final``, with ``t_init``
         and ``t_final`` the path's ends, which ``ts_search`` uses too.
 
         Parameters
         ----------
         path : BasePath
-            The path, with a TS (``path.ts_time`` is not None).
+            The path, with a TS (``path.ts.found``).
         samples : SamplesCache
             This step's samples, sorted by ``t``.
 
@@ -245,7 +245,7 @@ class TSRegionLoss(_TSLoss):
             ``t_i`` and ``t_f``, detached 0-d tensors.
         """
         window = self.window
-        ts_time = path.ts_time.detach()
+        ts_time = path.ts.time.detach()
         ends = (path.t_init.reshape(()), path.t_final.reshape(()))
         if window["name"] == "fixed":
             h = window["half_width"]
@@ -270,13 +270,13 @@ class TSRegionLoss(_TSLoss):
         # energies have shape [N, 1] (the path checks the potential's energies).
         energy = samples.energies[:, 0]
         energies = (energy[below].flip(0), energy[above])
-        ts_energy = path.ts_energy.to(energy)
+        ts_energy = path.ts.energy.to(energy)
         if window["name"] == "energy":
             delta = window["delta_energy"]
         else:
             # The smaller of the two barriers, from the energies ts_search
             # compared the TS with; positive since the TS is above both.
-            gap = path.ts_energy - path.endpoint_energies.max()
+            gap = path.ts.energy - path.ts.endpoint_energies.max()
             delta = window["fraction"] * gap.to(energy)
         threshold = ts_energy - delta
         bounds = []

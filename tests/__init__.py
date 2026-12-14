@@ -62,7 +62,7 @@ ADDITION_ROUNDING_LIMIT = 1e-15
 # rises all the way along the path, so the path has no TS. Used by
 # test_ts_end_to_end.py and test_ts_time_loss.py.
 NO_TS_IMAGES = [[0.0, 0.0], [1.0, 1.0]]
-# The part of Popcornn.get_ts's message that names a path without a peak.
+# The part of Popcornn.ts_to_atoms's message that names a path without a peak.
 NO_TS_MESSAGE = "no peak between its endpoints that is higher than both endpoints"
 # The part of PathOptimizer's warning on the first step of a stage whose path
 # has no TS, when a TS loss is set.
@@ -322,7 +322,7 @@ def loss_reference(
     integrators and the optimizer: ``E`` is the energy and ``F_mag`` the norm
     of the force, both read from one ``path`` call, and the gradient comes
     from ``torch.autograd.grad``. Without ``times`` it is the TS loss: the
-    sum at ``path.ts_time`` with weight 1. With quadrature nodes and weights
+    sum at ``path.ts.time`` with weight 1. With quadrature nodes and weights
     it is a quadrature of the integral of the weighted path losses.
 
     Parameters
@@ -332,7 +332,7 @@ def loss_reference(
     names, scales : list
         Loss names (``E`` or ``F_mag``) and their weights.
     times : torch.Tensor, optional
-        Times, shape ``[K, 1]``; default ``path.ts_time``.
+        Times, shape ``[K, 1]``; default ``path.ts.time``.
     weights : torch.Tensor, optional
         Weights of the times, shape ``[K]``; default ones.
 
@@ -342,7 +342,7 @@ def loss_reference(
         The detached value (0-d) and the flat ``[D]`` gradient.
     """
     if times is None:
-        times = path.ts_time.detach().reshape(1, 1)
+        times = path.ts.time.detach().reshape(1, 1)
     if weights is None:
         weights = torch.ones(times.shape[0], dtype=times.dtype, device=times.device)
     out = path(times, return_energies=True, return_forces=True)
@@ -418,7 +418,7 @@ class PopcornnLennardJonesCalculator(Calculator):
     MACE and NewtonNet), none of which CI can run. The
     ``native_lennard_jones`` fixture registers this calculator as one, with
     :class:`NativeLennardJones` as its potential, so that tests of calculator
-    stages, ``get_ts`` and ``find_ts`` run anywhere. Both compute the same
+    stages, ``ts_to_atoms`` and ``find_ts`` run anywhere. Both compute the same
     function, so popcornn's check of a native calculator passes, as it does
     for a real one. ``cutoff`` is ``lennard_jones``'s, which a periodic
     structure needs.

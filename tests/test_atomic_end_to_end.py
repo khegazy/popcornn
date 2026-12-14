@@ -144,15 +144,15 @@ def test_two_stage_atomic_run_returns_ase_path_and_ts(cheap_integrator_params):
     )
 
     # [5] TS frame. Its energy must equal stage 2's (Morse) TS energy, which
-    # shows get_ts used the TS from the last stage. get_ts evaluates one point,
-    # ts_search a batch of candidates, so the two can round differently: worst
-    # 3.2e-16 relative over starting meshes 0-9, so the limit is 5e-15. A stale
-    # TS from stage 1 differs by about 1e-2 relative.
-    ts = reaction_path.get_ts()
+    # shows ts_to_atoms used the TS from the last stage. A Morse stage has no
+    # calculator, so the energy is the search's stored one and the match is
+    # exact; the limit 5e-15 would allow rounding. A stale TS from stage 1
+    # differs by about 1e-2 relative.
+    ts = reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert isinstance(ts, Atoms)
     assert np.isfinite(ts.positions).all()
     assert ts.get_potential_energy() == pytest.approx(
-        float(reaction_path.path.ts_energy), rel=5e-15
+        float(reaction_path.path.ts.energy), rel=5e-15
     )
     assert ts.get_forces().shape == (n_atoms, 3)
     assert np.isfinite(ts.get_forces()).all()

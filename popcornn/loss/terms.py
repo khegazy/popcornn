@@ -29,8 +29,8 @@ from popcornn.tools.registry import _call_with_config, _lookup
 from .base_loss import BUILTIN_LOSSES, LOSSES, BaseLoss
 
 if TYPE_CHECKING:
-    from popcornn.integrator import PathIntegrator, SamplesCache
-    from popcornn.path.base_path import BasePath
+    from popcornn.integrator import PathIntegrator
+    from popcornn.path import BasePath, SamplesCache
 
 # _resolve_variables returns exactly these keys.
 LOSS_VARIABLES = (
@@ -604,7 +604,7 @@ class _TSLoss:
         Parameters
         ----------
         path : BasePath
-            The path, with a TS (``path.ts_time`` is not None) found by this
+            The path, with a TS (``path.ts.found``) found by this
             step's ``ts_search``.
         integrator : PathIntegrator
             The integrator of this step's path integral.

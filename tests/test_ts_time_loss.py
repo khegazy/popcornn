@@ -27,6 +27,7 @@ import yaml
 import popcornn.popcornn
 from popcornn.loss import TSLossResult
 from popcornn.optimization.optimizer import StepLosses
+from popcornn.path import TSResult
 from popcornn.path.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
@@ -48,15 +49,6 @@ from tests import (
 )
 
 EXAMPLE_CONFIGS = Path(__file__).parents[1] / "examples" / "configs"
-TS_FIELDS = (
-    "ts_time",
-    "ts_energy",
-    "ts_force",
-    "ts_force_mag",
-    "barrier",
-    "endpoint_energies",
-    "n_peaks",
-)
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +84,7 @@ def test_ts_gradient_matches_autograd_reference(
         integrator,
         ts_time_loss={"names": names, "scales": scales},
     )
-    assert mb_path.ts_time is not None, "the test needs a path with a TS"
+    assert mb_path.ts.found, "the test needs a path with a TS"
     value, reference = loss_reference(mb_path, names, scales)
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
@@ -118,8 +110,8 @@ def test_terms_add_and_path_entry_is_unchanged(mb_path_cpu, integrate_gradient):
     )
     _, reference = loss_reference(mb_path_cpu, ["F_mag"], [1.0])
 
-    grad_integral_on = integrator_on.integral_output.grad_integral
-    assert torch.equal(grad_integral_on, integrator_off.integral_output.grad_integral)
+    grad_integral_on = integrator_on.integral.grad_integral
+    assert torch.equal(grad_integral_on, integrator_off.integral.grad_integral)
     assert torch.equal(grad_integral_on, grad_off)
     assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
     assert torch.equal(losses_on.path, losses_off.path)
@@ -146,7 +138,7 @@ def test_no_ts_skips_the_loss(caplog, integrate_gradient):
             optimizer_off.optimization_step(update_path=False)
             grad_off = flat_grad(path)
             losses = optimizer_on.optimization_step(update_path=False)
-            assert path.ts_time is None
+            assert not path.ts.found
             assert torch.equal(flat_grad(path), grad_off)
             assert losses.ts_time_loss is None
         assert optimizer_on.ts_loss_skips == 3
@@ -222,7 +214,7 @@ def test_ts_entries_none_when_loss_off_or_zero_weight(mb_path_cpu, integrate_gra
         ts_integrator(device, integrate_gradient),
         ts_time_loss={"names": ["E", "F_mag"], "scales": [0.0, 0.0]},
     )
-    assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
+    assert mb_path_cpu.ts.found, "the test needs a path with a TS"
     for losses in (losses_off, losses_zero):
         assert losses.ts_time_loss is None
         assert losses.path is None
@@ -389,8 +381,8 @@ def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
     only once the stage is built)."""
     reaction_path = mb_popcornn(quiet=True)
     reaction_path.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
-    ts_time = reaction_path.path.ts_time
-    assert ts_time is not None, "the test needs a first stage with a TS"
+    ts = reaction_path.path.ts
+    assert ts.found, "the test needs a first stage with a TS"
     stage = mb_stage(
         cheap_integrator_params,
         track_ts=False,
@@ -398,20 +390,18 @@ def test_ts_loss_in_stage_with_flag_off_raises(cheap_integrator_params):
     )
     with pytest.raises(ValueError, match="track_ts is off"):
         reaction_path.optimize_path(stage)
-    assert reaction_path.path.ts_time is ts_time
+    assert reaction_path.path.ts is ts
 
 
 def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_params):
     """Test 7. A stage with track_ts off clears the TS an earlier stage found,
     logs no barrier or |F| (neither in its rows, where the earlier TS is still
-    on the path, nor at its end), and makes get_ts raise, naming track_ts. The
+    on the path, nor at its end), and makes ts_to_atoms raise, naming track_ts. The
     flag comes from the stage in the first run and from the constructor in the
     second, so the rows' TS columns are checked to follow the stage's value."""
     reaction_path = mb_popcornn(track_ts=False)
     reaction_path.optimize_path(mb_stage(cheap_integrator_params, track_ts=True))
-    assert reaction_path.path.ts_time is not None, (
-        "the test needs a first stage with a TS"
-    )
+    assert reaction_path.path.ts.found, "the test needs a first stage with a TS"
     rows = progress_table_rows(capsys.readouterr().out.splitlines())
     assert all(math.isfinite(float(row["barrier"])) for row in rows)
 
@@ -423,9 +413,9 @@ def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_para
         ] * 4
     last_line = screen[-1]
     assert last_line.endswith("barrier=—  ts_force_norm=—"), last_line
-    assert all(getattr(reaction_path.path, field) is None for field in TS_FIELDS)
+    assert reaction_path.path.ts == TSResult()
     with pytest.raises(ValueError, match="track_ts was off") as raised:
-        reaction_path.get_ts()
+        reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert NO_TS_MESSAGE in str(raised.value)
 
 
@@ -433,7 +423,7 @@ def test_example_interpolation_stages_turn_track_ts_off():
     """Test 7. Every geodesic interpolation stage of the example configs sets
     track_ts: false, and there is at least one (gg3.yaml). The last stage of
     every config has track_ts on (from the stage, else the constructor, whose
-    default is True), since ``examples/run.py`` reads the TS with get_ts."""
+    default is True), since ``examples/run.py`` reads the TS with ts_to_atoms."""
     n_interpolation_stages = 0
     for config_path in sorted(EXAMPLE_CONFIGS.glob("*.yaml")):
         config = yaml.safe_load(config_path.read_text())
@@ -501,7 +491,7 @@ def test_skips_warned_once_per_stage_and_counted(
 
 
 def test_metrics_name_each_value(mb_path_cpu):
-    """Test 8. ``StepLosses.metrics()`` and ``BasePath.ts_metrics()`` put each
+    """Test 8. ``StepLosses.metrics()`` and ``TSResult.metrics()`` put each
     value under its own metrics name, as a Python float or int that JSON
     accepts, and None where the value is None. The values are distinct and
     exact in float64, so a swapped or misnamed field fails."""
@@ -542,15 +532,15 @@ def test_metrics_name_each_value(mb_path_cpu):
     json.dumps(metrics)
 
     step_without_update(mb_path_cpu, ts_integrator(mb_path_cpu.device, True))
-    assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
-    ts_metrics = mb_path_cpu.ts_metrics()
+    assert mb_path_cpu.ts.found, "the test needs a path with a TS"
+    ts_metrics = mb_path_cpu.ts.metrics()
     assert ts_metrics == {
-        "barrier": mb_path_cpu.barrier.item(),
-        "ts_force_norm": mb_path_cpu.ts_force.norm().item(),
-        "ts_time": mb_path_cpu.ts_time.item(),
-        "n_peaks": mb_path_cpu.n_peaks,
+        "barrier": mb_path_cpu.ts.barrier.item(),
+        "ts_force_norm": mb_path_cpu.ts.force.norm().item(),
+        "ts_time": mb_path_cpu.ts.time.item(),
+        "n_peaks": mb_path_cpu.ts.n_peaks,
     }
     assert type(ts_metrics["n_peaks"]) is int
     json.dumps(ts_metrics)
-    mb_path_cpu.clear_ts()
-    assert mb_path_cpu.ts_metrics() == dict.fromkeys(ts_metrics)
+    mb_path_cpu.ts = TSResult()
+    assert mb_path_cpu.ts.metrics() == dict.fromkeys(ts_metrics)

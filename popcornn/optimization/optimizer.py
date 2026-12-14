@@ -159,10 +159,10 @@ class PathOptimizer:
     together with its mesh and batch size.
 
     The TS that each step's search finds is stored on the path, not here:
-    after a step with ``track_ts`` on, read ``path.ts_time``,
-    ``path.barrier`` and the other attributes that
-    :meth:`~popcornn.path.BasePath.ts_search` sets (None
-    when the path has no TS).
+    after a step with ``track_ts`` on, read ``path.ts``, the
+    :class:`~popcornn.path.TSResult` that
+    :meth:`~popcornn.path.BasePath.ts_search` sets (``path.ts.found`` is
+    False when the path has no TS).
 
     Attributes
     ----------
@@ -170,7 +170,7 @@ class PathOptimizer:
         The path whose parameters ``optimizer`` steps.
     integrator : PathIntegrator
         The stage's integrator; its last result is
-        ``integrator.integral_output``.
+        ``integrator.integral``.
     optimizer : torch.optim.Optimizer
         The ``torch.optim`` optimizer. Its current learning rate is
         ``optimizer.param_groups[0]["lr"]``.
@@ -245,7 +245,7 @@ class PathOptimizer:
             integrator's samples. Required by the TS losses. The integrator
             must be built with ``track_ts=True`` too: otherwise, and with no
             TS loss set, the search is skipped on every step without an
-            error or a warning, and ``path.ts_time`` stays None as if the
+            error or a warning, and ``path.ts.found`` stays False as if the
             path had no TS.
         lr_scheduler : dict, optional
             A scheduler of the learning rate (a rule that changes it once
@@ -517,9 +517,9 @@ class PathOptimizer:
         2. With ``track_ts``, run
            :meth:`path.ts_search <popcornn.path.BasePath.ts_search>`
            on the integrator's samples, which stores the TS on the path
-           (``path.ts_time``, ``path.barrier``, ...; None when the path has
-           no TS). If the integrator was built with ``track_ts=False``, it
-           returns no samples and this step is skipped without a warning.
+           (``path.ts.time``, ``path.ts.barrier``, ...; ``path.ts.found`` is
+           False when the path has no TS). If the integrator was built with
+           ``track_ts=False``, it returns no samples and this step is skipped without a warning.
         3. With a TS loss or a TS region loss in use (some weight not 0): if
            the path has no TS, skip both, count one skip in
            ``ts_loss_skips``, and log a warning on the first skip of the
@@ -546,7 +546,7 @@ class PathOptimizer:
         StepLosses
             The losses of the step and the norms of their gradients. The
             integrator's full result stays in
-            ``self.integrator.integral_output``.
+            ``self.integrator.integral``.
 
         Raises
         ------
@@ -562,12 +562,12 @@ class PathOptimizer:
 
         # 1. The path integral. integrate_path writes its gradient into the
         # parameters' .grad itself, so there is no .backward() call here.
-        integral_output = self.integrator.integrate_path(
+        integral = self.integrator.integrate_path(
             self.path,
             t_init=t_init,
             t_final=t_final,
         )
-        samples = integral_output.samples
+        samples = integral.samples
 
         # 2. The TS search. It reads the (t, E, dE/dt) samples the integrator
         # recorded at its quadrature points, brackets the peaks of E between
@@ -593,7 +593,7 @@ class PathOptimizer:
                     "The TS losses need this step's ts_search, but the integrator "
                     "returned no samples: build it with track_ts=True."
                 )
-            if self.path.ts_time is None:
+            if not self.path.ts.found:
                 self.ts_loss_skips += 1
                 if self.ts_loss_skips == 1:
                     logger.warning(
@@ -612,10 +612,10 @@ class PathOptimizer:
                         self.path, self.integrator, samples
                     )
 
-        path_loss = integral_output.loss
+        path_loss = integral.loss
         losses = StepLosses(
             path=None if path_loss is None else path_loss.reshape(()),
-            path_grad_norm=integral_output.grad_norm,
+            path_grad_norm=integral.grad_norm,
             ts_time_loss=ts_time_loss_result,
             ts_region_loss=ts_region_loss_result,
         )

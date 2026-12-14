@@ -29,8 +29,9 @@ from typing import TYPE_CHECKING
 import pytest
 import torch
 
-from popcornn.integrator import PathIntegrator, SamplesCache
+from popcornn.integrator import PathIntegrator
 from popcornn.loss import TSRegionLoss
+from popcornn.path import SamplesCache, TSResult
 from popcornn.path.base_path import BasePath
 from tests import (
     ADDITION_ROUNDING_LIMIT,
@@ -107,7 +108,7 @@ def region_reference(
     a converged path at a boundary.
     """
     t_i, t_f = (t.item() for t in losses.ts_region_loss.bounds)
-    times, weights = gauss_legendre([t_i, path.ts_time.item(), t_f], path)
+    times, weights = gauss_legendre([t_i, path.ts.time.item(), t_f], path)
     return loss_reference(path, names, scales, times, weights)
 
 
@@ -124,7 +125,7 @@ def region_step(
     return (
         losses,
         flat_grad(path),
-        optimizer.ts_region_loss.integrator.integral_output.grad_integral,
+        optimizer.ts_region_loss.integrator.integral.grad_integral,
     )
 
 
@@ -168,7 +169,7 @@ def _check_region_gradient(
     losses, grad = step_without_update(
         path, integrator, **region_loss(window, names, scales)
     )
-    assert path.ts_time is not None, "the test needs a path with a TS"
+    assert path.ts.found, "the test needs a path with a TS"
     _, reference = region_reference(path, losses, names, scales)
     reference_norm = reference.norm() if norm == "2" else reference.abs().max()
 
@@ -230,8 +231,8 @@ def test_terms_add_and_path_entry_is_unchanged(
     _, g_ts = loss_reference(path, ["F_mag"], [1.0 if with_ts_loss else 0.0])
 
     assert torch.equal(
-        integrator_on.integral_output.grad_integral,
-        integrator_off.integral_output.grad_integral,
+        integrator_on.integral.grad_integral,
+        integrator_off.integral.grad_integral,
     )
     assert torch.equal(losses_on.path_grad_norm, losses_off.path_grad_norm)
     ts_time_loss_value = losses_on.ts_time_loss.value if with_ts_loss else 0.0
@@ -254,7 +255,7 @@ def test_window_follows_the_one_ts_search(mb_path_cpu, monkeypatch):
     def sentinel_search(self, samples, **kwargs):
         calls.append(samples)
         search(self, samples, **kwargs)
-        self.ts_time = torch.tensor(sentinel, dtype=self.dtype, device=self.device)
+        self.ts.time = torch.tensor(sentinel, dtype=self.dtype, device=self.device)
 
     monkeypatch.setattr(BasePath, "ts_search", sentinel_search)
     losses, _ = step_without_update(
@@ -279,14 +280,14 @@ def _window_step(path: BasePath, window: dict) -> tuple[StepLosses, SamplesCache
         integrator,
         ts_region_loss={"names": ["F_mag"], "window": window, **REGION_TOLERANCES},
     )
-    return losses, integrator.integral_output.samples
+    return losses, integrator.integral.samples
 
 
 @pytest.mark.parametrize("half_width", [0.02, 0.9])
 def test_fixed_window_bounds(mb_path_cpu, half_width):
     """Test 4. ``fixed`` is ``t_TS -+ h``, clipped to the endpoints."""
     losses, _ = _window_step(mb_path_cpu, {"name": "fixed", "half_width": half_width})
-    t_ts = mb_path_cpu.ts_time
+    t_ts = mb_path_cpu.ts.time
     expected = (max(t_ts - half_width, 0.0), min(t_ts + half_width, 1.0))
     assert [t.item() for t in losses.ts_region_loss.bounds] == [
         float(t) for t in expected
@@ -301,7 +302,7 @@ def test_samples_window_bounds(mb_path_cpu, n_samples):
         mb_path_cpu, {"name": "samples", "n_samples": n_samples}
     )
     time = samples.time
-    t_ts = mb_path_cpu.ts_time
+    t_ts = mb_path_cpu.ts.time
     below, above = time[time < t_ts], time[time > t_ts]
     t_i, t_f = losses.ts_region_loss.bounds
     if n_samples == 3:
@@ -331,8 +332,8 @@ def _check_energy_window(
     last point inside and that sample gives ``threshold`` at the bound.
     """
     time, energy = samples.time, samples.energies[:, 0]
-    t_ts = path.ts_time
-    e_ts = path.ts_energy.item()
+    t_ts = path.ts.time
+    e_ts = path.ts.energy.item()
     for bound, side, outward in (
         (losses.ts_region_loss.bounds[0], time < t_ts, -1.0),
         (losses.ts_region_loss.bounds[1], time > t_ts, 1.0),
@@ -361,7 +362,7 @@ def test_energy_window_bounds(mb_path_cpu):
     """Test 4. ``energy`` is the stretch around the TS where E >= E_TS - dE."""
     window = WINDOWS["energy"]
     losses, samples = _window_step(mb_path_cpu, window)
-    threshold = mb_path_cpu.ts_energy.item() - window["delta_energy"]
+    threshold = mb_path_cpu.ts.energy.item() - window["delta_energy"]
     _check_energy_window(mb_path_cpu, losses, samples, threshold)
 
 
@@ -370,7 +371,7 @@ def test_barrier_fraction_window_bounds(mb_path_cpu):
     smaller barrier, here from a fresh evaluation of the endpoints."""
     window = WINDOWS["barrier_fraction"]
     losses, samples = _window_step(mb_path_cpu, window)
-    e_ts = mb_path_cpu.ts_energy.item()
+    e_ts = mb_path_cpu.ts.energy.item()
     gap = e_ts - _endpoint_energies(mb_path_cpu).max().item()
     _check_energy_window(mb_path_cpu, losses, samples, e_ts - window["fraction"] * gap)
 
@@ -445,9 +446,12 @@ def test_window_bounds_on_hand_built_samples(mb_path_cpu, device, dtype, case):
     on_device = {"dtype": dtype, "device": device}
     times = torch.tensor(HAND_TIMES, **on_device)
     path = SimpleNamespace(
-        ts_time=torch.tensor(ts_time, **on_device),
-        ts_energy=torch.tensor([10.0], dtype=dtype),
-        endpoint_energies=torch.tensor([[-5.0], [-1.0]], dtype=dtype),
+        ts=TSResult(
+            found=True,
+            time=torch.tensor(ts_time, **on_device),
+            energy=torch.tensor([10.0], dtype=dtype),
+            endpoint_energies=torch.tensor([[-5.0], [-1.0]], dtype=dtype),
+        ),
         t_init=torch.tensor([[0.0]], **on_device),
         t_final=torch.tensor([[1.0]], **on_device),
     )
@@ -470,17 +474,17 @@ def test_window_bounds_on_hand_built_samples(mb_path_cpu, device, dtype, case):
 
 def test_endpoint_energies(mb_path_cpu):
     """Test 4. ``ts_search`` keeps the endpoint energies it compared the TS
-    with; ``clear_ts`` clears them."""
+    with; a fresh ``TSResult`` has none."""
     _window_step(mb_path_cpu, WINDOWS["fixed"])
-    kept = mb_path_cpu.endpoint_energies
+    kept = mb_path_cpu.ts.endpoint_energies
     fresh = _endpoint_energies(mb_path_cpu)
     assert kept.shape == (2, 1)
     assert kept.device == CPU
     assert (kept - fresh).abs().max() <= REFERENCE_TOL[
         torch.float64
     ] * fresh.abs().max()
-    mb_path_cpu.clear_ts()
-    assert mb_path_cpu.endpoint_energies is None
+    mb_path_cpu.ts = TSResult()
+    assert mb_path_cpu.ts.endpoint_energies is None
 
 
 @pytest.mark.parametrize("integrate_gradient", [True, False])
@@ -501,8 +505,8 @@ def test_no_ts_skips_both_losses_once_per_step(caplog, integrate_gradient):
             optimizer_off.optimization_step(update_path=False)
             grad_off = flat_grad(path)
             losses = optimizer_on.optimization_step(update_path=False)
-            assert path.ts_time is None
-            assert path.endpoint_energies is None
+            assert not path.ts.found
+            assert path.ts.endpoint_energies is None
             assert torch.equal(flat_grad(path), grad_off)
             assert losses.ts_time_loss is None
             assert losses.ts_region_loss is None
@@ -523,7 +527,7 @@ def test_zero_weight_region_loss_is_off(mb_path_cpu, integrate_gradient):
         ts_integrator(CPU, integrate_gradient),
         **region_loss("fixed", ["E", "F_mag"], [0.0, 0.0]),
     )
-    assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
+    assert mb_path_cpu.ts.found, "the test needs a path with a TS"
     assert losses_off.ts_region_loss is None
     assert losses_zero.ts_region_loss is None
     assert torch.equal(grad_zero, grad_off)

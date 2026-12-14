@@ -61,10 +61,10 @@ class TSTimeLoss(_TSLoss):
         """Evaluate the loss at the TS and add its gradient to the parameters' ``.grad``."""
         # ts_search stores the endpoint energies detached and on the CPU:
         # move them to the path's device and dtype, one [1, 1] tensor each.
-        endpoint_energies = path.endpoint_energies.to(path.t_init).split(1)
+        endpoint_energies = path.ts.endpoint_energies.to(path.t_init).split(1)
         value, _ = evaluate_loss_sum(
             self.terms,
-            path.ts_time.detach().reshape(1, 1),
+            path.ts.time.detach().reshape(1, 1),
             path,
             extra_variables=dict(
                 zip(self.EXTRA_VARIABLES, endpoint_energies, strict=True)
@@ -76,7 +76,7 @@ class TSTimeLoss(_TSLoss):
         grads = _path_gradient(path, value.sum(), params)
         for p, g in zip(params, grads, strict=True):
             # Out of place: with integrate_gradient=True, p.grad is a view of
-            # integral_output.grad_integral, which must keep the path
+            # integral.grad_integral, which must keep the path
             # integral's own gradient.
             p.grad = g if p.grad is None else p.grad + g
         return TSLossResult(

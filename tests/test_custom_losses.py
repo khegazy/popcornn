@@ -97,7 +97,7 @@ class BondLength(BaseLoss):
 def ts_reference(path, expression):
     """``expression`` of the path's output at its TS time, and its gradient
     with respect to the path's parameters, flattened."""
-    output = path(path.ts_time.detach().reshape(1, 1), return_energies=True)
+    output = path(path.ts.time.detach().reshape(1, 1), return_energies=True)
     value = expression(output).reshape(())
     grads = torch.autograd.grad(value, trainable_params(path))
     return value.detach(), torch.cat([g.reshape(-1) for g in grads])
@@ -137,7 +137,7 @@ def test_positions_reach_a_ts_loss(mb_path_cpu, integrate_gradient):
     losses, grad = step_without_update(
         mb_path_cpu, integrator, ts_time_loss={"names": ["squared_positions"]}
     )
-    assert mb_path_cpu.ts_time is not None, "the test needs a path with a TS"
+    assert mb_path_cpu.ts.found, "the test needs a path with a TS"
     value, reference = ts_reference(mb_path_cpu, lambda out: (out.positions**2).sum())
     assert torch.equal(losses.ts_time_loss.value, value)
     assert torch.equal(grad, reference)
@@ -168,7 +168,7 @@ def test_registered_loss_works_in_all_three_places(mb_path_cpu, integrate_gradie
 
     losses_mine, grad_mine = run("my_E")
     losses_builtin, grad_builtin = run("E")
-    assert path.ts_time is not None, "the test needs a path with a TS"
+    assert path.ts.found, "the test needs a path with a TS"
     assert torch.equal(losses_mine.path, losses_builtin.path)
     assert torch.equal(
         losses_mine.ts_time_loss.value, losses_builtin.ts_time_loss.value
@@ -199,7 +199,7 @@ def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
         return losses
 
     losses = run(3.0)
-    assert path.ts_time is not None, "the test needs a path with a TS"
+    assert path.ts.found, "the test needs a path with a TS"
     value, _ = ts_reference(path, lambda out: 3.0 * out.energies)
     assert torch.equal(losses.ts_time_loss.value, value)
 
@@ -232,9 +232,9 @@ def test_kwargs_reach_the_ts_losses(mb_path_cpu, integrate_gradient):
 def test_endpoint_energies_in_a_ts_loss(device, dtype, endpoint, index):
     """The TS loss's ``reactant_energy`` and ``product_energy`` are the
     endpoint energies of the step's TS search, on the path's device and in its
-    dtype: ``E - reactant_energy`` at the TS equals ``ts_energy -
-    endpoint_energies[0]`` (``path.barrier``), ``E - product_energy`` equals
-    ``ts_energy - endpoint_energies[1]``, and the gradient of each equals the
+    dtype: ``E - reactant_energy`` at the TS equals
+    ``ts.energy - ts.endpoint_energies[0]`` (``path.ts.barrier``),
+    ``E - product_energy`` equals ``ts.energy - ts.endpoint_energies[1]``, and the gradient of each equals the
     gradient of ``E``, since the endpoint energies are constants. The energy
     at the TS of the loss and of ``ts_search`` are separate evaluations at the
     same time, in batches of 1 and 3 rows, which may round differently on a
@@ -252,8 +252,8 @@ def test_endpoint_energies_in_a_ts_loss(device, dtype, endpoint, index):
             "kwargs": {"barrier": {"endpoint": endpoint}},
         },
     )
-    assert path.ts_time is not None, "the test needs a path with a TS"
-    expected = (path.ts_energy - path.endpoint_energies[index]).reshape(())
+    assert path.ts.found, "the test needs a path with a TS"
+    expected = (path.ts.energy - path.ts.endpoint_energies[index]).reshape(())
     error = (losses.ts_time_loss.value.cpu() - expected).abs()
     assert error <= REFERENCE_TOL[dtype] * expected.abs()
     integrator = ts_integrator(device, True, pvre_scale=0.0, dtype=dtype)
@@ -300,7 +300,7 @@ def test_bond_length_example(integrate_gradient):
         ts_time_loss={"names": ["bond_length"], "kwargs": kwargs},
         **region_loss(names=["E", "bond_length"], kwargs=kwargs),
     )
-    assert path.ts_time is not None, "the test needs a path with a TS"
+    assert path.ts.found, "the test needs a path with a TS"
     assert losses.ts_time_loss.value > 0
     assert losses.ts_region_loss.grad_norm > 0
     assert not torch.equal(grad_on, grad_off)
