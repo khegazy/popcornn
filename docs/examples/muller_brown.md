@@ -38,7 +38,7 @@ stage 0 done  iters=95  time=2.9s  time/iter=0.0301s  barrier=106.0346  ts_force
 The barrier is unitless here. The iteration at which the stage stops
 depends on the seed and the machine (48 to 504 over seeds 0 to 9 on a CPU,
 always to the barrier 106.0346; see {ref}`integrator-tolerances`), and the
-A100 run of the {doc}`index` table stopped after 192. padaquad's "The
+A100 run of the {doc}`index` table stopped after 139. padaquad's "The
 integral did not converge" warnings, for the gradient integral and for
 the `track_loss` integral, are expected here (see
 {ref}`normal-run-warnings`).
