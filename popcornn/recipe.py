@@ -303,7 +303,7 @@ def find_ts(
     found = reaction_path.path.ts.found
     with reaction_path._log_outputs():
         checks.ts_outcome(
-            logger, found, converged, reaction_path.path.ts, num_optimizer_iterations
+            logger, converged, reaction_path.path.ts, num_optimizer_iterations
         )
 
     # The path first and the TS last: the calculator caches the results of its

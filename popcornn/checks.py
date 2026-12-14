@@ -436,7 +436,6 @@ def endpoint_forces(
 
 def ts_outcome(
     logger: logging.Logger,
-    found: bool,
     converged: list[bool],
     ts: TSResult,
     num_optimizer_iterations: int,
@@ -447,16 +446,14 @@ def ts_outcome(
     ----------
     logger : logging.Logger
         The caller's logger.
-    found : bool
-        Whether the final path has a TS.
     converged : list of bool
         Whether each stage met its threshold.
     ts : TSResult
-        The final path's TS.
+        The final path's TS search result.
     num_optimizer_iterations : int
         The number of iterations of each stage.
     """
-    if not found:
+    if not ts.found:
         logger.warning(
             "No transition state: the final path has no peak between the "
             "reactant and the product that is higher than both, so find_ts "
