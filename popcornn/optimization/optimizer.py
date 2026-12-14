@@ -3,41 +3,17 @@
 from __future__ import annotations
 
 import logging
-import math
-import numbers
 from dataclasses import dataclass
 
 import torch
 from torch import optim
 
 import popcornn.loss
+from popcornn.optimization import checks
 from popcornn.optimization.scheduler import build_scheduler
-from popcornn.path import PATHS
 from popcornn.tools.registry import _call_with_config
 
 logger = logging.getLogger(__name__)
-
-
-def _check_trainable(path, purpose):
-    """Raise ``ValueError``, naming the path, if ``path`` has no parameters to train.
-
-    ``torch.optim`` would otherwise fail with "optimizer got an empty
-    parameter list", which does not say which path or why. ``purpose`` ends
-    the sentence "so it cannot be ...", for example ``"optimized"``.
-    """
-    if any(True for _ in path.parameters()):
-        return
-    names = [name for name, cls in PATHS.items() if type(path) is cls]
-    label = (
-        f"The '{names[0]}' path ({type(path).__name__})"
-        if names
-        else f"The path {type(path).__name__}"
-    )
-    raise ValueError(
-        f"{label} has no trainable parameters, so it cannot be {purpose}. Use a "
-        "path with parameters, such as path_params {'name': 'mlp'}; the 'linear' "
-        "path is the fixed straight line, for evaluating that line on a potential."
-    )
 
 
 @dataclass(frozen=True)
@@ -368,12 +344,7 @@ class PathOptimizer:
             )
         self.ts_time_loss = losses.get(popcornn.loss.TSTimeLoss.KEY)
         self.ts_region_loss = losses.get(popcornn.loss.TSRegionLoss.KEY)
-        if losses and not track_ts:
-            raise ValueError(
-                f"{' and '.join(losses)} {'needs' if len(losses) == 1 else 'need'} "
-                "the TS search, but track_ts is off in this stage. Turn track_ts "
-                "on for the stage, or remove the TS loss."
-            )
+        checks.ts_losses_track_ts(losses, track_ts)
         # Steps of this stage on which the TS losses were skipped because the
         # path had no TS.
         self.ts_loss_skips = 0
@@ -403,57 +374,18 @@ class PathOptimizer:
             )
 
         #####  When the convergence check starts  #####
-        if threshold is not None and (
-            isinstance(threshold, bool)
-            or not isinstance(threshold, numbers.Real)
-            or not math.isfinite(threshold)
-            or threshold <= 0
-        ):
-            raise ValueError(
-                f"threshold must be None or a finite number > 0; got {threshold!r}."
-            )
-        if (
-            isinstance(patience, bool)
-            or not isinstance(patience, numbers.Integral)
-            or patience < 1
-        ):
-            raise ValueError(f"patience must be an integer >= 1; got {patience!r}.")
-        if start_threshold_after is not None and (
-            isinstance(start_threshold_after, bool)
-            or not isinstance(start_threshold_after, int)
-            or start_threshold_after < 0
-        ):
-            raise ValueError(
-                "start_threshold_after must be an integer >= 0; got "
-                f"{start_threshold_after!r}."
-            )
+        checks.convergence_settings(threshold, patience, start_threshold_after)
         if threshold is not None and start_threshold_after is None:
-            unsettled = sorted(
-                name
-                for name, value in self.scheduled_values.items()
-                if value.finish_step is None
-            )
-            if unsettled:
-                raise ValueError(
-                    f"The schedules of {unsettled} have no step after which they "
-                    "stop changing (or popcornn cannot tell it), so the iteration "
-                    "from which to check the threshold is unknown: set "
-                    "optimizer_params.start_threshold_after."
-                )
+            checks.unsettled_schedules(self.scheduled_values)
             start_threshold_after = max(
                 (value.finish_step for value in self.scheduled_values.values()),
                 default=0,
             )
-        if threshold is None and start_threshold_after is not None:
-            logger.warning(
-                "optimizer_params.start_threshold_after is set, but threshold is "
-                "None, so there is no convergence check and it is ignored. Set "
-                "threshold, or remove start_threshold_after."
-            )
+        checks.ignored_start_threshold(logger, threshold, start_threshold_after)
         self.start_threshold_after = start_threshold_after
 
         #####  Initialize optimizer  #####
-        _check_trainable(path, "optimized")
+        checks.trainable(path, "optimized")
         self.path = path
         if optimizer is not None:
             _call_with_config(
@@ -495,10 +427,7 @@ class PathOptimizer:
             and issubclass(cls, optim.Optimizer)
             and cls is not optim.Optimizer
         }
-        if name.lower() not in optimizer_dict:
-            raise ValueError(
-                f"Unknown optimizer {name!r}; choose one of {sorted(optimizer_dict)}."
-            )
+        checks.optimizer_name(name, optimizer_dict)
         self.optimizer = _call_with_config(
             optimizer_dict[name.lower()],
             config,
@@ -588,20 +517,10 @@ class PathOptimizer:
         )
         ts_time_loss_result = ts_region_loss_result = None
         if use_ts_time_loss or use_ts_region_loss:
-            if samples is None:
-                raise ValueError(
-                    "The TS losses need this step's ts_search, but the integrator "
-                    "returned no samples: build it with track_ts=True."
-                )
+            checks.ts_losses_samples(samples)
             if not self.path.ts.found:
                 self.ts_loss_skips += 1
-                if self.ts_loss_skips == 1:
-                    logger.warning(
-                        f"Iteration {self.iteration}: the path has no transition "
-                        "state, so the TS losses are skipped on this step. Later "
-                        "skips in this stage are counted in the metrics field "
-                        "ts_loss_skips, not logged."
-                    )
+                checks.ts_losses_skipped(logger, self.ts_loss_skips, self.iteration)
             else:
                 if use_ts_time_loss:
                     ts_time_loss_result = self.ts_time_loss.add_gradient(

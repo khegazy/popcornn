@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from popcornn.optimization.optimizer import _check_trainable
+from popcornn.optimization import checks
 
 if TYPE_CHECKING:
     from popcornn.path.base_path import BasePath
@@ -191,7 +191,7 @@ def initialize_path(
     if max_steps < 0:
         msg = f"max_steps must be >= 0, got {max_steps}"
         raise ValueError(msg)
-    _check_trainable(path, "fitted to intermediate images")
+    checks.trainable(path, "fitted to intermediate images")
     logger.info("Beginning path initialization")
     optimizer = torch.optim.Adam(path.parameters(), lr=lr)
     for n_steps in range(max_steps + 1):
@@ -199,20 +199,14 @@ def initialize_path(
         loss = _loss_init(path, times, init_points)
         # A NaN loss never passes the threshold check, so without this a NaN
         # target would run every step and return NaN parameters.
-        if not torch.isfinite(loss):
-            msg = (
-                f"Path initialization loss is {loss.item()} at step {n_steps}; "
-                "check init_points and the path for NaN or Inf"
-            )
-            raise ValueError(msg)
+        checks.init_loss_finite(loss, n_steps)
         # Checked before stepping, so that the path returned is the one that
         # met it.
         if loss.item() < INIT_LOSS_THRESHOLD:
             break
         if n_steps == max_steps:
-            logger.warning(
-                f"Path initialization did not converge after {max_steps} iterations: "
-                f"loss {loss.item():.3e} is not below {INIT_LOSS_THRESHOLD:g}"
+            checks.init_not_converged(
+                logger, max_steps, loss.item(), INIT_LOSS_THRESHOLD
             )
             break
         loss.backward()

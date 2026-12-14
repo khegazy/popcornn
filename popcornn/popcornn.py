@@ -28,8 +28,7 @@ import torch
 from ase import Atoms
 
 from popcornn.integrator import PathIntegrator
-from popcornn.optimization import PathOptimizer, initialize_path
-from popcornn.optimization.optimizer import _check_trainable
+from popcornn.optimization import PathOptimizer, checks, initialize_path
 from popcornn.path import BUILTIN_PATHS, PATHS, PathOutput, TSResult, get_path
 from popcornn.potential import BUILTIN_POTENTIALS, POTENTIALS, get_potential
 from popcornn.potential.calculator import _native_name
@@ -657,7 +656,7 @@ class Popcornn:
         # A path with nothing to train fails here, before any potential is
         # built.
         if optimization_params:
-            _check_trainable(self.path, "optimized")
+            checks.trainable(self.path, "optimized")
         # Every stage's calculator is checked before the first stage runs, so
         # that one popcornn cannot run fails at once rather than after the
         # earlier stages. Other mistakes are reported by the stage itself, as
