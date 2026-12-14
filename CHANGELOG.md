@@ -6,10 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
+The package is reorganized so that its code and website are easier to read and extend: every kind of component is registered with a decorator, packages are singular with one module per component (`popcornn.path`, `popcornn.potential`, `popcornn.loss`, `popcornn.integrator`), and a wrong config or a broken user component fails with an error that says what to fix. The result of the TS search is one object, `path.ts`, and `ts_search(time=...)` searches any path. A stage can take your own ASE calculator as its potential, and the TS comes back with that calculator attached, so one calculator object relaxes the endpoints, finds the path and refines the TS. For ASE users, `find_ts(reactant, product)` does it in one call: `ase.Atoms` with your calculator attached in, the TS with the calculator attached out.
+
 ### Fixed
 
 - `pip install popcornn` no longer installs `pytest` and `pytest-cov`. They were listed as requirements of the package, which never imports them; they are now only in the `dev` extra, which already listed them. `matplotlib` moves from the requirements to the `dev` extra too: only `examples/run.py` uses it (to draw the path of a 2-D potential), and the tests run that script. ASE requires `matplotlib`, so it is still installed with popcornn and the examples run as before. `torch_geometric` stays a requirement, since the `lennard_jones` and `repel` potentials and several MLIP wrappers import it.
-A stage can take your own ASE calculator as its potential, and the TS comes back with that calculator attached, so one calculator object relaxes the endpoints, finds the path and refines the TS. For ASE users, `find_ts(reactant, product)` does it in one call: `ase.Atoms` with your calculator attached in, the TS with the calculator attached out.
 
 ### Added
 
@@ -34,6 +37,7 @@ A stage can take your own ASE calculator as its potential, and the TS comes back
 
 ### Changed
 
+- The long input checks, errors and warnings of each folder of `popcornn/` live in a `checks.py` module of that folder (for example `popcornn/path/checks.py`), which the folder's code imports once and calls as `checks.<name>(...)`; checks of a few lines stay inline. Every message, exception type and the order of the checks are unchanged. The private helpers `BasePath._check_endpoints` and `_check_output`, `_check_native`, `_check_mixed_pbc`, `_check_trainable`, `_check_settings`, `_check_potential_params`, `_check_calculator` and `_check_endpoint` moved into these modules under new names. See [Where the code is](https://khegazy.github.io/popcornn/reference/source_map.html).
 - **Breaking:** the result of the TS search is one object, `path.ts`, a `TSResult` ([TS search guide](https://khegazy.github.io/popcornn/user_guide/ts_search.html)), instead of seven attributes of the path. Replace `path.ts_time`, `path.ts_energy`, `path.ts_force`, `path.ts_force_mag`, `path.barrier`, `path.endpoint_energies` and `path.n_peaks` with `path.ts.time`, `path.ts.energy`, `path.ts.force`, `path.ts.force_mag`, `path.ts.barrier`, `path.ts.endpoint_energies` and `path.ts.n_peaks`, and `path.ts_time is not None` with `path.ts.found`. Their values, shapes, devices and dtypes are unchanged.
 - **Breaking:** `BasePath.ts_metrics()` becomes `path.ts.metrics()` (`TSResult.metrics`), with the same keys and values, and `BasePath.clear_ts()` is removed: set `path.ts = TSResult()` instead.
 - **Breaking:** `BasePath.ts_search(samples, max_batch=None)` becomes `ts_search(samples=None, *, time=None, max_batch=None)`, takes `max_batch` by keyword, returns the `TSResult` that it also stores as `path.ts` (it returned None), and raises `ValueError` when no potential is attached, even for a path with no peak. Pass `samples` positionally as before.
