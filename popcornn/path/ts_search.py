@@ -9,6 +9,7 @@ along the path that the search reads.
 
 from __future__ import annotations
 
+import numbers
 from dataclasses import dataclass
 
 import torch
@@ -71,13 +72,15 @@ class SamplesCache:
         return -torch.sum(forces * velocities, dim=-1)
 
 
-@dataclass
+@dataclass(eq=False)
 class TSResult:
     """The transition state (TS) that ``BasePath.ts_search`` found on a path, or the fact that it found none.
 
     The path holds the latest one as ``path.ts``. Every tensor is detached.
     Without a TS (``found`` is False), every field except ``n_peaks`` is
-    None, and ``n_peaks`` is None too when no search ran.
+    None, and ``n_peaks`` is None too when no search ran. Two results are
+    equal only if they are the same object (``eq=False``), since comparing
+    tensors field by field has no single truth value; compare the fields.
 
     Attributes
     ----------
@@ -109,7 +112,10 @@ class TSResult:
     force_norm : torch.Tensor or None
         The Euclidean norm of ``force`` over the coordinates of the free
         atoms (not fmax; see :ref:`force norm and fmax <force-norm>`). A
-        0-dimensional tensor on the CPU.
+        0-dimensional tensor on the CPU. It is stored because the norm
+        excludes the fixed atoms and a ``TSResult`` does not know the
+        fixed-atom mask, so a ``TSResult`` that you build by hand without it
+        gives ``metrics()["ts_force_norm"] = None``.
     barrier : torch.Tensor or None
         :math:`E_\\text{TS} - E_\\text{reactant}`, positive, shape ``[1]``, on
         the CPU.
@@ -220,8 +226,8 @@ class TSSearch:
         See :ref:`how the TS is found <how-the-ts-is-found>`.
 
         With ``time``, the path is first evaluated at those points, in
-        calls of at most ``max_batch`` points, for the energies and
-        velocities :math:`dx/dt` and forces that give :math:`dE/dt`
+        calls of at most ``max_batch`` points, for the velocities
+        :math:`dx/dt` and forces that give :math:`dE/dt`
         (:meth:`SamplesCache.energy_slope`), the points are sorted by ``t``,
         and the steps above run on them. The points should be dense enough
         to resolve every peak: a peak between two points whose slopes
@@ -245,7 +251,7 @@ class TSSearch:
             The most points evaluated in one call of the path and potential.
             popcornn passes the batch size padaquad found to fit in memory for
             the integrator (``IntegrationState.max_batch``). If None, all
-            points are evaluated in one call.
+            points are evaluated in one call. Otherwise an integer >= 1.
 
         Returns
         -------
@@ -259,7 +265,11 @@ class TSSearch:
         Raises
         ------
         ValueError
-            If no potential is attached (``set_potential``); if neither or
+            If ``torch.inference_mode()`` is enabled (it makes the
+            derivatives that give :math:`dx/dt` zero, so the search would
+            find no TS without saying why); if
+            no potential is attached (``set_potential``); if ``max_batch``
+            is neither None nor an integer >= 1; if neither or
             both of ``samples`` and ``time`` are given; if ``time`` is not
             one-dimensional with at least two values, is not finite, or lies
             outside ``[t_init, t_final]``; if the fields of ``samples`` have
@@ -274,6 +284,21 @@ class TSSearch:
         more on a path with many wiggles. It is split into calls of at most
         ``max_batch`` points.
         """
+        if torch.is_inference_mode_enabled():
+            raise ValueError(
+                "ts_search cannot run under torch.inference_mode(), where the "
+                "autograd derivative that gives the velocities returns zeros: "
+                "call it outside inference mode."
+            )
+        if max_batch is not None and (
+            isinstance(max_batch, bool)
+            or not isinstance(max_batch, numbers.Integral)
+            or max_batch < 1
+        ):
+            raise ValueError(
+                "ts_search: max_batch must be None or an integer >= 1; "
+                f"got {max_batch!r}."
+            )
         if self.potential is None:
             raise ValueError(
                 "ts_search needs the potential that gives the energies: attach it "
@@ -286,50 +311,43 @@ class TSSearch:
                 f"to evaluate the path); got {'both' if time is not None else 'neither'}."
             )
         if time is not None:
-            time = torch.as_tensor(time, device=self.device, dtype=self.dtype)
-            if time.ndim != 1 or len(time) < 2:
+            grid = torch.as_tensor(time, device=self.device, dtype=self.dtype).detach()
+            if grid.ndim != 1 or len(grid) < 2:
                 raise ValueError(
                     "ts_search: time must be a 1-D tensor of at least 2 values of "
                     f"the path parameter, for example torch.linspace(0, 1, 101); "
-                    f"got shape {tuple(time.shape)}."
+                    f"got shape {tuple(grid.shape)}."
                 )
-            if not torch.isfinite(time).all():
+            if not torch.isfinite(grid).all():
                 raise ValueError("ts_search: time has NaN or inf values.")
-            if time.min() < self.t_init.item() or time.max() > self.t_final.item():
+            if grid.min() < self.t_init.item() or grid.max() > self.t_final.item():
                 raise ValueError(
                     f"ts_search: time must lie in [{self.t_init.item():g}, "
-                    f"{self.t_final.item():g}]; got values from {time.min().item():g} "
-                    f"to {time.max().item():g}."
+                    f"{self.t_final.item():g}]; got values from {grid.min().item():g} "
+                    f"to {grid.max().item():g}."
                 )
-            # The energy, forces and velocities at each point, in batches, and
-            # from them dE/dt, sorted by t as the integrator's samples are.
-            time = time.sort().values
-            energies, dEdt = [], []
-            for batch in time.split(max_batch or len(time)):
+            # dE/dt at each point from the forces and velocities, in batches,
+            # sorted by t as the integrator's samples are.
+            sample_time = grid.sort().values
+            slopes = []
+            for batch in sample_time.split(max_batch or len(sample_time)):
                 batch_out = self.forward(
-                    batch,
-                    return_velocities=True,
-                    return_energies=True,
-                    return_forces=True,
+                    batch, return_velocities=True, return_forces=True
                 )
-                energies.append(batch_out.energies.detach())
-                dEdt.append(
+                slopes.append(
                     SamplesCache.energy_slope(
                         batch_out.forces, batch_out.velocities
                     ).detach()
                 )
-            samples = SamplesCache(
-                time=time, energies=torch.cat(energies), dEdt=torch.cat(dEdt)
-            )
-        elif not len(samples.time) == len(samples.energies) == len(samples.dEdt):
-            raise ValueError(
-                "ts_search: samples.time, samples.energies and samples.dEdt must "
-                f"have the same length; got {len(samples.time)}, "
-                f"{len(samples.energies)} and {len(samples.dEdt)}."
-            )
-
-        sample_time = samples.time
-        dEdt = samples.dEdt
+            dEdt = torch.cat(slopes)
+        else:
+            if not len(samples.time) == len(samples.energies) == len(samples.dEdt):
+                raise ValueError(
+                    "ts_search: samples.time, samples.energies and samples.dEdt "
+                    f"must have the same length; got {len(samples.time)}, "
+                    f"{len(samples.energies)} and {len(samples.dEdt)}."
+                )
+            sample_time, dEdt = samples.time, samples.dEdt
         if not torch.isfinite(dEdt).all():
             raise ValueError("ts_search: samples.dEdt has NaN or inf values.")
 
@@ -369,7 +387,7 @@ class TSSearch:
                 ],
                 dim=0,
             )
-            positions, energies, forces = [], [], []
+            batch_positions, batch_energies, batch_forces = [], [], []
             for batch in times.split(max_batch or len(times)):
                 batch_out = self.forward(
                     batch,
@@ -377,42 +395,47 @@ class TSSearch:
                     return_energies=True,
                     return_forces=True,
                 )
-                positions.append(batch_out.positions.detach().cpu())
-                energies.append(batch_out.energies.detach().cpu())
-                forces.append(batch_out.forces.detach().cpu())
-            positions = torch.cat(positions)
-            energies = torch.cat(energies)
-            forces = torch.cat(forces)
+                batch_positions.append(batch_out.positions.detach().cpu())
+                batch_energies.append(batch_out.energies.detach().cpu())
+                batch_forces.append(batch_out.forces.detach().cpu())
+            positions = torch.cat(batch_positions)
+            energies = torch.cat(batch_energies)
+            forces = torch.cat(batch_forces)
             if not torch.isfinite(energies).all():
                 raise ValueError(
                     "ts_search: the energy at t=0, t=1 or a peak is NaN or inf."
                 )
             winner = 2 + int(torch.argmax(energies[2:]).item())
 
-        # Replace the previous TS; the number of peaks is set on every call.
-        self.ts = ts = TSResult(n_peaks=n_peaks)
-
         # No TS when there is no peak, or when the highest peak is not
-        # strictly higher than both the reactant and the product.
+        # strictly higher than both the reactant and the product. The result
+        # is built whole and stored last, so a failure above leaves the
+        # previous self.ts as it was.
         if n_peaks == 0 or not energies[winner] > energies[:2].max():
-            return ts
+            self.ts = TSResult(n_peaks=n_peaks)
+            return self.ts
 
-        ts.found = True
-        ts.time = times[winner]
-        ts.positions = positions[winner]
-        # dx/dt at the TS alone: one point, no potential call.
-        ts.velocities = (
-            self.calculate_velocities(ts.time.reshape(1, 1), create_graph=False)
+        ts_time = times[winner]
+        force = forces[winner]
+        self.ts = TSResult(
+            found=True,
+            time=ts_time,
+            positions=positions[winner],
+            # dx/dt at the TS alone: one point, no potential call.
+            velocities=self.calculate_velocities(
+                ts_time.reshape(1, 1), create_graph=False
+            )
             .detach()
-            .cpu()[0]
+            .cpu()[0],
+            energy=energies[winner],
+            force=force,
+            force_mag=self._ts_fmax(force),
+            force_norm=self._free_force(force).norm(),
+            barrier=energies[winner] - energies[0],
+            endpoint_energies=energies[:2],
+            n_peaks=n_peaks,
         )
-        ts.energy = energies[winner]
-        ts.force = forces[winner]
-        ts.force_mag = self._ts_fmax(ts.force)
-        ts.force_norm = self._free_force(ts.force).norm()
-        ts.barrier = ts.energy - energies[0]
-        ts.endpoint_energies = energies[:2]
-        return ts
+        return self.ts
 
     def _free_force(self, force: torch.Tensor) -> torch.Tensor:
         """Return ``force`` (``[D]``) with the coordinates of fixed atoms set to zero.

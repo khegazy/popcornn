@@ -413,7 +413,8 @@ def test_last_stage_without_track_ts_clears_the_ts(capsys, cheap_integrator_para
         ] * 4
     last_line = screen[-1]
     assert last_line.endswith("barrier=—  ts_force_norm=—"), last_line
-    assert reaction_path.path.ts == TSResult()
+    assert not reaction_path.path.ts.found
+    assert reaction_path.path.ts.n_peaks is None
     with pytest.raises(ValueError, match="track_ts was off") as raised:
         reaction_path.ts_to_atoms(reaction_path.path.ts)
     assert NO_TS_MESSAGE in str(raised.value)

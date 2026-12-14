@@ -444,9 +444,10 @@ def test_ts_force_metrics_leave_out_fixed_atoms(capsys, cheap_integrator_params)
 # samples and from ts_search(time=those sample times): the path is evaluated in
 # batches of a different size than in the integral, so the rounding differs. The
 # smallest {1, 2, 5} x 10^k at least 10 times the worst over starting_mesh(0..9)
-# and the TSResult fields below, A100, 2026-12-13: 1.3e-16 (float64) and 1.5e-6
-# (float32, the energy and force). The same on the CPU in float64: 0.
-TIME_MODE_LIMIT = {torch.float64: 2e-15, torch.float32: 2e-5}
+# and the TSResult fields below, A100, 2026-12-13: 1.3e-16 (float64) and, in
+# float32, 2.2e-6 (the force, the worst over meshes 0-9; the energy 1.5e-6).
+# The same on the CPU in float64: 0.
+TIME_MODE_LIMIT = {torch.float64: 2e-15, torch.float32: 5e-5}
 TS_ARRAYS = ("time", "positions", "velocities", "energy", "force", "force_mag")
 
 
@@ -496,7 +497,7 @@ def test_a_ts_result_holds_the_state_at_the_ts(device):
     shapes, devices and detached state the fields promise, and no TS gives
     ``found=False`` with every other field but ``n_peaks`` None."""
     path = _line_path(lambda s: torch.sin(math.pi * s) + s / 2, FORWARD, device)
-    assert path.ts == TSResult()
+    _assert_no_ts(path, n_peaks=None)
     assert path.ts.metrics() == dict.fromkeys(
         ("barrier", "ts_force_norm", "ts_time", "n_peaks")
     )
@@ -548,6 +549,78 @@ def test_a_search_replaces_the_previous_ts_and_an_error_keeps_it(device):
     kept = path.ts
     with pytest.raises(ValueError, match="at least 2"):
         path.ts_search(time=torch.tensor([0.5], dtype=path.dtype, device=device))
+    assert path.ts is kept
+
+
+def test_a_failure_while_building_the_ts_keeps_the_previous_ts(monkeypatch, device):
+    """The result is built whole and stored last: when the velocity at the TS
+    fails (for example out of memory), ``path.ts`` is still the previous object
+    and not a half-filled ``found=True`` one."""
+    path = _line_path(lambda s: torch.sin(math.pi * s) + s / 2, FORWARD, device)
+    samples = _samples(path, INTERIOR_TIMES)
+    previous = path.ts_search(samples)
+
+    def out_of_memory(*args, **kwargs):
+        raise RuntimeError("CUDA out of memory (simulated)")
+
+    monkeypatch.setattr(path, "calculate_velocities", out_of_memory)
+    with pytest.raises(RuntimeError, match="out of memory"):
+        path.ts_search(samples)
+    assert path.ts is previous
+    assert previous.found
+    assert previous.velocities is not None
+
+
+@pytest.mark.parametrize("call", ["samples", "time"])
+def test_ts_search_refuses_inference_mode(call, device):
+    """Under ``torch.inference_mode()`` the autograd Jacobian that gives the
+    velocities returns zeros, so the search would report no TS; it raises and
+    keeps ``path.ts``."""
+    path = _line_path(lambda s: torch.sin(math.pi * s) + s / 2, FORWARD, device)
+    samples = _samples(path, INTERIOR_TIMES)
+    kwargs = {"samples": samples} if call == "samples" else {"time": samples.time}
+    kept = path.ts
+    with torch.inference_mode(), pytest.raises(ValueError, match="inference_mode"):
+        path.ts_search(**kwargs)
+    assert path.ts is kept
+    assert path.ts_search(**kwargs).found
+
+
+def test_a_time_that_requires_grad_gives_a_detached_ts(device):
+    """``TSResult`` promises detached tensors, also for a ``time`` with a graph."""
+    path = _line_path(lambda s: torch.sin(math.pi * s) + s / 2, FORWARD, device)
+    grid = torch.linspace(0, 1, 11, dtype=path.dtype, device=device)
+    ts = path.ts_search(time=grid.requires_grad_(True))
+    assert ts.found
+    for field in (*TS_ARRAYS, "force_norm", "barrier", "endpoint_energies"):
+        value = getattr(ts, field)
+        assert not value.requires_grad, field
+        assert value.grad_fn is None, field
+
+
+def test_two_ts_results_compare_by_identity(device):
+    """Comparing results must not try to turn a tensor comparison into a bool."""
+    path = _line_path(lambda s: torch.sin(math.pi * s) + s / 2, FORWARD, device)
+    grid = torch.linspace(0, 1, 11, dtype=path.dtype, device=device)
+    first = path.ts_search(time=grid)
+    second = path.ts_search(time=grid)
+    assert first.found
+    assert second.found
+    assert first == first
+    assert first != second
+
+
+@pytest.mark.parametrize("call", ["samples", "time"])
+@pytest.mark.parametrize("max_batch", [0, -1, 2.0, True, "3"])
+def test_ts_search_rejects_a_bad_max_batch(max_batch, call, device):
+    """``max_batch`` is None or an integer >= 1; 0 used to mean "all points"
+    and -1 raised a ``RuntimeError`` from ``torch.split``."""
+    path = _line_path(lambda s: torch.sin(math.pi * s), FORWARD, device)
+    samples = _samples(path, INTERIOR_TIMES)
+    kwargs = {"samples": samples} if call == "samples" else {"time": samples.time}
+    kept = path.ts
+    with pytest.raises(ValueError, match=r"max_batch must be None or an integer >= 1"):
+        path.ts_search(max_batch=max_batch, **kwargs)
     assert path.ts is kept
 
 
